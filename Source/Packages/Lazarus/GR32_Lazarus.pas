@@ -52,7 +52,7 @@ uses
   GR32_Polygons.AggLite, GR32.Noise.Simplex, GR32.SVG.Path, GR32.SVG.Tree, 
   GR32.SVG.Renderer, GR32.SVG.Renderer.Filters, GR32.SVG, 
   GR32.SVG.Renderer.PaintServers, GR32.SVG.Types, GR32.SVG.Css, GR32.SVG.Utf8, 
-  GR32.Platform, GR32.SVG.Stroke;
+  GR32.Platform, GR32.SVG.Stroke, GR32.Controls.TrackBar;
 
 implementation
 

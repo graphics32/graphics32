@@ -187,6 +187,8 @@ end;
 procedure TColorManager.RegisterDefaultColors;
 begin
   Capacity := 50;
+  AddColor('clNone32',                 clNone32);
+  AddColor('clDefault32',              clDefault32);
   AddColor('clBlack32',                clBlack32);
   AddColor('clDimGray32',              clDimGray32);
   AddColor('clGray32',                 clGray32);

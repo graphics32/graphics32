@@ -612,7 +612,7 @@
 
   {$define USE_FONT_QUALITY} // Apparently Font.Quality now also works with VCL. Not sure which version fixed it though...
 
-{$else}
+{$elseif defined(FPC)}
 (*
 ** FPC
 ** ---------------------------------------
@@ -643,6 +643,9 @@
   {-$define HasParentBackground} // FPC has ParentBackground but we haven't implemented support for it
 
   {$define USE_FONT_QUALITY} // Font.Quality works on LCL
+
+  // The Object Inspector of the Delphi IDE doesn't handle events on sub-properties. The Lazarus IDE's does.
+  {$define DESIGN_SUBPROPERTY_EVENTS}
 
 {$ifend}
 
