@@ -168,6 +168,9 @@
         <Projects Include="General\SVG\SVGviewer.dproj">
             <Dependencies/>
         </Projects>
+        <Projects Include="Controls\TrackBar32\TrackBar32.dproj">
+            <Dependencies/>
+        </Projects>
     </ItemGroup>
     <ProjectExtensions>
         <Borland.Personality>Default.Personality.12</Borland.Personality>
@@ -671,14 +674,23 @@
     <Target Name="SVGviewer:Make">
         <MSBuild Projects="General\SVG\SVGviewer.dproj" Targets="Make"/>
     </Target>
+    <Target Name="TrackBar32">
+        <MSBuild Projects="Controls\TrackBar32\TrackBar32.dproj"/>
+    </Target>
+    <Target Name="TrackBar32:Clean">
+        <MSBuild Projects="Controls\TrackBar32\TrackBar32.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="TrackBar32:Make">
+        <MSBuild Projects="Controls\TrackBar32\TrackBar32.dproj" Targets="Make"/>
+    </Target>
     <Target Name="Build">
-        <CallTarget Targets="BlendVsMerge;PixelCombine;TextureBlend;AntiAliasing;ArrowHead;Blurs;ClipperDemo;CubicSpline;Curves;GammaCorrection;GammaBlur;GradFills;GradLines;GradSampler;LineStippling;MeshGradients;Polygons;RenderText;ScatterPlot;TextVPR;ByteMaps;ColorPicker;Image32;Mandelbrot;Rotate;ImgView_Layers;RotLayer;Sprites;Invaders32;NestedSampling;PixelF;Resamplers;ImgWarping;Transform;Visualization;LineSimplification;Grow;Benchmark;PngExplorer;PNG_GR32_Demo;Image32Background;PanAndZoom;PSD_import_export;PSD_bitmap_export;SharpenConvolution;OptimizedRepaint;ResizeAndRotate;ParticleSwarm;PerspectiveCorrection;TransparentForm;ThickLinesTest;WaterEffect;Sphere;TransparentImage32;SVGviewer"/>
+        <CallTarget Targets="BlendVsMerge;PixelCombine;TextureBlend;AntiAliasing;ArrowHead;Blurs;ClipperDemo;CubicSpline;Curves;GammaCorrection;GammaBlur;GradFills;GradLines;GradSampler;LineStippling;MeshGradients;Polygons;RenderText;ScatterPlot;TextVPR;ByteMaps;ColorPicker;Image32;Mandelbrot;Rotate;ImgView_Layers;RotLayer;Sprites;Invaders32;NestedSampling;PixelF;Resamplers;ImgWarping;Transform;Visualization;LineSimplification;Grow;Benchmark;PngExplorer;PNG_GR32_Demo;Image32Background;PanAndZoom;PSD_import_export;PSD_bitmap_export;SharpenConvolution;OptimizedRepaint;ResizeAndRotate;ParticleSwarm;PerspectiveCorrection;TransparentForm;ThickLinesTest;WaterEffect;Sphere;TransparentImage32;SVGviewer;TrackBar32"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="BlendVsMerge:Clean;PixelCombine:Clean;TextureBlend:Clean;AntiAliasing:Clean;ArrowHead:Clean;Blurs:Clean;ClipperDemo:Clean;CubicSpline:Clean;Curves:Clean;GammaCorrection:Clean;GammaBlur:Clean;GradFills:Clean;GradLines:Clean;GradSampler:Clean;LineStippling:Clean;MeshGradients:Clean;Polygons:Clean;RenderText:Clean;ScatterPlot:Clean;TextVPR:Clean;ByteMaps:Clean;ColorPicker:Clean;Image32:Clean;Mandelbrot:Clean;Rotate:Clean;ImgView_Layers:Clean;RotLayer:Clean;Sprites:Clean;Invaders32:Clean;NestedSampling:Clean;PixelF:Clean;Resamplers:Clean;ImgWarping:Clean;Transform:Clean;Visualization:Clean;LineSimplification:Clean;Grow:Clean;Benchmark:Clean;PngExplorer:Clean;PNG_GR32_Demo:Clean;Image32Background:Clean;PanAndZoom:Clean;PSD_import_export:Clean;PSD_bitmap_export:Clean;SharpenConvolution:Clean;OptimizedRepaint:Clean;ResizeAndRotate:Clean;ParticleSwarm:Clean;PerspectiveCorrection:Clean;TransparentForm:Clean;ThickLinesTest:Clean;WaterEffect:Clean;Sphere:Clean;TransparentImage32:Clean;SVGviewer:Clean"/>
+        <CallTarget Targets="BlendVsMerge:Clean;PixelCombine:Clean;TextureBlend:Clean;AntiAliasing:Clean;ArrowHead:Clean;Blurs:Clean;ClipperDemo:Clean;CubicSpline:Clean;Curves:Clean;GammaCorrection:Clean;GammaBlur:Clean;GradFills:Clean;GradLines:Clean;GradSampler:Clean;LineStippling:Clean;MeshGradients:Clean;Polygons:Clean;RenderText:Clean;ScatterPlot:Clean;TextVPR:Clean;ByteMaps:Clean;ColorPicker:Clean;Image32:Clean;Mandelbrot:Clean;Rotate:Clean;ImgView_Layers:Clean;RotLayer:Clean;Sprites:Clean;Invaders32:Clean;NestedSampling:Clean;PixelF:Clean;Resamplers:Clean;ImgWarping:Clean;Transform:Clean;Visualization:Clean;LineSimplification:Clean;Grow:Clean;Benchmark:Clean;PngExplorer:Clean;PNG_GR32_Demo:Clean;Image32Background:Clean;PanAndZoom:Clean;PSD_import_export:Clean;PSD_bitmap_export:Clean;SharpenConvolution:Clean;OptimizedRepaint:Clean;ResizeAndRotate:Clean;ParticleSwarm:Clean;PerspectiveCorrection:Clean;TransparentForm:Clean;ThickLinesTest:Clean;WaterEffect:Clean;Sphere:Clean;TransparentImage32:Clean;SVGviewer:Clean;TrackBar32:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="BlendVsMerge:Make;PixelCombine:Make;TextureBlend:Make;AntiAliasing:Make;ArrowHead:Make;Blurs:Make;ClipperDemo:Make;CubicSpline:Make;Curves:Make;GammaCorrection:Make;GammaBlur:Make;GradFills:Make;GradLines:Make;GradSampler:Make;LineStippling:Make;MeshGradients:Make;Polygons:Make;RenderText:Make;ScatterPlot:Make;TextVPR:Make;ByteMaps:Make;ColorPicker:Make;Image32:Make;Mandelbrot:Make;Rotate:Make;ImgView_Layers:Make;RotLayer:Make;Sprites:Make;Invaders32:Make;NestedSampling:Make;PixelF:Make;Resamplers:Make;ImgWarping:Make;Transform:Make;Visualization:Make;LineSimplification:Make;Grow:Make;Benchmark:Make;PngExplorer:Make;PNG_GR32_Demo:Make;Image32Background:Make;PanAndZoom:Make;PSD_import_export:Make;PSD_bitmap_export:Make;SharpenConvolution:Make;OptimizedRepaint:Make;ResizeAndRotate:Make;ParticleSwarm:Make;PerspectiveCorrection:Make;TransparentForm:Make;ThickLinesTest:Make;WaterEffect:Make;Sphere:Make;TransparentImage32:Make;SVGviewer:Make"/>
+        <CallTarget Targets="BlendVsMerge:Make;PixelCombine:Make;TextureBlend:Make;AntiAliasing:Make;ArrowHead:Make;Blurs:Make;ClipperDemo:Make;CubicSpline:Make;Curves:Make;GammaCorrection:Make;GammaBlur:Make;GradFills:Make;GradLines:Make;GradSampler:Make;LineStippling:Make;MeshGradients:Make;Polygons:Make;RenderText:Make;ScatterPlot:Make;TextVPR:Make;ByteMaps:Make;ColorPicker:Make;Image32:Make;Mandelbrot:Make;Rotate:Make;ImgView_Layers:Make;RotLayer:Make;Sprites:Make;Invaders32:Make;NestedSampling:Make;PixelF:Make;Resamplers:Make;ImgWarping:Make;Transform:Make;Visualization:Make;LineSimplification:Make;Grow:Make;Benchmark:Make;PngExplorer:Make;PNG_GR32_Demo:Make;Image32Background:Make;PanAndZoom:Make;PSD_import_export:Make;PSD_bitmap_export:Make;SharpenConvolution:Make;OptimizedRepaint:Make;ResizeAndRotate:Make;ParticleSwarm:Make;PerspectiveCorrection:Make;TransparentForm:Make;ThickLinesTest:Make;WaterEffect:Make;Sphere:Make;TransparentImage32:Make;SVGviewer:Make;TrackBar32:Make"/>
     </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
 </Project>
