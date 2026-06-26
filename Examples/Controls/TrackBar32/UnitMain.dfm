@@ -24,7 +24,7 @@ object FormMain: TFormMain
     Width = 198
     Height = 495
     HorzScrollBar.Visible = False
-    VertScrollBar.Position = 421
+    VertScrollBar.Position = 276
     VertScrollBar.Smooth = True
     Align = alRight
     BevelInner = bvNone
@@ -36,7 +36,7 @@ object FormMain: TFormMain
     UseWheelForScrolling = True
     object PanelGenral: TPanel
       Left = 0
-      Top = -421
+      Top = -276
       Width = 181
       Height = 160
       Align = alTop
@@ -148,7 +148,7 @@ object FormMain: TFormMain
     end
     object GroupBoxTrack: TGroupBox
       Left = 0
-      Top = -55
+      Top = 90
       Width = 181
       Height = 165
       Align = alTop
@@ -261,23 +261,31 @@ object FormMain: TFormMain
     end
     object GroupBoxTicks: TGroupBox
       Left = 0
-      Top = 110
+      Top = 255
       Width = 181
-      Height = 102
+      Height = 134
       Align = alTop
       Caption = 'T&ick marks'
       TabOrder = 2
       object LabelTicksLevels: TLabel
         Left = 10
-        Top = 73
+        Top = 102
         Width = 35
         Height = 15
         Caption = 'Levels:'
         FocusControl = SpinEditTicksLevels
       end
+      object Label1: TLabel
+        Left = 10
+        Top = 27
+        Width = 28
+        Height = 15
+        Caption = 'Style:'
+        FocusControl = ComboBoxTickStyle
+      end
       object CheckBoxTicksTopLeft: TCheckBox
         Left = 10
-        Top = 24
+        Top = 53
         Width = 97
         Height = 17
         Caption = 'Top/Left'
@@ -286,10 +294,10 @@ object FormMain: TFormMain
       end
       object SpinEditTicksLevels: TSpinEdit
         Left = 63
-        Top = 70
+        Top = 99
         Width = 38
         Height = 24
-        MaxValue = 5
+        MaxValue = 20
         MinValue = 1
         TabOrder = 1
         Value = 1
@@ -297,17 +305,31 @@ object FormMain: TFormMain
       end
       object CheckBoxTicksBottomRight: TCheckBox
         Left = 10
-        Top = 47
+        Top = 76
         Width = 97
         Height = 17
         Caption = 'Bottom/Right'
         TabOrder = 2
         OnClick = CheckBoxTicksBottomRightClick
       end
+      object ComboBoxTickStyle: TComboBox
+        Left = 63
+        Top = 24
+        Width = 102
+        Height = 23
+        Style = csDropDownList
+        ItemIndex = 0
+        TabOrder = 3
+        Text = 'Simple'
+        OnChange = ComboBoxTickStyleChange
+        Items.Strings = (
+          'Simple'
+          'Advanced')
+      end
     end
     object GroupBoxButton: TGroupBox
       Left = 0
-      Top = -261
+      Top = -116
       Width = 181
       Height = 206
       Align = alTop
@@ -445,12 +467,13 @@ object FormMain: TFormMain
     end
     object GroupBoxLabels: TGroupBox
       Left = 0
-      Top = 212
+      Top = 389
       Width = 181
       Height = 136
       Align = alTop
       Caption = '&Labels'
       TabOrder = 4
+      ExplicitTop = 357
       object LabelLabelsLevels: TLabel
         Left = 10
         Top = 73
@@ -512,12 +535,13 @@ object FormMain: TFormMain
     end
     object GroupBoxCaptions: TGroupBox
       Left = 0
-      Top = 348
+      Top = 525
       Width = 181
       Height = 147
       Align = alTop
       Caption = '&Captions'
       TabOrder = 5
+      ExplicitTop = 493
       object LabelCaptionsDisplayFormat: TLabel
         Left = 10
         Top = 98
@@ -588,10 +612,6 @@ object FormMain: TFormMain
       Captions.CaptionMax.Visible = True
       ToolTip.Enabled = False
       Ticks.Position = []
-      Ticks.Options = [FractionalExtremes, ExtremesAreMajor]
-      Ticks.MajorSize = 7
-      Ticks.MajorColor = -16728065
-      Ticks.MinorColor = -7667712
       ValueMin = -1.000000000000000000
       ValueMax = 1.000000000000000000
       ButtonStyleName = 'TTrackBarButtonStyleDots'

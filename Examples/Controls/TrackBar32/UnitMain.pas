@@ -78,6 +78,8 @@ type
     RadioButtonCaptionsBelowRight: TRadioButton;
     ComboBoxCaptionsDisplayFormat: TComboBox;
     CheckBoxCaptionsVisible: TCheckBox;
+    Label1: TLabel;
+    ComboBoxTickStyle: TComboBox;
     procedure FormCreate(Sender: TObject);
     procedure TrackBar325Click(Sender: TObject);
     procedure ComboBoxAlignChange(Sender: TObject);
@@ -113,6 +115,7 @@ type
     procedure RadioButtonCaptionsAboveLeftClick(Sender: TObject);
     procedure RadioButtonCaptionsBelowRightClick(Sender: TObject);
     procedure ComboBoxCaptionsDisplayFormatChange(Sender: TObject);
+    procedure ComboBoxTickStyleChange(Sender: TObject);
   private
     FChangeCount: integer;
     procedure BeginChange;
@@ -256,9 +259,18 @@ begin
     (*
     ** Ticks
     *)
-    CheckBoxTicksTopLeft.Checked := (TTrackBarPosition.TopLeft in TTrackBarTicksCracker(TrackBar.Ticks).Position);
-    CheckBoxTicksBottomRight.Checked := (TTrackBarPosition.BottomRight in TTrackBarTicksCracker(TrackBar.Ticks).Position);
-    SpinEditTicksLevels.Value := TTrackBarTicksCracker(TrackBar.Ticks).Levels;
+    CheckBoxTicksTopLeft.Checked := TrackBar.Ticks.Visible and (TTrackBarPosition.TopLeft in TTrackBarTicksCracker(TrackBar.Ticks).Position);
+    CheckBoxTicksBottomRight.Checked := TrackBar.Ticks.Visible and (TTrackBarPosition.BottomRight in TTrackBarTicksCracker(TrackBar.Ticks).Position);
+    if (TrackBar.TicksStyle = TTrackBarTicksStyleSimple) then
+    begin
+      SpinEditTicksLevels.Value := TTrackBarTicksStyleSimple(TrackBar.Ticks).Frequency;
+      LabelTicksLevels.Caption := 'Freq.:';
+    end else
+    if (TrackBar.TicksStyle = TTrackBarTicksStyleAdvanced) then
+    begin
+      SpinEditTicksLevels.Value := TTrackBarTicksStyleAdvanced(TrackBar.Ticks).Levels;
+      LabelTicksLevels.Caption := 'Levels:';
+    end;
 
     (*
     ** Labels
@@ -640,6 +652,39 @@ end;
 //      TTrackBar.Ticks properties
 //
 //------------------------------------------------------------------------------
+procedure TFormMain.ComboBoxTickStyleChange(Sender: TObject);
+var
+  SavePosition: TTrackBarPositions;
+  SaveVisible: boolean;
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    SavePosition := TTrackBarTicksCracker(TrackBar.Ticks).Position;
+    SaveVisible := TrackBar.Ticks.Visible;
+
+    case ComboBoxTickStyle.ItemIndex of
+      0:
+        begin
+          TrackBar.TicksStyle := TTrackBarTicksStyleSimple;
+        end;
+
+      1:
+        begin
+          TrackBar.TicksStyle := TTrackBarTicksStyleAdvanced;
+        end;
+    end;
+
+    TTrackBarTicksCracker(TrackBar.Ticks).Position := SavePosition;
+    TrackBar.Ticks.Visible := SaveVisible;
+
+  finally
+    EndChange;
+  end;
+end;
+
 procedure TFormMain.CheckBoxTicksTopLeftClick(Sender: TObject);
 var
   Positions: TTrackBarPositions;
@@ -695,7 +740,14 @@ begin
   BeginChange;
   try
 
-    TTrackBarTicksCracker(TrackBar.Ticks).Levels := TSpinEdit(Sender).Value;
+    if (TrackBar.TicksStyle = TTrackBarTicksStyleSimple) then
+    begin
+      TTrackBarTicksStyleSimple(TrackBar.Ticks).Frequency := TSpinEdit(Sender).Value;
+    end else
+    if (TrackBar.TicksStyle = TTrackBarTicksStyleAdvanced) then
+    begin
+      TTrackBarTicksStyleAdvanced(TrackBar.Ticks).Levels := TSpinEdit(Sender).Value;
+    end;
 
   finally
     EndChange;
