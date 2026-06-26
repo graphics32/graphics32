@@ -1642,12 +1642,12 @@ type
 //------------------------------------------------------------------------------
 
 //------------------------------------------------------------------------------
-// TTrackBarTicksStyleSimple
+// TTrackBarTicksStyleAdvanced
 //------------------------------------------------------------------------------
-// Simple tick marks top and/or bottom
+// Multi-level tick marks top and/or bottom
 //------------------------------------------------------------------------------
 type
-  TTrackBarTicksStyleSimple = class(TTrackBarTicksStyle)
+  TTrackBarTicksStyleAdvanced = class(TTrackBarTicksStyle)
   published
     property Position;
     property Margin;
@@ -4182,7 +4182,7 @@ end;
 
 function TCustomTrackBar32.DefaultTicksStyle: TTrackBarTicksStyleClass;
 begin
-  Result := TTrackBarTicksStyleSimple;
+  Result := TTrackBarTicksStyleAdvanced;
 end;
 
 procedure TCustomTrackBar32.SetTicksStyle(Value: TTrackBarTicksStyleClass);
@@ -9150,7 +9150,7 @@ end;
 
 procedure RegisterTicksStyles;
 begin
-  TTrackBarTicksStyle.RegisterTicksStyle(TTrackBarTicksStyleSimple);
+  TTrackBarTicksStyle.RegisterTicksStyle(TTrackBarTicksStyleAdvanced);
 end;
 
 procedure RegisterButtonStyles;

@@ -142,7 +142,7 @@ uses
 
 type
   TTrackBarTrackCracker = class(TTrackBarTrackStyle);
-  TTrackBarTicksCracker = class(TTrackBarTicksStyleSimple);
+  TTrackBarTicksCracker = class(TTrackBarTicksStyleAdvanced);
   TTrackBarLabelsCracker = class(TCustomTrackBarLabels);
   TTrackBarButtonCracker = class(TTrackBarButtonStyle);
   TTrackBarButtonSimpleCracker = class(TCustomTrackBarButtonStyleSimple);
