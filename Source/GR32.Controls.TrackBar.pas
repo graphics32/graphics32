@@ -48,10 +48,10 @@ uses
   Types,
   Classes,
   Generics.Collections,
+  Graphics,
   Controls,
   ExtCtrls, // TTimer
   Messages,
-  Themes,
   Forms, // Screen.Cursors, GetParentForm, THintWindow
 
   GR32,
@@ -1078,11 +1078,6 @@ type
     procedure RemoveElement(Element: TTrackBarElement);
 
   protected
-
-{$ifndef FPC}
-  private
-    FStyleService: TCustomStyleServices;
-{$endif}
 
 {$ifndef DESIGN_SUBPROPERTY_EVENTS}
   protected
@@ -2216,6 +2211,67 @@ type
 
 
 //------------------------------------------------------------------------------
+//
+// TrackBarDefaultColors
+//
+//------------------------------------------------------------------------------
+// Defines the default colors used to paint the control and its elements.
+//------------------------------------------------------------------------------
+type
+  TrackBarColorItem = record
+    Default: TColor;
+    Disabled: TColor;
+    Focused: TColor;
+    Active: TColor;
+    Hot: TColor;
+    Pressed: TColor;
+  end;
+
+var
+  TrackBarDefaultColors: array[TTrackBarColor] of TrackBarColorItem = (
+    // Control colors
+
+    // - Default
+    (Default: clBtnFace),
+
+    // Track colors
+
+    // - Track
+    (Default: clBlack;          Disabled: clBtnShadow),
+    // - TrackFlat
+    (Default: cl3DDkShadow),
+    // - TrackHighlight
+    (Default: clBtnHighlight),
+    // - TrackShadow
+    (Default: clBtnShadow),
+    // - TrackThemeHighlight
+    (Default: clBtnShadow),
+    // - TrackThemeShadow,
+    (Default: clBtnShadow),
+
+    // Button colors
+
+    // - ButtonFlat
+    (Default: cl3DDkShadow;     Disabled: clBtnShadow),
+    // - ButtonHighlight
+    (Default: clBtnHighlight;                                                                           Pressed: clBtnShadow),
+    // - ButtonShadow
+    (Default: clBtnShadow;                                                                              Pressed: clBtnHighlight),
+    // - ButtonThemeHighlight
+    (Default: clBtnShadow;                              Focused: clHighlight;   Hot: clHotLight),
+    // - ButtonThemeShadow
+    (Default: clBtnShadow;                              Focused: clHighlight;   Hot: clHotLight),
+    // - Button
+    (Default: clBtnFace;                                                        Hot: clBtnFace;         Pressed: clBtnFace),
+    // - ButtonGrip
+    (Default: cl3DDkShadow;     Disabled: clBtnShadow),
+    // - ButtonGripHighlight
+    (Default: clBtnHighlight),
+    // - ButtonFocusRect
+    (Default: 0) // Synthesized from TTrackBarColor.Button
+  );
+
+//------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 
@@ -2223,7 +2279,6 @@ implementation
 
 uses
   Windows,
-  Graphics,
   Math,
   SysUtils,
   StrUtils,
@@ -2246,7 +2301,7 @@ const
 //------------------------------------------------------------------------------
 // Creates a "disabled" color
 //------------------------------------------------------------------------------
-function Desaturate(Color: TColor32): TColor32;
+function Desaturate(Color: TColor32): TColor32; overload;
 (* Rec. 709 *)
 // Y = 0.21 * R + 0.72 * G + 0.07 * B
 const
@@ -2268,6 +2323,11 @@ begin
       Color and $00FF0000 * LuminanceMultB) shr 8);
 {$ENDIF RGBA_FORMAT}
   Result := (Color and $FF000000) or (Luminance shl 16) or (Luminance shl 8) or Luminance;
+end;
+
+function Desaturate(Color: TColor): TColor32; overload;
+begin
+  Result := Desaturate(Color32(Color));
 end;
 
 
@@ -2541,72 +2601,41 @@ end;
 
 function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarItemStates; Default: TColor32): TColor32;
 
-{$ifndef FPC}
   function GetColor(AColor: TColor): TColor32; overload;
-  begin
-    if (FStyleService <> nil) then
-      Result := Color32(FStyleService.GetSystemColor(AColor))
-    else
-      Result := Color32(AColor);
-  end;
-
-  function GetColor(AColor: TColor; AElement: TElementColor): TColor32; overload;
-  var
-    ButtonState: TThemedButton;
-    ThemeDetails: TThemedElementDetails;
-    ThemeColor: TColor;
-  begin
-    if (FStyleService <> nil) then
-    begin
-      if not(TTrackBarItemState.Disabled in State) then
-      begin
-        if (TTrackBarItemState.Focused in State) then
-          ButtonState := tbPushButtonDefaulted
-        else
-        if (TTrackBarItemState.Hot in State) then
-          ButtonState := tbPushButtonHot
-        else
-        if (TTrackBarItemState.Pressed in State) then
-          ButtonState := tbPushButtonPressed
-        else
-          ButtonState := tbPushButtonNormal;
-      end else
-        ButtonState := tbPushButtonDisabled;
-
-      ThemeDetails := FStyleService.GetElementDetails(ButtonState);
-
-      if (FStyleService.GetElementColor(ThemeDetails, AElement, ThemeColor)) and (ThemeColor <> clNone) then
-        Result := Color32(ThemeColor)
-      else
-        Result := Color32(FStyleService.GetSystemColor(AColor))
-    end else
-      Result := Color32(AColor);
-  end;
-
-{$else}
-
-type
-  TElementColor = (ecNone, ecBorderColorHint, ecEdgeLightColor, ecEdgeShadowColor, ecTextColor, ecFillColor);
-
-  // Lazarus ThemeServices returns clBtnFace regardless of what we ask it for so might as well not use it at all
-  function GetColor(AColor: TColor; AElement: TElementColor = TElementColor.ecNone): TColor32; overload;
   begin
     Result := Color32(AColor);
   end;
 
-{$endif}
+  function GetColor(const AColorItem: TrackBarColorItem; AState: TTrackBarItemStates = []): TColor32; overload;
+  begin
+    if (TTrackBarItemState.Disabled in AState) then
+    begin
+      if (AColorItem.Disabled <> 0) then
+        Result := Color32(AColorItem.Disabled)
+      else
+        Result := Desaturate(AColorItem.Default);
+    end else
+    if (TTrackBarItemState.Pressed in AState) and (AColorItem.Pressed <> 0) then
+      Result := GetColor(AColorItem.Pressed)
+    else
+    if (TTrackBarItemState.Focused in AState) and (AColorItem.Focused <> 0) then
+      Result := GetColor(AColorItem.Focused)
+    else
+    if (TTrackBarItemState.Hot in State) and (AColorItem.Hot <> 0) then
+      Result := GetColor(AColorItem.Hot)
+    else
+      Result := GetColor(AColorItem.Default);
+  end;
 
 var
   ColorBtnFace: TColor32;
   ColorHot: TColor32;
 begin
-{$ifndef FPC}
-  if (FStyleService = nil) then
-    FStyleService := StyleServices(Self);
-{$endif}
 
   if (Default <> clDefault32) then
   begin
+    // Default is user supplied custom color; Use that if supplied
+
     if (TTrackBarItemState.Disabled in State) then
       Result := Desaturate(Default)
     else
@@ -2620,113 +2649,75 @@ begin
       if (Self.Color <> clDefault) then
         Result := GetColor(Self.Color)
       else
-        Result := GetColor(clBtnFace);
+        Result := GetColor(TrackBarDefaultColors[Item]);
 
     TTrackBarColor.Track:
-      if (TTrackBarItemState.Disabled in State) then
-        Result := GetItemColor(TTrackBarColor.ButtonGrip, State)
-      else
-        Result := GetColor(clBlack, TElementColor.ecTextColor);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.TrackFlat, TTrackBarColor.ButtonFlat:
-      Result := GetColor(cl3DDkShadow, TElementColor.ecBorderColorHint);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.TrackThemeHighlight:
-      Result := GetColor(clBtnHighlight, TElementColor.ecEdgeLightColor);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.TrackThemeShadow:
-      Result := GetColor(clBtnShadow, TElementColor.ecEdgeShadowColor);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.TrackHighlight, TTrackBarColor.ButtonGripHighlight:
-      Result := Color32(clBtnHighlight);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.TrackShadow:
-      Result := Color32(clBtnShadow);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.ButtonHighlight:
-      if (TTrackBarItemState.Focused in State) then
-        Result := GetColor(clHighlight)
-      else
-      if (TTrackBarItemState.Hot in State) then
-        Result := GetColor(clHotLight)
-      else
-        Result := Color32(clBtnHighlight);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.ButtonShadow:
-      if (TTrackBarItemState.Focused in State) then
-        Result := GetColor(clHighlight)
-      else
-      if (TTrackBarItemState.Hot in State) then
-        Result := GetColor(clHotLight)
-      else
-        Result := Color32(clBtnShadow);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.ButtonThemeHighlight:
-      if (TTrackBarItemState.Focused in State) then
-        Result := GetColor(clHighlight)
-      else
-      if (TTrackBarItemState.Hot in State) then
-        Result := GetColor(clHotLight)
-      else
-        Result := GetColor(clBtnHighlight, TElementColor.ecEdgeLightColor);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.ButtonThemeShadow:
-      if (TTrackBarItemState.Focused in State) then
-        Result := GetColor(clHighlight)
-      else
-      if (TTrackBarItemState.Hot in State) then
-        Result := GetColor(clHotLight)
-      else
-        Result := GetColor(clBtnShadow, TElementColor.ecEdgeShadowColor);
+      Result := GetColor(TrackBarDefaultColors[Item], State);
 
     TTrackBarColor.Button:
       begin
-//      Result := GetColor(clBtnFace, TElementColor.ecFillColor); // Resolves to clBtnFace regardless of "Hotness"
-//      Result := GetColor(clBtnFace, TElementColor.ecFillColorHint); // Resolves to $FFF4F4F4 regardless of "Hotness"
-//      Result := GetColor(clBtnFace, TElementColor.ecTransparentColor); // Resolves to clBtnFace regardless of "Hotness"
-//      Result := GetColor(clBtnFace, TElementColor.ecAccentColorHint); // Resolves to $FF365998 regardless of "Hotness"
-//      Result := GetColor(clBtnFace, TElementColor.ecGlowColor); // Resolves to $FFFFFFFF regardless of "Hotness"
-        ColorBtnFace := GetColor(clBtnFace); // Returns clBtnFace ($FFF0F0F0) as expected
+        ColorBtnFace := GetColor(TrackBarDefaultColors[Item]);
 
-        if (TTrackBarItemState.Pressed in State) then
-          Result := GetColor(clBtnFace, TElementColor.ecFillColor)
-        else
-        if (TTrackBarItemState.Hot in State) then
-          Result := GetColor(clBtnFace, TElementColor.ecFillColor)
-        else
+        if ([TTrackBarItemState.Pressed, TTrackBarItemState.Hot] * State = []) then
           Exit(ColorBtnFace);
 
-        if (Result <> ColorBtnFace) then
-          exit;
-
-        // If we're unable to get an interesting color from the theme
-        // then we will have to construct one manually:
-        ColorHot := GetColor(clHotLight);
+        // Since we're unable to get a suitable color from the system
+        // we will have to construct one manually:
+        ColorHot := GetColor(TrackBarDefaultColors[Item], [TTrackBarItemState.Hot]);
         if (ColorHot = ColorBtnFace) then
-          exit; // Give up
+          ColorHot := GetColor(clHotLight);
+        if (ColorHot = ColorBtnFace) then
+          Exit(ColorBtnFace);
 
         if (TTrackBarItemState.Pressed in State) then
         begin
           ColorBtnFace := SetAlpha(ColorBtnFace, 192);
           ColorHot := SetAlpha(ColorHot, 240);
-          Result := BlendColorAdd(ColorBtnFace, ColorHot);
         end else
         if (TTrackBarItemState.Hot in State) then
         begin
           ColorBtnFace := SetAlpha(ColorBtnFace, 240);
           ColorHot := SetAlpha(ColorHot, 240);
-          Result := BlendColorAdd(ColorBtnFace, ColorHot);
         end;
+        Result := BlendColorAdd(ColorBtnFace, ColorHot);
       end;
 
     TTrackBarColor.ButtonFocusRect:
       Result := GetItemColor(TTrackBarColor.Button, State) xor $00FFFFFF; // Inverse
 
     TTrackBarColor.ButtonGrip:
-      if (Enabled) and not(TTrackBarItemState.Disabled in State) then
-        Result := GetColor(cl3DDkShadow)
-      else
-        Result := GetColor(clBtnShadow);
+      begin
+        if (not Enabled) then
+          Include(State, TTrackBarItemState.Disabled);
+        Result := GetColor(TrackBarDefaultColors[Item], State);
+      end
 
   else
     Result := clRed32; // Error!
@@ -5844,8 +5835,6 @@ begin
   r := APaintData.BoundsRect;
 
   ColorGrip := FTrackBar.GetItemColor(TTrackBarColor.ButtonGrip, APaintData.State);
-  if (TTrackBarItemState.Disabled in APaintData.State) then
-    ColorGrip := Desaturate(ColorGrip);
 
   InnerMargin := -5;
   DotSpace := 2;
@@ -5890,8 +5879,6 @@ begin
   r := APaintData.BoundsRect;
 
   ColorGrip := FTrackBar.GetItemColor(TTrackBarColor.ButtonGrip, APaintData.State);
-  if (TTrackBarItemState.Disabled in APaintData.State) then
-    ColorGrip := Desaturate(ColorGrip);
 
   InnerMargin := -4;
   LineSpace := 3;
@@ -6449,7 +6436,7 @@ begin
 
     StrokeBrush := TStrokeBrush.Create(Canvas.Brushes);
     StrokeBrush.StrokeWidth := FBorderWidth;
-    StrokeBrush.FillColor := Trackbar.GetItemColor(TTrackBarColor.ButtonShadow, APaintData.State);
+    StrokeBrush.FillColor := Trackbar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, APaintData.State);
     StrokeBrush.Visible := False;
 
     Center := GR32.FloatPoint((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
