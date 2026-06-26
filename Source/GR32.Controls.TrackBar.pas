@@ -594,16 +594,11 @@ type
     class property TicksStyles: TTrackBarTicksStyleList read FTicksStyles;
 
   private const
-    mmMajor = 0;
-    mmMinor = 1;
     DefaultOptions = [TTrackBarTicksOption.FractionalExtremes];
     DefaultPosition = [TTrackBarPosition.TopLeft, TTrackBarPosition.BottomRight];
     DefaultScaling = [TTrackBarTicksScaling.Scale5, TTrackBarTicksScaling.Scale10];
     DefaultMargin = 2;
     DefaultMinSpacing = 8;
-    DefaultLevels = 1;
-    DefaultSizeMajor = 5;
-    DefaultSizeMinor = 3;
 
   protected type
     TTrackBarTicksPaintEvent = procedure(Sender: TTrackBarTicksStyle; ABuffer: TBitmap32; var APaintData: TTrackBarTicksPaintData; var Handled: boolean) of object;
@@ -613,23 +608,15 @@ type
     FPosition: TTrackBarPositions;
     FMargin: integer;
     FMinSpacing: integer;
-    FLevels: integer;
     FScaling: TTrackBarTicksScalings;
-    FSize: array[mmMajor..mmMinor] of integer;
-    FColor: array[mmMajor..mmMinor] of TColor32;
 
     FPaintHandler: TTrackBarTicksPaintEvent;
     FOptions: TTrackBarTicksOptions;
 
   protected
-    function GetTickSize(Index: integer): integer;
-    procedure SetTickSize(Index: integer; Value: integer); virtual;
-    function GetColor(Index: integer): TColor32;
-    procedure SetColor(Index: integer; const Value: TColor32); virtual;
     procedure SetPosition(const Value: TTrackBarPositions); virtual;
     procedure SetMargin(Value: integer); virtual;
     procedure SetMinSpacing(Value: integer); virtual;
-    procedure SetLevels(Value: integer); virtual;
     procedure SetOptions(const Value: TTrackBarTicksOptions); virtual;
     procedure SetScaling(Value: TTrackBarTicksScalings); virtual;
 
@@ -655,13 +642,8 @@ type
     property Position: TTrackBarPositions read FPosition write SetPosition default DefaultPosition;
     property Margin: integer read FMargin write SetMargin default DefaultMargin;
     property MinSpacing: integer read FMinSpacing write SetMinSpacing default DefaultMinSpacing;
-    property Levels: integer read FLevels write SetLevels default DefaultLevels;
     property Scaling: TTrackBarTicksScalings read FScaling write SetScaling default DefaultScaling;
     property Options: TTrackBarTicksOptions read FOptions write SetOptions default DefaultOptions;
-    property MajorSize: integer index mmMajor read GetTickSize write SetTickSize default DefaultSizeMajor;
-    property MinorSize: integer index mmMinor read GetTickSize write SetTickSize default DefaultSizeMinor;
-    property MajorColor: TColor32 index mmMajor read GetColor write SetColor default clBlack32;
-    property MinorColor: TColor32 index mmMinor read GetColor write SetColor default clDarkGrey32;
 
   public
     constructor Create(ATrackbar: TCustomTrackBar32); override;
@@ -1642,23 +1624,108 @@ type
 //------------------------------------------------------------------------------
 
 //------------------------------------------------------------------------------
+// TTrackBarTicksStyleSimple
+//------------------------------------------------------------------------------
+// Simple tick marks top and/or bottom
+//------------------------------------------------------------------------------
+type
+  TTrackBarTicksStyleSimple = class(TTrackBarTicksStyle)
+  private
+    FFrequency: integer;
+    FSize: integer;
+    FColor: TColor32;
+
+  protected
+    procedure SetFrequency(Value: integer);
+    procedure SetTickSize(Value: integer); virtual;
+    procedure SetColor(const Value: TColor32); virtual;
+
+  private const
+    DefaultFrequency = 10;
+    DefaultSize = 5;
+    DefaultColor = clBlack32;
+
+  protected
+    procedure GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData); override;
+    procedure GetLevelInfo(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);  override;
+
+  public
+    constructor Create(ATrackbar: TCustomTrackBar32); override;
+
+    procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
+    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+
+    procedure GetSizes(var Sizes: TRect); override;
+
+  published
+    property Frequency: integer read FFrequency write SetFrequency default DefaultFrequency;
+    property Size: integer read FSize write SetTickSize default DefaultSize;
+    property Color: TColor32 read FColor write SetColor default DefaultColor;
+    property Position;
+    property Margin;
+    property Visible;
+    property OnPaint;
+  end;
+
+
+//------------------------------------------------------------------------------
 // TTrackBarTicksStyleAdvanced
 //------------------------------------------------------------------------------
-// Multi-level tick marks top and/or bottom
+// Advanced tick marks top and/or bottom
 //------------------------------------------------------------------------------
 type
   TTrackBarTicksStyleAdvanced = class(TTrackBarTicksStyle)
+  private const
+    mmMajor = 0;
+    mmMinor = 1;
+    DefaultOptions = [TTrackBarTicksOption.FractionalExtremes];
+    DefaultPosition = [TTrackBarPosition.TopLeft, TTrackBarPosition.BottomRight];
+    DefaultScaling = [TTrackBarTicksScaling.Scale5, TTrackBarTicksScaling.Scale10];
+    DefaultMargin = 2;
+    DefaultMinSpacing = 8;
+    DefaultLevels = 1;
+    DefaultSizeMajor = 5;
+    DefaultSizeMinor = 3;
+
+  private
+    FLevels: integer;
+    FSize: array[mmMajor..mmMinor] of integer;
+    FColor: array[mmMajor..mmMinor] of TColor32;
+
+  protected
+    procedure SetLevels(Value: integer); virtual;
+    function GetTickSize(Index: integer): integer;
+    procedure SetTickSize(Index: integer; Value: integer); virtual;
+    function GetColor(Index: integer): TColor32;
+    procedure SetColor(Index: integer; const Value: TColor32); virtual;
+
+  protected
+    procedure GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData); override;
+    procedure GetLevelInfo(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);  override;
+
+  public
+    constructor Create(ATrackbar: TCustomTrackBar32); override;
+
+    procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
+    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+
+    procedure GetSizes(var Sizes: TRect); override;
+
   published
+    property Levels: integer read FLevels write SetLevels default DefaultLevels;
+    property MajorSize: integer index mmMajor read GetTickSize write SetTickSize default DefaultSizeMajor;
+    property MinorSize: integer index mmMinor read GetTickSize write SetTickSize default DefaultSizeMinor;
+    property MajorColor: TColor32 index mmMajor read GetColor write SetColor default clBlack32;
+    property MinorColor: TColor32 index mmMinor read GetColor write SetColor default clDarkGrey32;
     property Position;
     property Margin;
     property MinSpacing;
-    property Levels;
     property Scaling;
     property Options;
-    property MajorSize;
-    property MinorSize;
-    property MajorColor;
-    property MinorColor;
+    property Visible;
+    property OnPaint;
   end;
 
 
@@ -4134,17 +4201,25 @@ begin
   if (Value = FTrackStyle) then
     exit;
 
-  if (FTrack <> nil) then
-  begin
-    FTrack.Free;
-    FTrack := nil;
+  BeginUpdate;
+  try
+
+    if (FTrack <> nil) then
+    begin
+      FTrack.Free;
+      FTrack := nil;
+    end;
+
+    FTrackStyle := Value;
+    FTrack := FTrackStyle.Create(Self);
+
+    Changed;
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Track);
+
+  finally
+    EndUpdate;
   end;
 
-  FTrackStyle := Value;
-  FTrack := FTrackStyle.Create(Self);
-
-  Changed;
-  InvalidatePaintInfo(TTrackBarPaintInfoState.Track);
   AdjustBounds;
 end;
 
@@ -4182,7 +4257,7 @@ end;
 
 function TCustomTrackBar32.DefaultTicksStyle: TTrackBarTicksStyleClass;
 begin
-  Result := TTrackBarTicksStyleAdvanced;
+  Result := TTrackBarTicksStyleSimple;
 end;
 
 procedure TCustomTrackBar32.SetTicksStyle(Value: TTrackBarTicksStyleClass);
@@ -4193,17 +4268,25 @@ begin
   if (Value = FTicksStyle) then
     exit;
 
-  if (FTicks <> nil) then
-  begin
-    FTicks.Free;
-    FTicks := nil;
+  BeginUpdate;
+  try
+
+    if (FTicks <> nil) then
+    begin
+      FTicks.Free;
+      FTicks := nil;
+    end;
+
+    FTicksStyle := Value;
+    FTicks := FTicksStyle.Create(Self);
+
+    Changed;
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Ticks);
+
+  finally
+    EndUpdate;
   end;
 
-  FTicksStyle := Value;
-  FTicks := FTicksStyle.Create(Self);
-
-  Changed;
-  InvalidatePaintInfo(TTrackBarPaintInfoState.Ticks);
   AdjustBounds;
 end;
 
@@ -4226,24 +4309,33 @@ begin
   else
     LabelsClass := TTrackBarLabelsClass(Value.ClassType); // Dangerous! Ticks might not know how to handle any labels class other than its own
 
-  if (FLabels <> nil) and (FLabels.ClassType <> LabelsClass) then
-  begin
-    // Existing labels is wrong type; Free it so we can create a new one.
-    FTicks.SetLabels(nil);
-    FLabels.Free;
-    FLabels := nil;
+  BeginUpdate;
+  try
+
+    if (FLabels <> nil) and (FLabels.ClassType <> LabelsClass) then
+    begin
+      // Existing labels is wrong type; Free it so we can create a new one.
+      FTicks.SetLabels(nil);
+      FLabels.Free;
+      FLabels := nil;
+    end;
+
+    if (FLabels = nil) then
+    begin
+      FLabels := LabelsClass.Create(Self);
+      FTicks.SetLabels(FLabels);
+    end else
+    if (Value = FLabels) then
+      exit;
+
+    if (Value <> nil) then
+      FLabels.Assign(Value);
+
+    Changed;
+
+  finally
+    EndUpdate;
   end;
-
-  if (FLabels = nil) then
-  begin
-    FLabels := LabelsClass.Create(Self);
-    FTicks.SetLabels(FLabels);
-  end else
-  if (Value = FLabels) then
-    exit;
-
-  if (Value <> nil) then
-    FLabels.Assign(Value);
 
   InvalidatePaintInfo(TTrackBarPaintInfoState.Labels);
 end;
@@ -8013,13 +8105,8 @@ begin
   FPosition := DefaultPosition;
   FMargin := DefaultMargin;
   FMinSpacing := DefaultMinSpacing;
-  FLevels := DefaultLevels;
   FScaling := DefaultScaling;
   FOptions := DefaultOptions;
-  FColor[mmMajor] := clBlack32;
-  FColor[mmMinor] := clDarkGrey32;
-  FSize[mmMajor] := DefaultSizeMajor;
-  FSize[mmMinor] := DefaultSizeMinor;
 end;
 
 class destructor TTrackBarTicksStyle.Destroy;
@@ -8091,11 +8178,7 @@ begin
 
       PaintInfo.OuterTicksRect := PaintInfo.InnerTicksRect;
 
-      if (TTrackBarPosition.TopLeft in FPosition) then
-        Dec(PaintInfo.OuterTicksRect.Top, MajorSize);
-
-      if (TTrackBarPosition.BottomRight in FPosition) then
-        Inc(PaintInfo.OuterTicksRect.Bottom, MajorSize);
+      // Derived classes will adjust OuterTicksRect for tick size
     end else
       PaintInfo.OuterTicksRect := PaintInfo.InnerTicksRect;
 
@@ -8117,11 +8200,7 @@ begin
 
       PaintInfo.OuterTicksRect := PaintInfo.InnerTicksRect;
 
-      if (TTrackBarPosition.TopLeft in FPosition) then
-        Dec(PaintInfo.OuterTicksRect.Left, MajorSize);
-
-      if (TTrackBarPosition.BottomRight in FPosition) then
-        Inc(PaintInfo.OuterTicksRect.Right, MajorSize);
+      // Derived classes will adjust OuterTicksRect for tick size
     end else
       PaintInfo.OuterTicksRect := PaintInfo.InnerTicksRect;
 
@@ -8140,27 +8219,530 @@ begin
     if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
     begin
       if (TTrackBarPosition.TopLeft in Position) then
-        Sizes.Top := Margin + MajorSize;
+        Sizes.Top := Margin;
 
       if (TTrackBarPosition.BottomRight in Position) then
-        Sizes.Bottom := Margin + MajorSize;
+        Sizes.Bottom := Margin;
     end else
     begin
       if (TTrackBarPosition.TopLeft in Position) then
-        Sizes.Left := Margin + MajorSize;
+        Sizes.Left := Margin;
 
       if (TTrackBarPosition.BottomRight in Position) then
-        Sizes.Right := Margin + MajorSize;
+        Sizes.Right := Margin;
+    end;
+
+    // Derived classes will adjust Sizea for tick size
+  end;
+end;
+
+procedure TTrackBarTicksStyle.GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+begin
+  SetLength(APaintData.Ticks, 0);
+end;
+
+function TTrackBarTicksStyle.GetLabelsClass: TTrackBarLabelsClass;
+begin
+  Result := TTrackBarLabels;
+end;
+
+procedure TTrackBarTicksStyle.GetLevelInfo(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+begin
+  SetLength(APaintData.LevelInfo, 0);
+end;
+
+function TTrackBarTicksStyle.GetElementSize: TElementSize;
+var
+  Sizes: TRect;
+begin
+  GetSizes(Sizes);
+
+  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+  begin
+    Result.Above := Sizes.Top;
+    Result.Below := Sizes.Bottom;
+  end else
+  begin
+    Result.Above := Sizes.Left;
+    Result.Below := Sizes.Right;
+  end;
+end;
+
+procedure TTrackBarTicksStyle.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarTicksStyle) then
+    begin
+      Position := TTrackBarTicksStyle(Source).Position;
+      Margin := TTrackBarTicksStyle(Source).Margin;
+      OnPaint := TTrackBarTicksStyle(Source).OnPaint;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarTicksStyle.GetPaintData(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+begin
+  // Note: Since labels rely on tick data we need to calculate levels and ticks even
+  // if the ticks aren't being shown. The caller can choose not to call this method if
+  // neither ticks nor labels are visible.
+
+  if (APaintInfo.InnerTicksRect.Width < 0) or (APaintInfo.InnerTicksRect.Height < 0) then
+    exit;
+
+  GetLevelInfo(APaintInfo, APaintData);
+
+  if (Length(APaintData.LevelInfo) = 0) then
+    exit;
+
+  GetTicks(APaintInfo, APaintData);
+end;
+
+function TTrackBarTicksStyle.DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarTicksPaintData): boolean;
+begin
+  Result := False;
+  if (Assigned(FPaintHandler)) then
+    FPaintHandler(Self, Buffer, APaintData, Result);
+end;
+
+procedure TTrackBarTicksStyle.Paint(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+begin
+  if (not FVisible) or (FPosition = []) then
+    exit;
+
+  if (TrackBar.Width <= 0) or (TrackBar.Height <= 0) then
+    exit;
+
+  if (Length(APaintData.LevelInfo) = 0) then
+    exit;
+
+  if (Length(APaintData.Ticks) = 0) then
+    exit;
+
+  if (DoPaint(Buffer, APaintData)) then
+    exit;
+
+  PaintTicks(Buffer, APaintInfo, APaintData);
+end;
+
+procedure TTrackBarTicksStyle.PaintInfoInvalidatedNotification(PaintInfoState: TTrackBarPaintInfoState);
+begin
+  inherited;
+
+  case PaintInfoState of
+    TTrackBarPaintInfoState.Track:
+      InvalidatePaintInfo(TTrackBarPaintInfoState.Ticks);
+  end;
+end;
+
+procedure TTrackBarTicksStyle.PaintTicks(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+
+  procedure PaintTick(Index: integer);
+  var
+    PixelPos: integer;
+    LevelInfo: TTicksLevelInfo;
+  begin
+    PixelPos := APaintData.Ticks[Index].PixelPos;
+    LevelInfo := APaintData.LevelInfo[APaintData.Ticks[Index].Level];
+
+    if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    begin
+      Inc(PixelPos, APaintInfo.InnerTicksRect.Left);
+
+
+      if (TTrackBarPosition.TopLeft in FPosition) then
+        // If Track.Size=0 then Top=Bottom and the two tick segments will overlap vertically
+        // unless we move one of them 1 pixel. We do this with Top-1
+        Buffer.VertLineS(PixelPos, APaintInfo.InnerTicksRect.Top-1, APaintInfo.InnerTicksRect.Top-1 - (LevelInfo.Size - 1), LevelInfo.Color);
+
+      if (TTrackBarPosition.BottomRight in FPosition) then
+        Buffer.VertLineS(PixelPos, APaintInfo.InnerTicksRect.Bottom, APaintInfo.InnerTicksRect.Bottom + (LevelInfo.Size - 1), LevelInfo.Color);
+    end else
+    begin
+      Inc(PixelPos, APaintInfo.InnerTicksRect.Top);
+
+      if (TTrackBarPosition.TopLeft in FPosition) then
+        Buffer.HorzLineS(APaintInfo.InnerTicksRect.Left-1, PixelPos, APaintInfo.InnerTicksRect.Left-1 - (LevelInfo.Size - 1), LevelInfo.Color);
+
+      if (TTrackBarPosition.BottomRight in FPosition) then
+        Buffer.HorzLineS(APaintInfo.InnerTicksRect.Right, PixelPos, APaintInfo.InnerTicksRect.Right + (LevelInfo.Size - 1), LevelInfo.Color);
+    end;
+  end;
+
+var
+  i: integer;
+begin
+  for i := 0 to High(APaintData.Ticks) do
+    PaintTick(i);
+end;
+
+procedure TTrackBarTicksStyle.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+  Margin := MulDiv(FMargin, NewPPI, CurrentPPI);
+  MinSpacing := MulDiv(MinSpacing, NewPPI, CurrentPPI);
+end;
+
+procedure TTrackBarTicksStyle.SetOptions(const Value: TTrackBarTicksOptions);
+begin
+  if (FOptions = Value) then
+    exit;
+
+  FOptions := Value;
+
+  Changed;
+end;
+
+procedure TTrackBarTicksStyle.SetMargin(Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FMargin = Value) then
+    exit;
+
+  FMargin := Value;
+
+  Changed(True);
+end;
+
+procedure TTrackBarTicksStyle.SetMinSpacing(Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FMinSpacing = Value) then
+    exit;
+
+  FMinSpacing := Value;
+
+  Changed;
+end;
+
+procedure TTrackBarTicksStyle.SetPosition(const Value: TTrackBarPositions);
+begin
+  if (FPosition = Value) then
+    exit;
+
+  FPosition := Value;
+
+  Changed(True);
+end;
+
+procedure TTrackBarTicksStyle.SetScaling(Value: TTrackBarTicksScalings);
+begin
+  if (Value = []) then
+     Value := DefaultScaling;
+
+  if (FScaling = Value) then
+    exit;
+
+  FScaling := Value;
+
+  Changed;
+end;
+
+procedure TTrackBarTicksStyle.SetLabels(Value: TCustomTrackBarLabels);
+begin
+  FLabels := Value;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBarTicksStyleSimple
+//
+//------------------------------------------------------------------------------
+constructor TTrackBarTicksStyleSimple.Create(ATrackbar: TCustomTrackBar32);
+begin
+  inherited;
+  FFrequency := DefaultFrequency;
+  FSize := DefaultSize;
+  FColor := DefaultColor;
+end;
+
+procedure TTrackBarTicksStyleSimple.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarTicksStyleSimple) then
+    begin
+      Frequency := TTrackBarTicksStyleSimple(Source).Frequency;
+      Size := TTrackBarTicksStyleSimple(Source).Size;
+      Color := TTrackBarTicksStyleSimple(Source).Color;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarTicksStyleSimple.GetLevelInfo(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+begin
+  if (Size > 0) then
+  begin
+    SetLength(APaintData.LevelInfo, 1);
+    APaintData.LevelInfo[0].Size := Size;
+    APaintData.LevelInfo[0].Color := Color;
+  end else
+    SetLength(APaintData.LevelInfo, 0);
+end;
+
+procedure TTrackBarTicksStyleSimple.GetSizes(var Sizes: TRect);
+begin
+  inherited;
+
+  if (Visible) then
+  begin
+    if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    begin
+      if (TTrackBarPosition.TopLeft in Position) then
+        Sizes.Top := Sizes.Top + Size;
+
+      if (TTrackBarPosition.BottomRight in Position) then
+        Sizes.Bottom := Sizes.Bottom + Size;
+    end else
+    begin
+      if (TTrackBarPosition.TopLeft in Position) then
+        Sizes.Left := Sizes.Left + Size;
+
+      if (TTrackBarPosition.BottomRight in Position) then
+        Sizes.Right := Sizes.Right + Size;
     end;
   end;
 end;
 
-function TTrackBarTicksStyle.GetTickSize(Index: integer): integer;
+procedure TTrackBarTicksStyleSimple.GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+var
+  i: integer;
+  PositionRange: integer;
+  TickCount: Cardinal;
+  Tick: integer;
+  ActualFrequency: integer;
 begin
-  Result := FSize[Index];
+  PositionRange := Trackbar.PositionMax - Trackbar.PositionMin;
+  if (PositionRange = 0) then
+  begin
+    SetLength(APaintData.Ticks, 0);
+    exit;
+  end;
+
+  ActualFrequency := FFrequency;
+  if (ActualFrequency <= 0) then
+    ActualFrequency := PositionRange;
+
+  TickCount := (PositionRange div ActualFrequency) + 1;
+  if (PositionRange mod ActualFrequency <> 0) then
+    Inc(TickCount);
+
+  SetLength(APaintData.Ticks, TickCount);
+
+  for i := 0 to TickCount - 2 do
+  begin
+    Tick := Trackbar.PositionMin + i * ActualFrequency;
+    APaintData.Ticks[i].Position := Tick;
+    APaintData.Ticks[i].Level := 0;
+    APaintData.Ticks[i].Ratio := (Tick - Trackbar.PositionMin) / PositionRange;
+    if (TrackBar.Reverse) then
+      APaintData.Ticks[i].Ratio := 1 - APaintData.Ticks[i].Ratio;
+    APaintData.Ticks[i].PixelPos := Round(APaintInfo.TicksPixelRange * APaintData.Ticks[i].Ratio);
+  end;
+
+  // Last tick is always PositionMax
+  APaintData.Ticks[TickCount - 1].Position := Trackbar.PositionMax;
+  APaintData.Ticks[TickCount - 1].Level := 0;
+  APaintData.Ticks[TickCount - 1].Ratio := 1.0;
+  if (TrackBar.Reverse) then
+    APaintData.Ticks[TickCount - 1].Ratio := 0.0;
+  APaintData.Ticks[TickCount - 1].PixelPos := Round(APaintInfo.TicksPixelRange * APaintData.Ticks[TickCount - 1].Ratio);
+
+  APaintData.ZeroIndex := 0;
+  for i := 0 to TickCount - 1 do
+    if (APaintData.Ticks[i].Position = 0) then
+    begin
+      APaintData.ZeroIndex := i;
+      break;
+    end;
 end;
 
-procedure TTrackBarTicksStyle.GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+procedure TTrackBarTicksStyleSimple.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+
+  SetTickSize(MulDiv(FSize, NewPPI, CurrentPPI));
+end;
+
+procedure TTrackBarTicksStyleSimple.SetColor(const Value: TColor32);
+begin
+  if (FColor = Value) then
+    exit;
+
+  FColor := Value;
+  Changed;
+end;
+
+procedure TTrackBarTicksStyleSimple.SetFrequency(Value: integer);
+begin
+  if (FFrequency = Value) then
+    exit;
+
+  FFrequency := Value;
+  Changed;
+end;
+
+
+procedure TTrackBarTicksStyleSimple.SetTickSize(Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FSize = Value) then
+    exit;
+
+  FSize := Value;
+  Changed(True);
+end;
+
+procedure TTrackBarTicksStyleSimple.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+begin
+  inherited;
+
+  if (not Visible) then
+    exit;
+
+  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+  begin
+    if (TTrackBarPosition.TopLeft in FPosition) then
+      Dec(PaintInfo.OuterTicksRect.Top, Size);
+
+    if (TTrackBarPosition.BottomRight in FPosition) then
+      Inc(PaintInfo.OuterTicksRect.Bottom, Size);
+  end else
+  begin
+    if (TTrackBarPosition.TopLeft in FPosition) then
+      Dec(PaintInfo.OuterTicksRect.Left, Size);
+
+    if (TTrackBarPosition.BottomRight in FPosition) then
+      Inc(PaintInfo.OuterTicksRect.Right, Size);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBarTicksStyleAdvanced
+//
+//------------------------------------------------------------------------------
+procedure TTrackBarTicksStyleAdvanced.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarTicksStyleAdvanced) then
+    begin
+      MinSpacing := TTrackBarTicksStyleAdvanced(Source).MinSpacing;
+      Levels := TTrackBarTicksStyleAdvanced(Source).Levels;
+      Scaling := TTrackBarTicksStyleAdvanced(Source).Scaling;
+      Options := TTrackBarTicksStyleAdvanced(Source).Options;
+      MinorColor := TTrackBarTicksStyleAdvanced(Source).MinorColor;
+      MajorColor := TTrackBarTicksStyleAdvanced(Source).MajorColor;
+      MinorSize := TTrackBarTicksStyleAdvanced(Source).MinorSize;
+      MajorSize := TTrackBarTicksStyleAdvanced(Source).MajorSize;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+constructor TTrackBarTicksStyleAdvanced.Create(ATrackbar: TCustomTrackBar32);
+begin
+  inherited;
+
+  FLevels := DefaultLevels;
+  FColor[mmMajor] := clBlack32;
+  FColor[mmMinor] := clDarkGrey32;
+  FSize[mmMajor] := DefaultSizeMajor;
+  FSize[mmMinor] := DefaultSizeMinor;
+end;
+
+function TTrackBarTicksStyleAdvanced.GetColor(Index: integer): TColor32;
+begin
+  Result := FColor[Index];
+end;
+
+procedure TTrackBarTicksStyleAdvanced.GetLevelInfo(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
+var
+  PaintMajor, PaintMinor: boolean;
+  Size: integer;
+  i: integer;
+begin
+  // The size specifies the ending point relative to InnerRect, going outward.
+  // Both major and minor ticks are optional.
+  PaintMajor := (FSize[mmMajor] > 0);
+  PaintMinor := (FSize[mmMinor] > 0);
+
+  // If we have both a major and a minor size then we can use the
+  // tick levels to interpolate between them. Correspondingly, we
+  // also use it to interpolate between the major and minor colors.
+  //
+  // The level values goes from 0 to FLevels-1 where 0 corresponds to the
+  // major size and FLevels-1 corresponds to the minor size.
+  if (PaintMajor and PaintMinor) and (FLevels > 1) then
+  begin
+    SetLength(APaintData.LevelInfo, FLevels);
+    Size := FSize[mmMajor] - FSize[mmMinor];
+    for i := 0 to FLevels-1 do
+    begin
+      APaintData.LevelInfo[i].Size := FSize[mmMinor] + MulDiv(Size, FLevels - 1 - i, FLevels - 1);
+      APaintData.LevelInfo[i].Color := CombineReg(FColor[mmMajor], FColor[mmMinor], MulDiv(255, FLevels - 1 - i, FLevels - 1));
+    end;
+  end else
+  if (PaintMajor or PaintMinor) then
+  begin
+    SetLength(APaintData.LevelInfo, 1);
+    if (PaintMajor) then
+    begin
+      APaintData.LevelInfo[0].Size := FSize[mmMajor];
+      APaintData.LevelInfo[0].Color := FColor[mmMajor];
+    end else
+    begin
+      APaintData.LevelInfo[0].Size := FSize[mmMinor];
+      APaintData.LevelInfo[0].Color := FColor[mmMinor];
+    end;
+  end else
+    SetLength(APaintData.LevelInfo, 0);
+end;
+
+procedure TTrackBarTicksStyleAdvanced.GetSizes(var Sizes: TRect);
+begin
+  inherited;
+
+  if (Visible) then
+  begin
+    if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    begin
+      if (TTrackBarPosition.TopLeft in Position) then
+        Sizes.Top := Sizes.Top + MajorSize;
+
+      if (TTrackBarPosition.BottomRight in Position) then
+        Sizes.Bottom := Sizes.Bottom + MajorSize;
+    end else
+    begin
+      if (TTrackBarPosition.TopLeft in Position) then
+        Sizes.Left := Sizes.Left + MajorSize;
+
+      if (TTrackBarPosition.BottomRight in Position) then
+        Sizes.Right := Sizes.Right + MajorSize;
+    end;
+  end;
+end;
+
+procedure TTrackBarTicksStyleAdvanced.GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
 var
   i: integer;
   PositionRange: integer;
@@ -8343,208 +8925,22 @@ begin
   end;
 end;
 
-function TTrackBarTicksStyle.GetLabelsClass: TTrackBarLabelsClass;
+function TTrackBarTicksStyleAdvanced.GetTickSize(Index: integer): integer;
 begin
-  Result := TTrackBarLabels;
+  Result := FSize[Index];
 end;
 
-procedure TTrackBarTicksStyle.GetLevelInfo(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
-var
-  PaintMajor, PaintMinor: boolean;
-  Size: integer;
-  i: integer;
-begin
-  // The size specifies the ending point relative to InnerRect, going outward.
-  // Both major and minor ticks are optional.
-  PaintMajor := (FSize[mmMajor] > 0);
-  PaintMinor := (FSize[mmMinor] > 0);
-
-
-  // If we have both a major and a minor size then we can use the
-  // tick levels to interpolate between them. Correspondingly, we
-  // also use it to interpolate between the major and minor colors.
-  //
-  // The level values goes from 0 to FLevels-1 where 0 corresponds to the
-  // major size and FLevels-1 corresponds to the minor size.
-  if (PaintMajor and PaintMinor) and (FLevels > 1) then
-  begin
-    SetLength(APaintData.LevelInfo, FLevels);
-    Size := FSize[mmMajor] - FSize[mmMinor];
-    for i := 0 to FLevels-1 do
-    begin
-      APaintData.LevelInfo[i].Size := FSize[mmMinor] + MulDiv(Size, FLevels - 1 - i, FLevels - 1);
-      APaintData.LevelInfo[i].Color := CombineReg(FColor[mmMajor], FColor[mmMinor], MulDiv(255, FLevels - 1 - i, FLevels - 1));
-    end;
-  end else
-  if (PaintMajor or PaintMinor) then
-  begin
-    SetLength(APaintData.LevelInfo, 1);
-    if (PaintMajor) then
-    begin
-      APaintData.LevelInfo[0].Size := FSize[mmMajor];
-      APaintData.LevelInfo[0].Color := FColor[mmMajor];
-    end else
-    begin
-      APaintData.LevelInfo[0].Size := FSize[mmMinor];
-      APaintData.LevelInfo[0].Color := FColor[mmMinor];
-    end;
-  end else
-    SetLength(APaintData.LevelInfo, 0);
-end;
-
-function TTrackBarTicksStyle.GetColor(Index: integer): TColor32;
-begin
-  Result := FColor[Index];
-end;
-
-function TTrackBarTicksStyle.GetElementSize: TElementSize;
-var
-  Sizes: TRect;
-begin
-  GetSizes(Sizes);
-
-  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
-  begin
-    Result.Above := Sizes.Top;
-    Result.Below := Sizes.Bottom;
-  end else
-  begin
-    Result.Above := Sizes.Left;
-    Result.Below := Sizes.Right;
-  end;
-end;
-
-procedure TTrackBarTicksStyle.Assign(Source: TPersistent);
-begin
-  BeginUpdate;
-  try
-    inherited;
-
-    if (Source is TTrackBarTicksStyle) then
-    begin
-      Position := TTrackBarTicksStyle(Source).Position;
-      Margin := TTrackBarTicksStyle(Source).Margin;
-      MinSpacing := TTrackBarTicksStyle(Source).MinSpacing;
-      Levels := TTrackBarTicksStyle(Source).Levels;
-      Scaling := TTrackBarTicksStyle(Source).Scaling;
-      Options := TTrackBarTicksStyle(Source).Options;
-      SetColor(mmMajor, TTrackBarTicksStyle(Source).GetColor(mmMajor));
-      SetColor(mmMinor, TTrackBarTicksStyle(Source).GetColor(mmMinor));
-      SetTickSize(mmMajor, TTrackBarTicksStyle(Source).GetTickSize(mmMajor));
-      SetTickSize(mmMinor, TTrackBarTicksStyle(Source).GetTickSize(mmMinor));
-      OnPaint := TTrackBarTicksStyle(Source).OnPaint;
-    end;
-  finally
-    EndUpdate;
-  end;
-end;
-
-procedure TTrackBarTicksStyle.GetPaintData(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
-begin
-  // Note: Since labels rely on tick data we need to calculate levels and ticks even
-  // if the ticks aren't being shown. The caller can choose not to call this method if
-  // neither ticks nor labels are visible.
-
-  if (APaintInfo.InnerTicksRect.Width < 0) or (APaintInfo.InnerTicksRect.Height < 0) then
-    exit;
-
-
-  GetLevelInfo(APaintInfo, APaintData);
-
-  if (Length(APaintData.LevelInfo) = 0) then
-    exit;
-
-  GetTicks(APaintInfo, APaintData);
-end;
-
-function TTrackBarTicksStyle.DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarTicksPaintData): boolean;
-begin
-  Result := False;
-  if (Assigned(FPaintHandler)) then
-    FPaintHandler(Self, Buffer, APaintData, Result);
-end;
-
-procedure TTrackBarTicksStyle.Paint(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
-begin
-  if (not FVisible) or (FPosition = []) then
-    exit;
-
-  if (TrackBar.Width <= 0) or (TrackBar.Height <= 0) then
-    exit;
-
-  if (Length(APaintData.LevelInfo) = 0) then
-    exit;
-
-  if (Length(APaintData.Ticks) = 0) then
-    exit;
-
-  if (DoPaint(Buffer, APaintData)) then
-    exit;
-
-  PaintTicks(Buffer, APaintInfo, APaintData);
-end;
-
-procedure TTrackBarTicksStyle.PaintInfoInvalidatedNotification(PaintInfoState: TTrackBarPaintInfoState);
+procedure TTrackBarTicksStyleAdvanced.ScaleForPPI(CurrentPPI, NewPPI: Integer);
 begin
   inherited;
 
-  case PaintInfoState of
-    TTrackBarPaintInfoState.Track:
-      InvalidatePaintInfo(TTrackBarPaintInfoState.Ticks);
-  end;
-end;
-
-procedure TTrackBarTicksStyle.PaintTicks(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData);
-
-  procedure PaintTick(Index: integer);
-  var
-    PixelPos: integer;
-    LevelInfo: TTicksLevelInfo;
-  begin
-    PixelPos := APaintData.Ticks[Index].PixelPos;
-    LevelInfo := APaintData.LevelInfo[APaintData.Ticks[Index].Level];
-
-    if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
-    begin
-      Inc(PixelPos, APaintInfo.InnerTicksRect.Left);
-
-
-      if (TTrackBarPosition.TopLeft in FPosition) then
-        // If Track.Size=0 then Top=Bottom and the two tick segments will overlap vertically
-        // unless we move one of them 1 pixel. We do this with Top-1
-        Buffer.VertLineS(PixelPos, APaintInfo.InnerTicksRect.Top-1, APaintInfo.InnerTicksRect.Top-1 - (LevelInfo.Size - 1), LevelInfo.Color);
-
-      if (TTrackBarPosition.BottomRight in FPosition) then
-        Buffer.VertLineS(PixelPos, APaintInfo.InnerTicksRect.Bottom, APaintInfo.InnerTicksRect.Bottom + (LevelInfo.Size - 1), LevelInfo.Color);
-    end else
-    begin
-      Inc(PixelPos, APaintInfo.InnerTicksRect.Top);
-
-      if (TTrackBarPosition.TopLeft in FPosition) then
-        Buffer.HorzLineS(APaintInfo.InnerTicksRect.Left-1, PixelPos, APaintInfo.InnerTicksRect.Left-1 - (LevelInfo.Size - 1), LevelInfo.Color);
-
-      if (TTrackBarPosition.BottomRight in FPosition) then
-        Buffer.HorzLineS(APaintInfo.InnerTicksRect.Right, PixelPos, APaintInfo.InnerTicksRect.Right + (LevelInfo.Size - 1), LevelInfo.Color);
-    end;
-  end;
-
-var
-  i: integer;
-begin
-  for i := 0 to High(APaintData.Ticks) do
-    PaintTick(i);
-end;
-
-procedure TTrackBarTicksStyle.ScaleForPPI(CurrentPPI, NewPPI: Integer);
-begin
-  inherited;
   SetTickSize(0, MulDiv(FSize[0], NewPPI, CurrentPPI));
   SetTickSize(1, MulDiv(FSize[1], NewPPI, CurrentPPI));
   Margin := MulDiv(FMargin, NewPPI, CurrentPPI);
   MinSpacing := MulDiv(MinSpacing, NewPPI, CurrentPPI);
 end;
 
-procedure TTrackBarTicksStyle.SetColor(Index: integer; const Value: TColor32);
+procedure TTrackBarTicksStyleAdvanced.SetColor(Index: integer; const Value: TColor32);
 begin
   if (FColor[Index] = Value) then
     exit;
@@ -8554,84 +8950,7 @@ begin
   Changed;
 end;
 
-procedure TTrackBarTicksStyle.SetOptions(const Value: TTrackBarTicksOptions);
-begin
-  if (FOptions = Value) then
-    exit;
-
-  FOptions := Value;
-
-  Changed;
-end;
-
-procedure TTrackBarTicksStyle.SetMargin(Value: integer);
-begin
-  if (Value < 0) then
-    Value := 0;
-
-  if (FMargin = Value) then
-    exit;
-
-  FMargin := Value;
-
-  Changed(True);
-end;
-
-procedure TTrackBarTicksStyle.SetMinSpacing(Value: integer);
-begin
-  if (Value < 0) then
-    Value := 0;
-
-  if (FMinSpacing = Value) then
-    exit;
-
-  FMinSpacing := Value;
-
-  Changed;
-end;
-
-procedure TTrackBarTicksStyle.SetPosition(const Value: TTrackBarPositions);
-begin
-  if (FPosition = Value) then
-    exit;
-
-  FPosition := Value;
-
-  Changed(True);
-end;
-
-procedure TTrackBarTicksStyle.SetScaling(Value: TTrackBarTicksScalings);
-begin
-  if (Value = []) then
-     Value := DefaultScaling;
-
-  if (FScaling = Value) then
-    exit;
-
-  FScaling := Value;
-
-  Changed;
-end;
-
-procedure TTrackBarTicksStyle.SetTickSize(Index, Value: integer);
-begin
-  if (Value < 0) then
-    Value := 0;
-
-  if (FSize[Index] = Value) then
-    exit;
-
-  FSize[Index] := Value;
-
-  Changed(True);
-end;
-
-procedure TTrackBarTicksStyle.SetLabels(Value: TCustomTrackBarLabels);
-begin
-  FLabels := Value;
-end;
-
-procedure TTrackBarTicksStyle.SetLevels(Value: Integer);
+procedure TTrackBarTicksStyleAdvanced.SetLevels(Value: integer);
 begin
   if (Value < 1) then
     Value := 1;
@@ -8644,6 +8963,43 @@ begin
   Changed;
 end;
 
+procedure TTrackBarTicksStyleAdvanced.SetTickSize(Index, Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FSize[Index] = Value) then
+    exit;
+
+  FSize[Index] := Value;
+
+  Changed(True);
+end;
+
+
+procedure TTrackBarTicksStyleAdvanced.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+begin
+  inherited;
+
+  if (not Visible) then
+    exit;
+
+  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+  begin
+    if (TTrackBarPosition.TopLeft in FPosition) then
+      Dec(PaintInfo.OuterTicksRect.Top, MajorSize);
+
+    if (TTrackBarPosition.BottomRight in FPosition) then
+      Inc(PaintInfo.OuterTicksRect.Bottom, MajorSize);
+  end else
+  begin
+    if (TTrackBarPosition.TopLeft in FPosition) then
+      Dec(PaintInfo.OuterTicksRect.Left, MajorSize);
+
+    if (TTrackBarPosition.BottomRight in FPosition) then
+      Inc(PaintInfo.OuterTicksRect.Right, MajorSize);
+  end;
+end;
 
 //------------------------------------------------------------------------------
 //
@@ -9150,6 +9506,7 @@ end;
 
 procedure RegisterTicksStyles;
 begin
+  TTrackBarTicksStyle.RegisterTicksStyle(TTrackBarTicksStyleSimple);
   TTrackBarTicksStyle.RegisterTicksStyle(TTrackBarTicksStyleAdvanced);
 end;
 
