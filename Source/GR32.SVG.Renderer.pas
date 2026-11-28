@@ -52,6 +52,19 @@ interface
 // instead at the cost of some performance.
 {-$define SVG32_HIQ_AFFINE_TRANSFORM}
 
+// Define SVG32_FIREFOX to mimic Firefox's behavior in the cases where it differs
+// from the SVG1.1 or SVG2 specs.
+{-$define SVG32_FIREFOX}
+
+// Define SVG32_INKSCAPE to mimic Inkscape's behavior in the cases where it differs
+// from the SVG1.1 or SVG2 specs.
+{-$define SVG32_INKSCAPE}
+
+{$if defined(SVG32_INKSCAPE)}
+{$undef SVG32_FIREFOX}
+{$ifend}
+
+
 {$if defined(DCC) and (CompilerVersion >= 28.0)}
   {$define USE_PPL} // Use Delphi's Parallel Programming Library (introduced XE7)
 {$ifend}
@@ -254,7 +267,7 @@ type
     procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
-    procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const APoints: TArrayOfArrayOfFloatPoint; const PolyClosed: TArray<boolean>; AStrokeWidth: Single);
+    procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
     procedure RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
     procedure RenderNodeContent(ATarget: TCustomBitmap32; ANode: TSvgNode);
     procedure RenderNodeUnfiltered(ATarget: TCustomBitmap32; ANode: TSvgNode);
@@ -400,6 +413,7 @@ uses
   GR32.Blend.Modes.PorterDuff,
   GR32.Blend.Modes.PhotoShop,
   GR32.SVG.Utf8,
+  GR32.SVG.Path,
   // The following units need to be referenced so they can register their renderers
   GR32.SVG.Renderer.Filters,
   GR32.SVG.Renderer.PaintServers;
@@ -1759,7 +1773,8 @@ end;
 
 procedure TSvgRenderer.RenderPathNode(ATarget: TCustomBitmap32; APathNode: TSvgPathNode);
 var
-  TransformedPoints, MarkerPoints: TArrayOfArrayOfFloatPoint;
+  TransformedPoints: TArrayOfArrayOfFloatPoint;
+  MarkerVertices: TSvgPathNode.TMarkerVertices;
   UserStrokeWidth, StrokeWidth, MaxStrokeExtent: Single;
   MatScale, ScaledOffset, DashScale, TotalLen: Single;
   Points, StrokePoints: TArrayOfArrayOfFloatPoint;
@@ -1932,10 +1947,10 @@ begin
 
   if (HasMarkers) then
     // Note: Markers are in user space
-    MarkerPoints := APathNode.GetControlPoints(FViewportRect)
+    MarkerVertices := APathNode.GetMarkerVertices(FViewportRect)
   else
-    MarkerPoints := nil;
-  HasMarkers := HasMarkers and (MarkerPoints <> nil);
+    MarkerVertices := nil;
+  HasMarkers := HasMarkers and (MarkerVertices <> nil);
 
   OffscreenBmp := nil;
   try
@@ -2000,7 +2015,7 @@ begin
               ** 8. Markers Rendering (per SVG specification, markers paint on top of fill and stroke)
               *)
               if (HasMarkers) then
-                RenderMarkers(RenderBmp, APathNode, MarkerPoints, PolyClosed, UserStrokeWidth);
+                RenderMarkers(RenderBmp, APathNode, MarkerVertices, UserStrokeWidth);
           end;
         end;
 
@@ -2304,8 +2319,14 @@ begin
   end;
 end;
 
-procedure TSvgRenderer.RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const APoints: TArrayOfArrayOfFloatPoint;
-  const PolyClosed: TArray<boolean>; AStrokeWidth: Single);
+procedure TSvgRenderer.RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
+type
+  TSvgMarkerSlot = (msStart, msMid, msEnd);
+
+  function PointsEqual(const A, B: TFloatPoint): Boolean; inline;
+  begin
+    Result := (Abs(A.X - B.X) < 1E-6) and (Abs(A.Y - B.Y) < 1E-6);
+  end;
 
   // Note: Do not use GR32_Geometry.GetAngleOfPt2FromPt1; It uses a different
   // coordinate system.
@@ -2333,85 +2354,93 @@ procedure TSvgRenderer.RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPa
     // If the incoming and outgoing directions are exact opposites, the
     // marker orientation should be rotated 90 deg clockwise from the
     // incoming tangent (InAngle + Pi / 2).
-    // TODO : This doesn't work because we're working with vertices and
-    // we need to work with control points.
     SumX := CosIn + CosOut;
     SumY := SinIn + SinOut;
 
     // Check for 180-degree opposite vectors (zero-length sum)
     if (Abs(SumX) < 1e-6) and (Abs(SumY) < 1e-6) then
+{$if defined(SVG32_INKSCAPE)}
       Result := InAngle + (Pi * 0.5)
+{$else}
+      // Both Blink (Chrome/Edge) and Inkscape rotate +90 deg clockwise on 180° turns
+      Result := InAngle - (Pi * 0.5)
+{$ifend}
     else
       Result := ArcTan2(SumY, SumX);
   end;
 
-  procedure RenderStartMarker(Marker: TSvgMarkerNode; const P1, P2: TFloatPoint);
-  var
-    Angle: Single;
+  function ResolveMarkerAngle(Marker: TSvgMarkerNode; const Vertex: TSvgPathNode.PMarkerVertex; Slot: TSvgMarkerSlot): Single;
   begin
-    case Marker.Orient of
-      moAuto:
-        Angle := GetVectorAngle(P1, P2);
+    if (Marker.Orient = moAngle) then
+      Exit(DegToRad(Marker.OrientAngle));
 
-      moAutoStartReverse:
-        Angle := GetVectorAngle(P1, P2) + Pi;
-
-      moAngle:
-        Angle := DegToRad(Marker.OrientAngle);
-    else
-      Angle := 0;
-    end;
-    RenderMarker(ATarget, Marker, P1, Angle, AStrokeWidth);
-  end;
-
-  procedure RenderMiddleMarker(Marker: TSvgMarkerNode; const P1, P2, P3: TFloatPoint);
-  var
-    InAngle, OutAngle, Angle: Single;
-  begin
-    case Marker.Orient of
-      moAuto, moAutoStartReverse:
+    case Slot of
+      msStart:
         begin
-          InAngle := GetVectorAngle(P1, P2);
-          OutAngle := GetVectorAngle(P2, P3);
-          // Bisector angle of incoming and outgoing segment vectors
-          Angle := BisectAngles(inAngle, outAngle);
+{$if defined(SVG32_FIREFOX)}
+          // Firefox uses the closed-seam bisector angle for start/end markers on closed subpaths
+          if Vertex.IsClosed and (not IsNan(Vertex.InAngle)) and (not IsNan(Vertex.OutAngle)) then
+            Result := BisectAngles(Vertex.InAngle, Vertex.OutAngle)
+          else
+{$ifend}
+          if not IsNan(Vertex.OutAngle) then
+            Result := Vertex.OutAngle
+          else
+          if not IsNan(Vertex.InAngle) then
+            Result := Vertex.InAngle
+          else
+            Result := 0.0;
+
+          // SVG 2 auto-start-reverse flips the start marker by 180 degrees
+          if (Marker.Orient = moAutoStartReverse) then
+            Result := Result + Pi;
         end;
 
-      moAngle:
-        Angle := DegToRad(Marker.OrientAngle);
-    else
-      Angle := 0;
-    end;
-    RenderMarker(ATarget, Marker, P2, Angle, AStrokeWidth);
-  end;
+      msMid:
+        begin
+          if (not IsNan(Vertex.InAngle)) and (not IsNan(Vertex.OutAngle)) then
+            Result := BisectAngles(Vertex.InAngle, Vertex.OutAngle)
+          else
+          if not IsNan(Vertex.OutAngle) then
+            Result := Vertex.OutAngle
+          else
+          if not IsNan(Vertex.InAngle) then
+            Result := Vertex.InAngle
+          else
+            Result := 0.0;
+        end;
 
-  procedure RenderEndMarker(Marker: TSvgMarkerNode; const P1, P2: TFloatPoint);
-  var
-    Angle: Single;
-  begin
-    case Marker.Orient of
-      moAuto, moAutoStartReverse:
-        Angle := GetVectorAngle(P1, P2);
-
-      moAngle:
-        Angle := DegToRad(Marker.OrientAngle);
+      msEnd:
+        begin
+{$if defined(SVG32_FIREFOX)}
+          // Firefox uses the closed-seam bisector angle for start/end markers on closed subpaths
+          if Vertex.IsClosed and (not IsNan(Vertex.InAngle)) and (not IsNan(Vertex.OutAngle)) then
+            Result := BisectAngles(Vertex.InAngle, Vertex.OutAngle)
+          else
+{$ifend}
+          if not IsNan(Vertex.InAngle) then
+            Result := Vertex.InAngle
+          else
+          if not IsNan(Vertex.OutAngle) then
+            Result := Vertex.OutAngle
+          else
+            Result := 0.0;
+        end;
     else
-      Angle := 0;
+      Result := 0.0;
     end;
-    RenderMarker(ATarget, Marker, P2, Angle, AStrokeWidth);
   end;
 
 var
   StartMarker, MidMarker, EndMarker: TSvgMarkerNode;
-  i: Integer;
-  FirstContour, LastContour: integer;
-  ContourIdx: integer;
-  Contour: TArrayOfFloatPoint;
-  FirstVertex, LastVertex: integer;
-  NextVertex, PreviousVertex: integer;
-  Closed: boolean;
+  i: integer;
+  LastVertex: integer;
+  Vertex: TSvgPathNode.PMarkerVertex;
+  Angle: Single;
+  IsLastOfPath, CoincidentClose: Boolean;
+  StartVertex: TSvgPathNode.PMarkerVertex;
 begin
-  if (APathNode = nil) or (Length(APoints) = 0) then
+  if (APathNode = nil) or (Length(AMarkerVertices) = 0) then
     Exit;
 
   StartMarker := APathNode.ResolvedMarkerStart;
@@ -2421,64 +2450,83 @@ begin
   if (StartMarker = nil) and (MidMarker = nil) and (EndMarker = nil) then
     Exit;
 
-    // Skip empty contours. There's shouldn't be any but let's make sure.
-  FirstContour := 0;
-  while (FirstContour <= High(APoints)) and (Length(APoints[FirstContour]) < 2) do
-    Inc(FirstContour);
+  LastVertex := High(AMarkerVertices);
+  Vertex := @AMarkerVertices[0];
 
-  LastContour := High(APoints);
-  while (LastContour >= 0) and (Length(APoints[LastContour]) < 2) do
-    Dec(LastContour);
-
-  if (FirstContour > LastContour) then
-    Exit;
-
-  for ContourIdx := FirstContour to LastContour do
+  for i := 0 to LastVertex do
   begin
-    Contour := APoints[ContourIdx];
 
-    if (Length(Contour) < 2) then
-      continue;
+    IsLastOfPath := (i = LastVertex);
 
-    Closed := (PolyClosed <> nil) and (ContourIdx <= High(PolyClosed)) and (PolyClosed[ContourIdx]);
+    if Vertex.IsClosed and Vertex.IsSubpathEnd then
+      StartVertex := @AMarkerVertices[Vertex.SubpathStartIdx]
+    else
+      StartVertex := nil;
 
-    FirstVertex := 0;
-    LastVertex := High(Contour);
+    // Check if this subpath closed on its coincident end-vertex (i.e. First = Last)
+    CoincidentClose := (StartVertex <> nil) and (not Vertex.IsSubpathStart) and
+      PointsEqual(Vertex.Position, StartVertex.Position);
 
-    // Start Vertex Marker
-    if (ContourIdx = FirstContour) then
+    (*
+    ** 1. marker-start: Only at the very first vertex of the entire path
+    *)
+    if (StartMarker <> nil) then
     begin
-      if (StartMarker <> nil) then
-        RenderStartMarker(StartMarker, Contour[FirstVertex], Contour[FirstVertex+1]);
-
-      // SVG2: Closed paths renders MarkerMid at *every* vertex
-      if (not Closed) then
-        Inc(FirstVertex); // The first vertex has now been used by the Start Marker
+      Angle := ResolveMarkerAngle(StartMarker, Vertex, msStart);
+      RenderMarker(ATarget, StartMarker, Vertex.Position, Angle, AStrokeWidth);
+      StartMarker := nil;
     end;
 
-    // SVG2: Closed paths renders MarkerMid at *every* vertex
-    if (ContourIdx = LastContour) and (not Closed) then
-      Dec(LastVertex); // Reserve the last vertex for the End Marker
-
-    // Mid Vertices Markers
-    if (MidMarker <> nil) and (FirstVertex <= LastVertex) then
+    (*
+    ** 2. marker-mid:
+    **    - All interior vertices of a subpath
+    **    - Plus the start/end seam of any closed subpath
+    *)
+    if (MidMarker <> nil) then
     begin
-      PreviousVertex := 0;
-      for i := FirstVertex to LastVertex do
+      if (i <> 0) and (not IsLastOfPath) and (not CoincidentClose) then
       begin
-        NextVertex := i+1;
-        if (NextVertex > High(Contour)) then
-          NextVertex := High(Contour);
-
-        RenderMiddleMarker(MidMarker, Contour[PreviousVertex], Contour[i], Contour[NextVertex]);
-
-        PreviousVertex := i;
+        // Standard interior vertex
+        Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
+        RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
+      end else
+      if Vertex.IsClosed then
+      begin
+        // Closed subpath seam
+        if Vertex.IsSubpathStart {$if defined(SVG32_INKSCAPE)} and (i <> 0) {$ifend} then
+        begin
+          Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
+          RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
+        end else
+        if Vertex.IsSubpathEnd and IsLastOfPath and (not CoincidentClose) then
+        begin
+          // Final vertex before Z closes back to sub-path start
+          Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
+          RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
+        end;
       end;
     end;
 
-    // End Vertex Marker
-    if (EndMarker <> nil) and (ContourIdx = LastContour) then
-      RenderEndMarker(EndMarker, Contour[High(Contour)-1], Contour[High(Contour)]);
+    (*
+    ** 3. marker-end: Only at the very last vertex of the entire path
+    *)
+    if (EndMarker <> nil) and IsLastOfPath then
+    begin
+      if Vertex.IsClosed and (not CoincidentClose) then
+      begin
+        // In SVG 2, Z returns to sub-path start, so marker-end is drawn at the
+        // subpath's starting coordinate using the incoming angle of the Z segment.
+        Assert(StartVertex <> nil);
+        Angle := ResolveMarkerAngle(EndMarker, StartVertex, msEnd);
+        RenderMarker(ATarget, EndMarker, StartVertex.Position, Angle, AStrokeWidth);
+      end else
+      begin
+        Angle := ResolveMarkerAngle(EndMarker, Vertex, msEnd);
+        RenderMarker(ATarget, EndMarker, Vertex.Position, Angle, AStrokeWidth);
+      end;
+    end;
+
+    Inc(Vertex);
   end;
 end;
 
@@ -3995,8 +4043,15 @@ begin
   if (ATarget = nil) or (AImageNode = nil) then
     Exit;
 
-  WidthPx := AImageNode.GetSizePx(AImageNode.Width, FViewportRect.Width);
-  HeightPx := AImageNode.GetSizePx(AImageNode.Height, FViewportRect.Height);
+
+  if (AImageNode.Width.IsAuto) then
+    WidthPx := FViewportRect.Width // TODO : Should resolve to image width, but we don't have at this point
+  else
+    WidthPx := AImageNode.GetSizePx(AImageNode.Width, FViewportRect.Width);
+  if (AImageNode.Height.IsAuto) then
+    HeightPx := FViewportRect.Height // TODO : Should resolve to image height...
+  else
+    HeightPx := AImageNode.GetSizePx(AImageNode.Height, FViewportRect.Height);
   if (WidthPx <= 0) or (HeightPx <= 0) then
     Exit;
 

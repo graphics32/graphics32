@@ -489,6 +489,8 @@ type
     function GetFontSizePx: Single;
     function GetSizePx(const ALength: TSvgLength; AValue: Single): Single; overload;
     function GetSizePx(const ALength: TSvgLength; const AViewport: TFloatRect): Single; overload; // AViewport = The nearest viewport
+    function GetRadiiPx(const ARxLength, ARyLength: TSvgLength; AViewportWidth, AViewportHeight: Single; out Rx, Ry: Single): boolean; overload;
+    function GetRadiiPx(const ARxLength, ARyLength: TSvgLength; const AViewport: TFloatRect; out Rx, Ry: Single): boolean; overload; // AViewport = The nearest viewport
     function GetLetterSpacingPx(const ARefSize: Single = 100.0): Single;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; virtual;
     procedure ParseAttribute(const AName, AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload;
@@ -1504,6 +1506,19 @@ type
   TSvgShapeKind = (skPath, skRect, skCircle, skEllipse, skLine, skPolyline, skPolygon);
 
   TSvgPathNode = class(TSvgNode)
+  public type
+    TMarkerVertex = record
+      Position: TFloatPoint;
+      InAngle: Single;   // Radians, NaN if none
+      OutAngle: Single;  // Radians, NaN if none
+      SubpathStartIdx: Integer;
+      IsSubpathStart: Boolean;
+      IsSubpathEnd: Boolean;
+      IsClosed: Boolean;
+    end;
+    PMarkerVertex = ^TMarkerVertex;
+    TMarkerVertices = TArray<TMarkerVertex>;
+
   private type
     TPathNodeProperties = record
       Kind: TSvgShapeKind;
@@ -1566,7 +1581,8 @@ type
     function GetPathData(AViewportWidth, AViewportHeight: Single): TArrayOfArrayOfFloatPoint; overload;
     function GetPathData: TArrayOfArrayOfFloatPoint; overload;
 {$ifend}
-    function GetControlPoints(const AViewport: TFloatRect): TArrayOfArrayOfFloatPoint;
+    function GetControlPoints(const AViewport: TFloatRect): TArrayOfArrayOfFloatPoint; deprecated 'Unused and now incomplete';
+    function GetMarkerVertices(const AViewport: TFloatRect): TMarkerVertices;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); override;
     property ShapeKind: TSvgShapeKind read FProperties.Kind write FProperties.Kind;
     property PathCommands: TSvgPathCommands read FPathCommands;
@@ -2618,6 +2634,7 @@ end;
 function SvgLengthToString(const L: TSvgLength): string;
 begin
   case L.UnitType of
+    suAuto: Result := 'auto';
     suPercent: Result := FloatToString(L.Value, '%');
     suPt: Result := FloatToString(L.Value, 'pt');
     suMm: Result := FloatToString(L.Value, 'mm');
@@ -3166,6 +3183,9 @@ begin
   // inherit their parent container's viewport).
 
   case ALength.UnitType of
+    suAuto:
+      Result := 0.0; // Auto should be handled explicitly. Otherwise it just means "unspecified", hence we return 0.
+
     suEm, suEx:
       Result := ALength.ToPixels(TSvgLength.NoDefault, GetFontSizePx);
 
@@ -3184,6 +3204,9 @@ end;
 function TSvgNode.GetSizePx(const ALength: TSvgLength; AValue: Single): Single;
 begin
   case ALength.UnitType of
+    suAuto:
+      Result := 0.0; // Auto should be handled explicitly. Otherwise it just means "unspecified", hence we return 0.
+
     suEm, suEx:
       Result := ALength.ToPixels(TSvgLength.NoDefault, GetFontSizePx);
 
@@ -3192,6 +3215,36 @@ begin
   else
     Result := ALength.ToPixels;
   end;
+end;
+
+function TSvgNode.GetRadiiPx(const ARxLength, ARyLength: TSvgLength; AViewportWidth, AViewportHeight: Single; out Rx, Ry: Single): boolean;
+begin
+  Result := True;
+  if ARxLength.IsAuto and ARyLength.IsAuto then
+  begin
+    Rx := 0.0;
+    Ry := 0.0;
+    Result := False;
+  end else
+  if ARxLength.IsAuto then
+  begin
+    Ry := GetSizePx(ARyLength, AViewportHeight);
+    Rx := Ry;
+  end else
+  if ARyLength.IsAuto then
+  begin
+    Rx := GetSizePx(ARxLength, AViewportWidth);
+    Ry := Rx;
+  end else
+  begin
+    Rx := GetSizePx(ARxLength, AViewportWidth);
+    Ry := GetSizePx(ARyLength, AViewportHeight);
+  end;
+end;
+
+function TSvgNode.GetRadiiPx(const ARxLength, ARyLength: TSvgLength; const AViewport: TFloatRect; out Rx, Ry: Single): boolean;
+begin
+  Result := GetRadiiPx(ARxLength, ARyLength, AViewport.Width, AViewport.Height, Rx, Ry);
 end;
 
 function TSvgNode.GetFontSizePx: Single;
@@ -4683,6 +4736,7 @@ end;
 constructor TSvgLinearGradientNode.Create(AParent: TSvgNode);
 begin
   inherited Create(AParent);
+  // TODO : Gradients support chained template inheritance via 'href'. Defaults should only be applied to anything unset after 'href' chain has been applied.
   FX1 := TSvgLength.Create(0.0, suPercent);
   FY1 := TSvgLength.Create(0.0, suPercent);
   FX2 := TSvgLength.Create(100.0, suPercent);
@@ -4785,6 +4839,7 @@ end;
 constructor TSvgRadialGradientNode.Create(AParent: TSvgNode);
 begin
   inherited Create(AParent);
+  // TODO : Gradients support chained template inheritance via 'href'. Defaults should only be applied to anything unset after 'href' chain has been applied.
   FCx := TSvgLength.Create(50.0, suPercent);
   FCy := TSvgLength.Create(50.0, suPercent);
   FR := TSvgLength.Create(50.0, suPercent);
@@ -4929,6 +4984,7 @@ end;
 constructor TSvgConicalGradientNode.Create(AParent: TSvgNode);
 begin
   inherited Create(AParent);
+  // TODO : Gradients support chained template inheritance via 'href'. Defaults should only be applied to anything unset after 'href' chain has been applied.
   FCx := TSvgLength.Create(0.5, suPercent);
   FCy := TSvgLength.Create(0.5, suPercent);
   FAngle := 0.0;
@@ -5787,6 +5843,7 @@ constructor TSvgMeshGradientNode.Create(AParent: TSvgNode);
 begin
   inherited Create(AParent);
   FMeshType := smtBilinear;
+  // TODO : Gradients support chained template inheritance via 'href'. Defaults should only be applied to anything unset after 'href' chain has been applied.
   FX := TSvgLength.Create(0.0, suPx);
   FY := TSvgLength.Create(0.0, suPx);
   FGradientUnits := guUserSpaceOnUse; // Default for SVG 2 meshGradient
@@ -7194,7 +7251,7 @@ begin
   FOverflow := ofHidden;
   FX := TSvgLength.Create(0.0, suPx);
   FY := TSvgLength.Create(0.0, suPx);
-  FWidth := TSvgLength.Create(100.0, suPercent);
+  FWidth := TSvgLength.Create(100.0, suPercent); // Actually 'auto' but we don't resolve that properly
   FHeight := TSvgLength.Create(100.0, suPercent);
   FViewBox.IsDefined := False;
   FPreserveAspectRatio := TSvgPreserveAspectRatio.Default;
@@ -7229,8 +7286,14 @@ var
   BBoxWidth, BBoxHeight: Single;
 begin
   // Calculate target placement rectangle in parent user space from X, Y, Width, and Height
-  DocW := GetSizePx(FWidth, AViewport.Width);
-  DocH := GetSizePx(FHeight, AViewport.Height);
+  if (FWidth.IsAuto) then
+    DocW := AViewport.Width
+  else
+    DocW := GetSizePx(FWidth, AViewport.Width);
+  if (FWidth.IsAuto) then
+    DocH := AViewport.Height
+  else
+    DocH := GetSizePx(FHeight, AViewport.Height);
   DocX := GetSizePx(FX, AViewport.Width);
   DocY := GetSizePx(FY, AViewport.Height);
 
@@ -7338,8 +7401,21 @@ begin
   DocRes := TSvgDocumentNode(inherited Clone(AParent));
   DocRes.FX := FX;
   DocRes.FY := FY;
-  DocRes.FWidth := FWidth;
-  DocRes.FHeight := FHeight;
+  if (AParent is TSvgUseNode) then
+  begin
+    if (not TSvgUseNode(AParent).Width.IsAuto) then
+      DocRes.FWidth := TSvgUseNode(AParent).Width
+    else
+      DocRes.FWidth := FWidth;
+    if (not TSvgUseNode(AParent).Height.IsAuto) then
+      DocRes.FHeight := TSvgUseNode(AParent).Height
+    else
+      DocRes.FHeight := FHeight;
+  end else
+  begin
+    DocRes.FWidth := FWidth;
+    DocRes.FHeight := FHeight;
+  end;
   DocRes.FViewBox := FViewBox;
   DocRes.FPreserveAspectRatio := FPreserveAspectRatio;
   Result := DocRes;
@@ -7871,7 +7947,7 @@ var
   ViewportWidth, ViewportHeight: Single;
   i, Count: Integer;
   IsAxisAligned, IsIdent: Boolean;
-  p, p2: TFloatPoint;
+  p, p2, r: TFloatPoint;
   Points: TArrayOfFloatPoint;
   n: Single;
 begin
@@ -7964,10 +8040,12 @@ begin
     skRect:
       begin
         APolyClosed := [True];
+        p.X := GetSizePx(FProperties.rect.X, ViewportWidth);
+        p.Y := GetSizePx(FProperties.rect.Y, ViewportHeight);
+        GetRadiiPx(FProperties.rect.Rx, FProperties.rect.Ry, ViewportWidth, ViewportHeight, r.X, r.Y);
+
         if (IsAxisAligned) then
         begin
-          p.X := GetSizePx(FProperties.rect.X, ViewportWidth);
-          p.Y := GetSizePx(FProperties.rect.Y, ViewportHeight);
           p := ATransformation.Transform(p);
 
           Result := CreateRectPath(
@@ -7975,18 +8053,18 @@ begin
             p.Y,
             GetSizePx(FProperties.rect.Width, ViewportWidth) * TFloatMatrixHelper(ATransformation.Matrix).GetScaleX,
             GetSizePx(FProperties.rect.Height, ViewportHeight) * TFloatMatrixHelper(ATransformation.Matrix).GetScaleY,
-            GetSizePx(FProperties.rect.Rx, ViewportWidth) * TFloatMatrixHelper(ATransformation.Matrix).GetScaleX,
-            GetSizePx(FProperties.rect.Ry, ViewportHeight) * TFloatMatrixHelper(ATransformation.Matrix).GetScaleY
+            r.X * TFloatMatrixHelper(ATransformation.Matrix).GetScaleX,
+            r.Y * TFloatMatrixHelper(ATransformation.Matrix).GetScaleY
           );
         end else
         begin
           Result := CreateRectPath(
-            GetSizePx(FProperties.rect.X, ViewportWidth),
-            GetSizePx(FProperties.rect.Y, ViewportHeight),
+            p.X,
+            p.Y,
             GetSizePx(FProperties.rect.Width, ViewportWidth),
             GetSizePx(FProperties.rect.Height, ViewportHeight),
-            GetSizePx(FProperties.rect.Rx, ViewportWidth),
-            GetSizePx(FProperties.rect.Ry, ViewportHeight)
+            r.X,
+            r.Y
           );
 
           TransformPolyPolygonInplace(Result, ATransformation);
@@ -8032,27 +8110,30 @@ begin
     skEllipse:
       begin
         APolyClosed := [True];
-        if (IsAxisAligned) then
+        p.X := GetSizePx(FProperties.ellipse.Cx, ViewportWidth);
+        p.Y := GetSizePx(FProperties.ellipse.Cy, ViewportHeight);
+        if GetRadiiPx(FProperties.ellipse.Rx, FProperties.ellipse.Ry, ViewportWidth, ViewportHeight, r.X, r.Y) then
         begin
-          p.X := GetSizePx(FProperties.ellipse.Cx, ViewportWidth);
-          p.Y := GetSizePx(FProperties.ellipse.Cy, ViewportHeight);
-          p := ATransformation.Transform(p);
+          if (IsAxisAligned) then
+          begin
+            p := ATransformation.Transform(p);
 
-          Result := CreateEllipsePath(
-            p.X,
-            p.Y,
-            GetSizePx(FProperties.ellipse.Rx, ViewportWidth) * TFloatMatrixHelper(ATransformation.Matrix).GetScaleX,
-            GetSizePx(FProperties.ellipse.Ry, ViewportHeight) * TFloatMatrixHelper(ATransformation.Matrix).GetScaleY
-          );
-        end else
-        begin
-          Result := CreateEllipsePath(
-            GetSizePx(FProperties.ellipse.Cx, ViewportWidth),
-            GetSizePx(FProperties.ellipse.Cy, ViewportHeight),
-            GetSizePx(FProperties.ellipse.Rx, ViewportWidth),
-            GetSizePx(FProperties.ellipse.Ry, ViewportHeight),
-            ATransformation
-          );
+            Result := CreateEllipsePath(
+              p.X,
+              p.Y,
+              r.X * TFloatMatrixHelper(ATransformation.Matrix).GetScaleX,
+              r.Y * TFloatMatrixHelper(ATransformation.Matrix).GetScaleY
+            );
+          end else
+          begin
+            Result := CreateEllipsePath(
+              p.X,
+              p.Y,
+              r.X,
+              r.Y,
+              ATransformation
+            );
+          end;
         end;
       end;
 
@@ -8190,6 +8271,541 @@ begin
     Result := Result + Format(' (stroke=%s)', [SvgColorToString(FStroke.Color)]);
   if FHasPathLength then
     Result := Result + Format(' (pathLength=%s)', [FloatToString(FPathLength)]);
+end;
+
+function PointsEqual(const A, B: TFloatPoint): Boolean; inline;
+begin
+  Result := (Abs(A.X - B.X) < 1E-6) and (Abs(A.Y - B.Y) < 1E-6);
+end;
+
+function GetArcTangents(const P0, PEnd: TFloatPoint; Rx, Ry, AngleRad: Single;
+  LargeArc, Sweep: Boolean; out OutAngle, InAngle: Single): Boolean;
+var
+  SinPhi, CosPhi: Single;
+  Dx, Dy, X1p, Y1p: Single;
+  RxSq, RySq, X1pSq, Y1pSq, Lambda: Single;
+  Num, Denom, Factor: Single;
+  Cxp, Cyp, Cx, Cy: Single;
+  Ux, Uy, Vx, Vy: Single;
+  Theta1, DeltaTheta, Theta2: Single;
+  Tdx, Tdy: Single;
+begin
+  Result := False;
+  if PointsEqual(P0, PEnd) or (Abs(Rx) < 1E-6) or (Abs(Ry) < 1E-6) then
+    Exit;
+
+  Rx := Abs(Rx);
+  Ry := Abs(Ry);
+  GR32_Math.SinCos(AngleRad, SinPhi, CosPhi);
+
+  // Step 1: Compute (x1', y1')
+  Dx := (P0.X - PEnd.X) * 0.5;
+  Dy := (P0.Y - PEnd.Y) * 0.5;
+  X1p := CosPhi * Dx + SinPhi * Dy;
+  Y1p := -SinPhi * Dx + CosPhi * Dy;
+
+  // Ensure radii are large enough
+  RxSq := Sqr(Rx);
+  RySq := Sqr(Ry);
+  X1pSq := Sqr(X1p);
+  Y1pSq := Sqr(Y1p);
+  Lambda := (X1pSq / RxSq) + (Y1pSq / RySq);
+  if Lambda > 1.0 then
+  begin
+    Lambda := Sqrt(Lambda);
+    Rx := Rx * Lambda;
+    Ry := Ry * Lambda;
+    RxSq := Sqr(Rx);
+    RySq := Sqr(Ry);
+  end;
+
+  // Step 2: Compute (cx', cy')
+  Denom := (RxSq * Y1pSq) + (RySq * X1pSq);
+  if Denom < 1E-12 then
+    Exit;
+  Num := Max(0.0, (RxSq * RySq) - Denom);
+  Factor := Sqrt(Num / Denom);
+  if LargeArc = Sweep then
+    Factor := -Factor;
+
+  Cxp := Factor * ((Rx * Y1p) / Ry);
+  Cyp := Factor * (-(Ry * X1p) / Rx);
+
+  // Step 3: Compute (cx, cy)
+  Cx := CosPhi * Cxp - SinPhi * Cyp + (P0.X + PEnd.X) * 0.5;
+  Cy := SinPhi * Cxp + CosPhi * Cyp + (P0.Y + PEnd.Y) * 0.5;
+
+  // Step 4: Compute theta1 and deltaTheta
+  Ux := (X1p - Cxp) / Rx;
+  Uy := (Y1p - Cyp) / Ry;
+  Vx := (-X1p - Cxp) / Rx;
+  Vy := (-Y1p - Cyp) / Ry;
+
+  Theta1 := ArcTan2(Uy, Ux);
+  DeltaTheta := ArcTan2(Ux * Vy - Uy * Vx, Ux * Vx + Uy * Vy);
+
+  if (not Sweep) and (DeltaTheta > 0) then
+    DeltaTheta := DeltaTheta - (2 * Pi)
+  else
+  if Sweep and (DeltaTheta < 0) then
+    DeltaTheta := DeltaTheta + (2 * Pi);
+
+  Theta2 := Theta1 + DeltaTheta;
+
+  // Tangent at Theta1 (OutAngle)
+  Tdx := -Rx * Sin(Theta1);
+  Tdy := Ry * Cos(Theta1);
+  if DeltaTheta < 0 then
+  begin
+    Tdx := -Tdx;
+    Tdy := -Tdy;
+  end;
+  OutAngle := ArcTan2(SinPhi * Tdx + CosPhi * Tdy, CosPhi * Tdx - SinPhi * Tdy);
+
+  // Tangent at Theta2 (InAngle)
+  Tdx := -Rx * Sin(Theta2);
+  Tdy := Ry * Cos(Theta2);
+  if DeltaTheta < 0 then
+  begin
+    Tdx := -Tdx;
+    Tdy := -Tdy;
+  end;
+  InAngle := ArcTan2(SinPhi * Tdx + CosPhi * Tdy, CosPhi * Tdx - SinPhi * Tdy);
+
+  Result := True;
+end;
+
+function TSvgPathNode.GetMarkerVertices(const AViewport: TFloatRect): TMarkerVertices;
+type
+  PMarkerVertex = ^TMarkerVertex;
+var
+  Count, LastIdx, SubStartIdx: Integer;
+  HasSubpath: Boolean;
+  CurPt, SubStartPt: TFloatPoint;
+
+  procedure AddVertex(const Pt: TFloatPoint; IsStart: Boolean);
+  var
+    V: PMarkerVertex;
+  begin
+    if (Count >= Length(Result)) then
+      SetLength(Result, Count * 2);
+    V := @Result[Count];
+    Inc(Count);
+
+    V.Position := Pt;
+    V.InAngle := NaN;
+    V.OutAngle := NaN;
+    V.SubpathStartIdx := SubStartIdx;
+    V.IsSubpathStart := IsStart;
+    V.IsSubpathEnd := False;
+    V.IsClosed := False;
+  end;
+
+  // Note: Do not use GR32_Geometry.GetAngleOfPt2FromPt1; It uses a different
+  // coordinate system.
+  function GetVectorAngle(const P1, P2: TFloatPoint): Single;
+  var
+    dx, dy: Single;
+  begin
+    dx := P2.X - P1.X;
+    dy := P2.Y - P1.Y;
+    if (Abs(dx) < 1E-6) and (Abs(dy) < 1E-6) then
+      Result := 0.0
+    else
+      Result := ArcTan2(dy, dx);
+  end;
+
+  procedure CloseSubpath(IsClosedCmd: Boolean);
+  var
+    CloseAngle: Single;
+    StartIdx, j: Integer;
+  begin
+    if not HasSubpath then
+      Exit;
+
+    LastIdx := Count - 1;
+    StartIdx := Result[LastIdx].SubpathStartIdx;
+    Result[LastIdx].IsSubpathEnd := True;
+
+    if IsClosedCmd then
+    begin
+      for j := SubStartIdx to LastIdx do
+        Result[j].IsClosed := True;
+
+      if not PointsEqual(Result[LastIdx].Position, Result[StartIdx].Position) then
+      begin
+        // Z draws a closing segment back to SubStartPt
+        CloseAngle := GetVectorAngle(Result[LastIdx].Position, Result[StartIdx].Position);
+        Result[LastIdx].OutAngle := CloseAngle;
+        Result[StartIdx].InAngle := CloseAngle;
+      end else
+      if LastIdx > StartIdx then
+        // Zero-length Z: inherit incoming angle from the final segment
+        Result[StartIdx].InAngle := Result[LastIdx].InAngle;
+    end;
+
+    HasSubpath := False;
+  end;
+
+  procedure EmitMoveTo(const Pt: TFloatPoint);
+  begin
+    if HasSubpath then
+      CloseSubpath(False);
+    SubStartPt := Pt;
+    CurPt := SubStartPt;
+    SubStartIdx := Count;
+    AddVertex(CurPt, True);
+    HasSubpath := True;
+  end;
+
+  procedure EmitLineTo(const Pt: TFloatPoint);
+  var
+    Ang: Single;
+  begin
+    if PointsEqual(CurPt, Pt) then
+      exit;
+    Ang := GetVectorAngle(CurPt, Pt);
+    Result[Count - 1].OutAngle := Ang;
+    AddVertex(Pt, False);
+    Result[Count - 1].InAngle := Ang;
+    CurPt := Pt;
+  end;
+
+  procedure EmitArcTo(const Pt: TFloatPoint; Rx, Ry: Single);
+  var
+    SegOut, SegIn: Single;
+  begin
+    if PointsEqual(CurPt, Pt) then
+      exit;
+
+    if not GetArcTangents(CurPt, Pt, Rx, Ry, 0.0, False, True, SegOut, SegIn) then
+    begin
+      SegOut := GetVectorAngle(CurPt, Pt);
+      SegIn := SegOut;
+    end;
+    Result[Count - 1].OutAngle := SegOut;
+    AddVertex(Pt, False);
+    Result[Count - 1].InAngle := SegIn;
+    CurPt := Pt;
+  end;
+
+  procedure EmitPath;
+  var
+    i: Integer;
+    Cmd: TSvgPathCommand;
+    SegOut, SegIn: Single;
+    HasSeg: Boolean;
+  begin
+    SetLength(Result, FPathCommands.Count);
+    for i := 0 to FPathCommands.Count - 1 do
+    begin
+      Cmd := FPathCommands.Commands[i];
+
+      case Cmd.Kind of
+        pckMoveTo:
+          begin
+            if HasSubpath then
+              CloseSubpath(False);
+
+            SubStartPt := Cmd.MoveTo.P;
+            CurPt := SubStartPt;
+            SubStartIdx := Count;
+            AddVertex(CurPt, True);
+            HasSubpath := True;
+          end;
+
+        pckLineTo:
+          begin
+            if not HasSubpath then
+            begin
+              SubStartPt := CurPt;
+              SubStartIdx := Count;
+              AddVertex(CurPt, True);
+              HasSubpath := True;
+            end;
+
+            if not PointsEqual(CurPt, Cmd.LineTo.P) then
+            begin
+              SegOut := GetVectorAngle(CurPt, Cmd.LineTo.P);
+              SegIn := SegOut;
+              Result[Count - 1].OutAngle := SegOut;
+              AddVertex(Cmd.LineTo.P, False);
+              Result[Count - 1].InAngle := SegIn;
+              CurPt := Cmd.LineTo.P;
+            end;
+          end;
+
+        pckCurveTo:
+          begin
+            if not HasSubpath then
+            begin
+              SubStartPt := CurPt;
+              SubStartIdx := Count;
+              AddVertex(CurPt, True);
+              HasSubpath := True;
+            end;
+
+            // Outgoing tangent from CurPt
+            if not PointsEqual(CurPt, Cmd.CurveTo.C1) then
+              SegOut := GetVectorAngle(CurPt, Cmd.CurveTo.C1)
+            else
+            if not PointsEqual(CurPt, Cmd.CurveTo.C2) then
+              SegOut := GetVectorAngle(CurPt, Cmd.CurveTo.C2)
+            else
+            if not PointsEqual(CurPt, Cmd.CurveTo.P) then
+              SegOut := GetVectorAngle(CurPt, Cmd.CurveTo.P)
+            else
+              Continue; // Degenerate zero-length curve
+
+            // Incoming tangent to CurveTo.P
+            if not PointsEqual(Cmd.CurveTo.C2, Cmd.CurveTo.P) then
+              SegIn := GetVectorAngle(Cmd.CurveTo.C2, Cmd.CurveTo.P)
+            else
+            if not PointsEqual(Cmd.CurveTo.C1, Cmd.CurveTo.P) then
+              SegIn := GetVectorAngle(Cmd.CurveTo.C1, Cmd.CurveTo.P)
+            else
+              SegIn := GetVectorAngle(CurPt, Cmd.CurveTo.P);
+
+            Result[Count - 1].OutAngle := SegOut;
+            AddVertex(Cmd.CurveTo.P, False);
+            Result[Count - 1].InAngle := SegIn;
+            CurPt := Cmd.CurveTo.P;
+          end;
+
+        pckConicTo:
+          begin
+            if not HasSubpath then
+            begin
+              SubStartPt := CurPt;
+              SubStartIdx := Count;
+              AddVertex(CurPt, True);
+              HasSubpath := True;
+            end;
+
+            // Outgoing tangent from CurPt
+            if not PointsEqual(CurPt, Cmd.ConicTo.P1) then
+              SegOut := GetVectorAngle(CurPt, Cmd.ConicTo.P1)
+            else
+            if not PointsEqual(CurPt, Cmd.ConicTo.P) then
+              SegOut := GetVectorAngle(CurPt, Cmd.ConicTo.P)
+            else
+              Continue; // Degenerate zero-length curve
+
+            // Incoming tangent to ConicTo.P
+            if not PointsEqual(Cmd.ConicTo.P1, Cmd.ConicTo.P) then
+              SegIn := GetVectorAngle(Cmd.ConicTo.P1, Cmd.ConicTo.P)
+            else
+              SegIn := GetVectorAngle(CurPt, Cmd.ConicTo.P);
+
+            Result[Count - 1].OutAngle := SegOut;
+            AddVertex(Cmd.ConicTo.P, False);
+            Result[Count - 1].InAngle := SegIn;
+            CurPt := Cmd.ConicTo.P;
+          end;
+
+        pckEllipticalArc:
+          begin
+            if not HasSubpath then
+            begin
+              SubStartPt := CurPt;
+              SubStartIdx := Count;
+              AddVertex(CurPt, True);
+              HasSubpath := True;
+            end;
+
+            if not PointsEqual(CurPt, Cmd.Arc.EndPoint) then
+            begin
+              HasSeg := GetArcTangents(
+                CurPt, Cmd.Arc.EndPoint,
+                Cmd.Arc.RadiusX, Cmd.Arc.RadiusY, Cmd.Arc.AngleRad,
+                (Cmd.Arc.Part = apMajor),
+                (Cmd.Arc.Direction = adPositive),
+                SegOut, SegIn
+              );
+
+              if not HasSeg then
+              begin
+                // SVG spec: zero-radius arc degrades to a straight line
+                SegOut := GetVectorAngle(CurPt, Cmd.Arc.EndPoint);
+                SegIn := SegOut;
+              end;
+
+              Result[Count - 1].OutAngle := SegOut;
+              AddVertex(Cmd.Arc.EndPoint, False);
+              Result[Count - 1].InAngle := SegIn;
+              CurPt := Cmd.Arc.EndPoint;
+            end;
+          end;
+
+        pckEndPath:
+          begin
+            CloseSubpath(Cmd.Closed);
+            if Cmd.Closed then
+              CurPt := SubStartPt; // SVG spec: Z resets current point to subpath start
+          end;
+      end;
+    end;
+  end;
+
+  procedure EmitPolyline(Closed: boolean);
+  var
+    i: integer;
+  begin
+    if (FPolyPoints = nil) or (Length(FPolyPoints) = 0) then
+      exit;
+
+    SetLength(Result, Length(FPolyPoints));
+
+    EmitMoveTo(FPolyPoints[0]);
+    for i := 1 to High(FPolyPoints) do
+      EmitLineTo(FPolyPoints[i]);
+
+    CloseSubpath(FProperties.Kind = skPolygon);
+  end;
+
+  procedure EmitLine;
+  begin
+    SetLength(Result, 2);
+
+    EmitMoveTo(FloatPoint(
+      GetSizePx(FProperties.line.X1, AViewport.Width),
+      GetSizePx(FProperties.line.Y1, AViewport.Height)
+    ));
+
+    EmitLineTo(FloatPoint(
+      GetSizePx(FProperties.line.X2, AViewport.Width),
+      GetSizePx(FProperties.line.Y2, AViewport.Height)
+    ));
+
+    CloseSubpath(False);
+  end;
+
+  procedure EmitCircle;
+  var
+    Diag: Single;
+    R: Single;
+    CenterX, CenterY: Single;
+  begin
+    Diag := FastSqrt((Sqr(AViewport.Width) + Sqr(AViewport.Height)) * 0.5);
+    R := GetSizePx(FProperties.circle.R, Diag);
+
+    if (R <= 0.0) then
+      exit;
+
+    SetLength(Result, 5);
+
+    CenterX := GetSizePx(FProperties.circle.Cx, AViewport.Width);
+    CenterY := GetSizePx(FProperties.circle.Cy, AViewport.Height);
+
+    EmitMoveTo(FloatPoint(CenterX + R, CenterY    ));
+    EmitArcTo( FloatPoint(CenterX    , CenterY + R), R, R);
+    EmitArcTo( FloatPoint(CenterX - R, CenterY    ), R, R);
+    EmitArcTo( FloatPoint(CenterX    , CenterY - R), R, R);
+    EmitArcTo( FloatPoint(CenterX + R, CenterY    ), R, R);
+
+    CloseSubpath(True);
+  end;
+
+  procedure EmitRect;
+  var
+    X, Y, W, H: Single;
+    Rx, Ry: Single;
+  begin
+    W := GetSizePx(FProperties.rect.Width, AViewport.Width);
+    H := GetSizePx(FProperties.rect.Height, AViewport.Height);
+
+    if (W > 0) and (H > 0) then
+    begin
+      X := GetSizePx(FProperties.rect.X, AViewport.Width);
+      Y := GetSizePx(FProperties.rect.Y, AViewport.Height);
+
+      // SVG 2 rx/ry auto-fallback and clamping rules
+      GetRadiiPx(FProperties.rect.Rx, FProperties.rect.Ry, AViewport, Rx, Ry);
+      Rx := Min(Max(0.0, Rx), W * 0.5);
+      Ry := Min(Max(0.0, Ry), H * 0.5);
+
+      if (Rx <= 0.0) or (Ry <= 0.0) then
+      begin
+        SetLength(Result, 4);
+
+        EmitMoveTo(FloatPoint(X    , Y    ));
+        EmitLineTo(FloatPoint(X + W, Y    ));
+        EmitLineTo(FloatPoint(X + W, Y + H));
+        EmitLineTo(FloatPoint(X    , Y + H));
+
+        CloseSubpath(True);
+      end else
+      begin
+        SetLength(Result, 9);
+
+        EmitMoveTo(FloatPoint(X + Rx    , Y         ));
+        EmitLineTo(FloatPoint(X + W - Rx, Y         ));
+        EmitArcTo( FloatPoint(X + W     , Y + Ry    ), Rx, Ry);
+        EmitLineTo(FloatPoint(X + W     , Y + H - Ry));
+        EmitArcTo( FloatPoint(X + W - Rx, Y + H     ), Rx, Ry);
+        EmitLineTo(FloatPoint(X + Rx    , Y + H     ));
+        EmitArcTo( FloatPoint(X         , Y + H - Ry), Rx, Ry);
+        EmitLineTo(FloatPoint(X         , Y + Ry    ));
+        EmitArcTo( FloatPoint(X + Rx    , Y         ), Rx, Ry);
+
+        CloseSubpath(True);
+      end;
+    end;
+  end;
+
+  procedure EmitEllipse;
+  var
+    Cx, Cy, Rx, Ry: Single;
+  begin
+    // SVG 2 rx/ry auto-fallback
+    if GetRadiiPx(FProperties.ellipse.Rx, FProperties.ellipse.Ry, AViewport, Rx, Ry) then
+    begin
+      Cx := GetSizePx(FProperties.ellipse.Cx, AViewport.Width);
+      Cy := GetSizePx(FProperties.ellipse.Cy, AViewport.Height);
+
+      SetLength(Result, 5);
+      EmitMoveTo(FloatPoint(Cx + Rx, Cy     ));
+      EmitArcTo( FloatPoint(Cx     , Cy + Ry), Rx, Ry);
+      EmitArcTo( FloatPoint(Cx - Rx, Cy     ), Rx, Ry);
+      EmitArcTo( FloatPoint(Cx     , Cy - Ry), Rx, Ry);
+      EmitArcTo( FloatPoint(Cx + Rx, Cy     ), Rx, Ry);
+
+      CloseSubpath(True);
+    end;
+  end;
+
+begin
+  Count := 0;
+
+  SubStartIdx := -1;
+  HasSubpath := False;
+  CurPt := FloatPoint(0, 0);
+  SubStartPt := CurPt;
+
+  case FProperties.Kind of
+    skPath:
+      EmitPath;
+
+    skPolyline, skPolygon:
+      EmitPolyline(FProperties.Kind = skPolygon);
+
+    skRect:
+      EmitRect;
+
+    skLine:
+      EmitLine;
+
+    skCircle:
+      EmitCircle;
+
+    skEllipse:
+      EmitEllipse;
+  end;
+
+  if HasSubpath then
+    CloseSubpath(False);
+
+  SetLength(Result, Count);
 end;
 
 function TSvgPathNode.GetControlPoints(const AViewport: TFloatRect): TArrayOfArrayOfFloatPoint;
@@ -8469,8 +9085,8 @@ begin
   FOverflow := ofHidden;
   FX := TSvgLength.Create(0.0, suPx);
   FY := TSvgLength.Create(0.0, suPx);
-  FWidth := TSvgLength.Create(0.0, suPx);
-  FHeight := TSvgLength.Create(0.0, suPx);
+  FWidth := TSvgLength.Create(suAuto);
+  FHeight := TSvgLength.Create(suAuto);
   FViewBox.IsDefined := False;
   FPreserveAspectRatio := TSvgPreserveAspectRatio.Default;
 end;
@@ -8620,50 +9236,59 @@ var
   X, Y, Width, Height: Single;
 begin
   // <use> width/height override <symbol> width/height when specified (> 0)
-  if FUseNode.Width.Value > 0 then
+
+  // 1. Resolve Width: <use> overrides <symbol> unless <use> is auto;
+  //    if both are auto, <symbol> defaults to 100% of AParentViewport.Width.
+  if (not FUseNode.Width.IsAuto) then
     Width := GetSizePx(FUseNode.Width, AParentViewport.Width)
   else
-    Width := GetSizePx(FSymbolNode.Width, AParentViewport.Width);
+  if (not FSymbolNode.Width.IsAuto) then
+    Width := GetSizePx(FSymbolNode.Width, AParentViewport.Width)
+  else
+    Width := AParentViewport.Width;
 
-  if FUseNode.Height.Value > 0 then
+  // 2. Resolve Height: same rule against AParentViewport.Height
+  if (not FUseNode.Height.IsAuto) then
     Height := GetSizePx(FUseNode.Height, AParentViewport.Height)
   else
-    Height := GetSizePx(FSymbolNode.Height, AParentViewport.Height);
+  if (not FSymbolNode.Height.IsAuto) then
+    Height := GetSizePx(FSymbolNode.Height, AParentViewport.Height)
+  else
+    Height := AParentViewport.Height;
 
-  // Fall back to viewBox dimensions if no explicit width/height was provided
-  if (Width <= 0) and FSymbolNode.ViewBox.IsValid then
-    Width := FSymbolNode.ViewBox.Width;
-  if (Height <= 0) and FSymbolNode.ViewBox.IsValid then
-    Height := FSymbolNode.ViewBox.Height;
+  // 3. Zero or negative resolved width/height disables rendering (SVG 2 Sec 5.6)
+  if (Width <= 0) or (Height <= 0) then
+    Exit;
 
   X := GetSizePx(FSymbolNode.X, AParentViewport.Width);
   Y := GetSizePx(FSymbolNode.Y, AParentViewport.Height);
 
-  if FSymbolNode.ViewBox.IsValid and (Width > 0) and (Height > 0) then
+  // SVG 2 Sec 5.6: Zero or negative resolved width/height disables rendering
+  if (Width <= 0) or (Height <= 0) then
   begin
-    // Target viewport rect in the symbol's coordinate space (after symbol's transform, before viewBox)
-    ATargetRect := FloatRect(X, Y, X + Width, Y + Height);
-    AViewMat := FSymbolNode.ViewBox.GetTransform(ATargetRect, FSymbolNode.PreserveAspectRatio);
-    // Children resolve percentage lengths against the viewBox coordinate space
-    ASymbolViewport := FSymbolNode.ViewBox;
-    AHasViewport := True;
-  end else
-  if (Width > 0) and (Height > 0) then
-  begin
-    // No viewBox, but an explicit size exists: establish a Width * Height viewport
-    ATargetRect := FloatRect(X, Y, X + Width, Y + Height);
-    AViewMat := IdentityMatrix;
-    if (X <> 0) or (Y <> 0) then
-      TFloatMatrixHelper(AViewMat).Translate(X, Y);
-    ASymbolViewport := FloatRect(0, 0, Width, Height);
-    AHasViewport := True;
-  end else
-  begin
-    // No viewBox and no effective size: symbol acts as a plain <g>
     ATargetRect := FloatRect(0, 0, 0, 0);
     AViewMat := IdentityMatrix;
     ASymbolViewport := FloatRect(0, 0, 0, 0);
     AHasViewport := False;
+    Exit;
+  end;
+
+  ATargetRect := FloatRect(X, Y, X + Width, Y + Height);
+  AHasViewport := True;
+
+  if FSymbolNode.ViewBox.IsValid then
+  begin
+    // Target viewport rect in the symbol's coordinate space (after symbol's transform, before viewBox)
+    AViewMat := FSymbolNode.ViewBox.GetTransform(ATargetRect, FSymbolNode.PreserveAspectRatio);
+    // Children resolve percentage lengths against the viewBox coordinate space
+    ASymbolViewport := FSymbolNode.ViewBox;
+  end else
+  begin
+    // No viewBox, but an explicit size exists: establish a Width * Height viewport
+    AViewMat := IdentityMatrix;
+    if (X <> 0) or (Y <> 0) then
+      TFloatMatrixHelper(AViewMat).Translate(X, Y);
+    ASymbolViewport := FloatRect(0, 0, Width, Height);
   end;
 end;
 
@@ -9515,8 +10140,8 @@ begin
   FHref := '';
   FX := TSvgLength.Create(0.0, suPx);
   FY := TSvgLength.Create(0.0, suPx);
-  FWidth := TSvgLength.Create(0.0, suPx);
-  FHeight := TSvgLength.Create(0.0, suPx);
+  FWidth := TSvgLength.Create(suAuto);
+  FHeight := TSvgLength.Create(suAuto);
 end;
 
 function TSvgUseNode.CanCull: boolean;
@@ -9611,8 +10236,8 @@ begin
   FOverflow := ofHidden;
   FX := TSvgLength.Create(0.0, suPx);
   FY := TSvgLength.Create(0.0, suPx);
-  FWidth := TSvgLength.Create(0.0, suPx);
-  FHeight := TSvgLength.Create(0.0, suPx);
+  FWidth := TSvgLength.Create(suAuto);//(0.0, suPx);
+  FHeight := TSvgLength.Create(suAuto);//(0.0, suPx);
   FPreserveAspectRatio := TSvgPreserveAspectRatio.Default;
 end;
 
@@ -9656,8 +10281,17 @@ function TSvgImageNode.GetObjectBoundingBox(const AViewport: TFloatRect): TFloat
 begin
   Result.Left := GetSizePx(FX, AViewport.Width);
   Result.Top := GetSizePx(FY, AViewport.Height);
-  Result.Right := Result.Left + GetSizePx(FWidth, AViewport.Width);
-  Result.Bottom := Result.Top + GetSizePx(FHeight, AViewport.Height);
+  // TODO : For TSvgLength.IsAuto we should resolve to the intrinsic image dimensions,
+  // but we can't because they aren't known by the node. We would need to pass them
+  // to GetObjectBoundingBox in order to fully support TSvgLength.IsAuto here.
+  if (FWidth.IsAuto) then
+    Result.Right := Result.Left + AViewport.Width // Should be Image.Width
+  else
+    Result.Right := Result.Left + GetSizePx(FWidth, AViewport.Width);
+  if (FWidth.IsAuto) then
+    Result.Bottom := Result.Top + AViewport.Height // Should be Image.Height
+  else
+    Result.Bottom := Result.Top + GetSizePx(FHeight, AViewport.Height);
 end;
 
 function TSvgImageNode.GetElementTag: UTF8String;

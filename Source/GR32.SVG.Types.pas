@@ -400,6 +400,7 @@ const
 //------------------------------------------------------------------------------
 type
   TSvgUnitType = (
+    suAuto,
     suPx,
     suPt,
     suMm,
@@ -412,21 +413,30 @@ type
   );
 
   TSvgLength = record
+  strict private const
+    DefaultValue = 100.0; // An arbitrary number that just happens to be 100...
   public const
-    NoDefault = 100.0; // An arbitrary number that just happens to be 100...
+    NoDefault = 100.0; // ditto
   public class var
     DPI: Single;
+  private
+    FValue: Single;
+    function GetIsAuto: boolean;
+    function GetValue: Single;
   public
-    Value: Single;
     UnitType: TSvgUnitType;
-    function ToPixels(const ARefSize: Single = NoDefault; const AFontSize: Single = 16.0): Single;
-    class function Create(AValue: Single; AUnit: TSvgUnitType = suPx): TSvgLength; static;
+    function ToPixels(const ARefSize: Single = DefaultValue; const AFontSize: Single = 16.0): Single;
+    class function Create(AUnit: TSvgUnitType): TSvgLength; overload; static;
+    class function Create(AValue: Single; AUnit: TSvgUnitType = suPx): TSvgLength; overload; static;
     class function Parse(const AStr: TValuePUtf8Char): TSvgLength; overload; static;
 {$if defined(UNIT_TEST)}
     class function Parse(const AStr: UTF8String): TSvgLength; overload; static;
 {$ifend}
     class function ParseAndSkip(var AStr: TValuePUtf8Char): TSvgLength; overload; static;
     class function Parse(AStr: TValuePointer): TSvgLength; overload; static;
+
+    property Value: Single read GetValue write FValue;
+    property IsAuto: boolean read GetIsAuto;
   end;
 
   TArrayOfSvgLength = TArray<TSvgLength>;
@@ -649,7 +659,9 @@ type
 
     procedure Translate(Dx, Dy: TFloat);
     procedure Rotate(Alpha: TFloat); overload;
+    procedure RotateRad(Alpha: TFloat); overload;
     procedure Rotate(Cx, Cy, Alpha: TFloat); overload;
+    procedure RotateRad(Cx, Cy, Alpha: TFloat); overload;
     procedure Skew(Fx, Fy: TFloat);
     procedure Scale(Sx, Sy: TFloat); overload;
     procedure Scale(Value: TFloat); overload;
@@ -1983,6 +1995,12 @@ end;
 //      TSvgLength
 //
 //------------------------------------------------------------------------------
+class function TSvgLength.Create(AUnit: TSvgUnitType): TSvgLength;
+begin
+  Result.UnitType := AUnit;
+  Result.Value := 0.0;
+end;
+
 class function TSvgLength.Create(AValue: Single; AUnit: TSvgUnitType): TSvgLength;
 begin
   Result.Value := AValue;
@@ -1992,6 +2010,7 @@ end;
 function TSvgLength.ToPixels(const ARefSize, AFontSize: Single): Single;
 begin
   case UnitType of
+    suAuto: Result := DefaultValue;
     suPx: Result := Value;
     suPt: Result := Value * (DPI / 72.0);
     suMm: Result := Value * (DPI / 25.4);
@@ -2004,6 +2023,19 @@ begin
   else
     Result := Value;
   end;
+end;
+
+function TSvgLength.GetIsAuto: boolean;
+begin
+  Result := (UnitType = suAuto);
+end;
+
+function TSvgLength.GetValue: Single;
+begin
+  if (UnitType = suAuto) then
+    Result := 0.0
+  else
+    Result := FValue;
 end;
 
 class function TSvgLength.Parse(AStr: TValuePointer): TSvgLength;
@@ -2026,7 +2058,15 @@ begin
 
   pRes := GetExtended(AStr.Text, Value, AStr.Text + AStr.Len);
   if (pRes = nil) or (pRes = AStr.Text) then
+  begin
+    if (AStr.CompareText('auto')) then
+    begin
+      Result.UnitType := suAuto;
+      AStr.Skip(4);
+    end;
+
     exit;
+  end;
 
   Result.Value := Value;
   AStr.Skip(pRes - AStr.Text);
@@ -2553,11 +2593,15 @@ begin
 end;
 
 procedure TFloatMatrixHelper.Rotate(Alpha: TFloat);
+begin
+  RotateRad(DegToRad(Alpha));
+end;
+
+procedure TFloatMatrixHelper.RotateRad(Alpha: TFloat);
 var
   S, C: TFloat;
   M: TFloatMatrix;
 begin
-  Alpha := DegToRad(Alpha);
   GR32_Math.SinCos(Alpha, S, C);
 
   M := IdentityMatrix;
@@ -2567,6 +2611,11 @@ begin
 end;
 
 procedure TFloatMatrixHelper.Rotate(Cx, Cy, Alpha: TFloat);
+begin
+  RotateRad(Cx, Cy, DegToRad(Alpha));
+end;
+
+procedure TFloatMatrixHelper.RotateRad(Cx, Cy, Alpha: TFloat);
 var
   S, C: TFloat;
   M: TFloatMatrix;
@@ -2574,7 +2623,6 @@ begin
   if (Cx <> 0) or (Cy <> 0) then
     Translate(-Cx, -Cy);
 
-  Alpha := DegToRad(Alpha);
   GR32_Math.SinCos(Alpha, S, C);
 
   M := IdentityMatrix;
