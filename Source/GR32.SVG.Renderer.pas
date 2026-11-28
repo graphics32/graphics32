@@ -254,7 +254,7 @@ type
     procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
-    procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const APoints: TArrayOfArrayOfFloatPoint; AStrokeWidth: Single);
+    procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const APoints: TArrayOfArrayOfFloatPoint; const PolyClosed: TArray<boolean>; AStrokeWidth: Single);
     procedure RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
     procedure RenderNodeContent(ATarget: TCustomBitmap32; ANode: TSvgNode);
     procedure RenderNodeUnfiltered(ATarget: TCustomBitmap32; ANode: TSvgNode);
@@ -2000,7 +2000,7 @@ begin
               ** 8. Markers Rendering (per SVG specification, markers paint on top of fill and stroke)
               *)
               if (HasMarkers) then
-                RenderMarkers(RenderBmp, APathNode, MarkerPoints, UserStrokeWidth);
+                RenderMarkers(RenderBmp, APathNode, MarkerPoints, PolyClosed, UserStrokeWidth);
           end;
         end;
 
@@ -2304,8 +2304,11 @@ begin
   end;
 end;
 
-procedure TSvgRenderer.RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const APoints: TArrayOfArrayOfFloatPoint; AStrokeWidth: Single);
+procedure TSvgRenderer.RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const APoints: TArrayOfArrayOfFloatPoint;
+  const PolyClosed: TArray<boolean>; AStrokeWidth: Single);
 
+  // Note: Do not use GR32_Geometry.GetAngleOfPt2FromPt1; It uses a different
+  // coordinate system.
   function GetVectorAngle(const P1, P2: TFloatPoint): Single;
   var
     dx, dy: Single;
@@ -2322,92 +2325,160 @@ procedure TSvgRenderer.RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPa
   var
     SinIn, CosIn: Single;
     SinOut, CosOut: Single;
+    SumX, SumY: Single;
   begin
     GR32_Math.SinCos(InAngle, SinIn, CosIn);
     GR32_Math.SinCos(OutAngle, SinOut, CosOut);
 
-    Result := ArcTan2(SinIn + SinOut, CosIn + CosOut);
+    // If the incoming and outgoing directions are exact opposites, the
+    // marker orientation should be rotated 90 deg clockwise from the
+    // incoming tangent (InAngle + Pi / 2).
+    // TODO : This doesn't work because we're working with vertices and
+    // we need to work with control points.
+    SumX := CosIn + CosOut;
+    SumY := SinIn + SinOut;
+
+    // Check for 180-degree opposite vectors (zero-length sum)
+    if (Abs(SumX) < 1e-6) and (Abs(SumY) < 1e-6) then
+      Result := InAngle + (Pi * 0.5)
+    else
+      Result := ArcTan2(SumY, SumX);
+  end;
+
+  procedure RenderStartMarker(Marker: TSvgMarkerNode; const P1, P2: TFloatPoint);
+  var
+    Angle: Single;
+  begin
+    case Marker.Orient of
+      moAuto:
+        Angle := GetVectorAngle(P1, P2);
+
+      moAutoStartReverse:
+        Angle := GetVectorAngle(P1, P2) + Pi;
+
+      moAngle:
+        Angle := DegToRad(Marker.OrientAngle);
+    else
+      Angle := 0;
+    end;
+    RenderMarker(ATarget, Marker, P1, Angle, AStrokeWidth);
+  end;
+
+  procedure RenderMiddleMarker(Marker: TSvgMarkerNode; const P1, P2, P3: TFloatPoint);
+  var
+    InAngle, OutAngle, Angle: Single;
+  begin
+    case Marker.Orient of
+      moAuto, moAutoStartReverse:
+        begin
+          InAngle := GetVectorAngle(P1, P2);
+          OutAngle := GetVectorAngle(P2, P3);
+          // Bisector angle of incoming and outgoing segment vectors
+          Angle := BisectAngles(inAngle, outAngle);
+        end;
+
+      moAngle:
+        Angle := DegToRad(Marker.OrientAngle);
+    else
+      Angle := 0;
+    end;
+    RenderMarker(ATarget, Marker, P2, Angle, AStrokeWidth);
+  end;
+
+  procedure RenderEndMarker(Marker: TSvgMarkerNode; const P1, P2: TFloatPoint);
+  var
+    Angle: Single;
+  begin
+    case Marker.Orient of
+      moAuto, moAutoStartReverse:
+        Angle := GetVectorAngle(P1, P2);
+
+      moAngle:
+        Angle := DegToRad(Marker.OrientAngle);
+    else
+      Angle := 0;
+    end;
+    RenderMarker(ATarget, Marker, P2, Angle, AStrokeWidth);
   end;
 
 var
-  startMarker, midMarker, endMarker: TSvgMarkerNode;
-  contourIdx, ptCount, i: Integer;
-  contour: TArrayOfFloatPoint;
-  inAngle, outAngle, vAngle: Single;
+  StartMarker, MidMarker, EndMarker: TSvgMarkerNode;
+  i: Integer;
+  FirstContour, LastContour: integer;
+  ContourIdx: integer;
+  Contour: TArrayOfFloatPoint;
+  FirstVertex, LastVertex: integer;
+  NextVertex, PreviousVertex: integer;
+  Closed: boolean;
 begin
   if (APathNode = nil) or (Length(APoints) = 0) then
     Exit;
 
-  startMarker := APathNode.ResolvedMarkerStart;
-  midMarker := APathNode.ResolvedMarkerMid;
-  endMarker := APathNode.ResolvedMarkerEnd;
+  StartMarker := APathNode.ResolvedMarkerStart;
+  MidMarker := APathNode.ResolvedMarkerMid;
+  EndMarker := APathNode.ResolvedMarkerEnd;
 
-  if (startMarker = nil) and (midMarker = nil) and (endMarker = nil) then
+  if (StartMarker = nil) and (MidMarker = nil) and (EndMarker = nil) then
     Exit;
 
-  for contourIdx := 0 to High(APoints) do
+    // Skip empty contours. There's shouldn't be any but let's make sure.
+  FirstContour := 0;
+  while (FirstContour <= High(APoints)) and (Length(APoints[FirstContour]) < 2) do
+    Inc(FirstContour);
+
+  LastContour := High(APoints);
+  while (LastContour >= 0) and (Length(APoints[LastContour]) < 2) do
+    Dec(LastContour);
+
+  if (FirstContour > LastContour) then
+    Exit;
+
+  for ContourIdx := FirstContour to LastContour do
   begin
-    contour := APoints[contourIdx];
-    ptCount := Length(contour);
-    if ptCount < 2 then
-      Continue;
+    Contour := APoints[ContourIdx];
+
+    if (Length(Contour) < 2) then
+      continue;
+
+    Closed := (PolyClosed <> nil) and (ContourIdx <= High(PolyClosed)) and (PolyClosed[ContourIdx]);
+
+    FirstVertex := 0;
+    LastVertex := High(Contour);
 
     // Start Vertex Marker
-    if startMarker <> nil then
+    if (ContourIdx = FirstContour) then
     begin
-      case startMarker.Orient of
-        moAuto:
-          vAngle := GetVectorAngle(contour[0], contour[1]);
+      if (StartMarker <> nil) then
+        RenderStartMarker(StartMarker, Contour[FirstVertex], Contour[FirstVertex+1]);
 
-        moAutoStartReverse:
-          vAngle := GetVectorAngle(contour[0], contour[1]) + Pi;
-
-        moAngle:
-          vAngle := DegToRad(startMarker.OrientAngle);
-      else
-        vAngle := 0;
-      end;
-      RenderMarker(ATarget, startMarker, contour[0], vAngle, AStrokeWidth);
+      // SVG2: Closed paths renders MarkerMid at *every* vertex
+      if (not Closed) then
+        Inc(FirstVertex); // The first vertex has now been used by the Start Marker
     end;
 
+    // SVG2: Closed paths renders MarkerMid at *every* vertex
+    if (ContourIdx = LastContour) and (not Closed) then
+      Dec(LastVertex); // Reserve the last vertex for the End Marker
+
     // Mid Vertices Markers
-    if (midMarker <> nil) and (ptCount > 2) then
+    if (MidMarker <> nil) and (FirstVertex <= LastVertex) then
     begin
-
-      for i := 1 to ptCount - 2 do
+      PreviousVertex := 0;
+      for i := FirstVertex to LastVertex do
       begin
-        case midMarker.Orient of
-          moAuto, moAutoStartReverse:
-            begin
-              inAngle := GetVectorAngle(contour[i - 1], contour[i]);
-              outAngle := GetVectorAngle(contour[i], contour[i + 1]);
-              // Bisector angle of incoming and outgoing segment vectors
-              vAngle := BisectAngles(inAngle, outAngle);
-            end;
+        NextVertex := i+1;
+        if (NextVertex > High(Contour)) then
+          NextVertex := High(Contour);
 
-          moAngle:
-            vAngle := DegToRad(midMarker.OrientAngle);
-        else
-          vAngle := 0;
-        end;
-        RenderMarker(ATarget, midMarker, contour[i], vAngle, AStrokeWidth);
+        RenderMiddleMarker(MidMarker, Contour[PreviousVertex], Contour[i], Contour[NextVertex]);
+
+        PreviousVertex := i;
       end;
     end;
 
     // End Vertex Marker
-    if endMarker <> nil then
-    begin
-      case endMarker.Orient of
-        moAuto, moAutoStartReverse:
-          vAngle := GetVectorAngle(contour[ptCount - 2], contour[ptCount - 1]);
-
-        moAngle:
-          vAngle := DegToRad(endMarker.OrientAngle);
-      else
-        vAngle := 0;
-      end;
-      RenderMarker(ATarget, endMarker, contour[ptCount - 1], vAngle, AStrokeWidth);
-    end;
+    if (EndMarker <> nil) and (ContourIdx = LastContour) then
+      RenderEndMarker(EndMarker, Contour[High(Contour)-1], Contour[High(Contour)]);
   end;
 end;
 
