@@ -94,6 +94,7 @@ type
 implementation
 
 uses
+  GR32_Blend,
   GR32_PortableNetworkGraphic;
 
 { CompareBitmaps }
@@ -104,6 +105,7 @@ function CompareBitmaps(const Actual, Expected: TBitmap32;
 var
   PixelCount: Integer;
   ActualPtr, ExpectedPtr: PColor32Entry;
+  ColorActual, ColorExpected: TColor32Entry;
   I: Integer;
   DiffA, DiffR, DiffG, DiffB: Integer;
   MaxPixDiff: Integer;
@@ -153,10 +155,20 @@ begin
   // Scan through all pixels comparing ARGB color components
   for I := 0 to PixelCount - 1 do
   begin
-    DiffA := Abs(Integer(ActualPtr.A) - Integer(ExpectedPtr.A));
-    DiffR := Abs(Integer(ActualPtr.R) - Integer(ExpectedPtr.R));
-    DiffG := Abs(Integer(ActualPtr.G) - Integer(ExpectedPtr.G));
-    DiffB := Abs(Integer(ActualPtr.B) - Integer(ExpectedPtr.B));
+    ColorActual := ActualPtr^;
+    ColorExpected := ExpectedPtr^;
+
+    // Test bitmaps often have alpha=0, RGB<>0, while GR32 bitmaps mostly have
+    // RGB=0 when alpha=0.
+    // We test the premultiplied color to work around this. If they match, then
+    // we asssume that the unpremultiplied are okay as well.
+    PremultiplyMem(@ColorActual, 1);
+    PremultiplyMem(@ColorExpected, 1);
+
+    DiffA := Abs(Integer(ColorActual.A) - Integer(ColorExpected.A));
+    DiffR := Abs(Integer(ColorActual.R) - Integer(ColorExpected.R));
+    DiffG := Abs(Integer(ColorActual.G) - Integer(ColorExpected.G));
+    DiffB := Abs(Integer(ColorActual.B) - Integer(ColorExpected.B));
 
     MaxPixDiff := Max(Max(DiffA, DiffR), Max(DiffG, DiffB));
     if MaxPixDiff > Result.MaxDifference then
@@ -221,6 +233,7 @@ var
   ExpectedBmp: TBitmap32;
   Png: TPortableNetworkGraphic;
   CompRes: TBitmapComparisonResult;
+  UndefinedBehavior: boolean;
 begin
   var ResultKey := StringReplace(TestFileName, '=', '_', [rfReplaceAll]);
   var Expected := FResultIni.ReadString('results', ResultKey, 'new');
@@ -268,12 +281,24 @@ begin
           Check(SvgDoc.Root <> nil,
             Format('Failed to parse SVG document: "%s"', [TestFileName]));
 
+          // Render even though the result might be UB so we also verify that we don't crash on render
           SvgDoc.Draw(ActualBmp);
 
-          // Compare actual rendered SVG against expected reference PNG
-          CompRes := CompareBitmaps(ActualBmp, ExpectedBmp);
-          Check(CompRes.Match,
-            Format('Comparison failure for "%s": %s', [TestFileName, CompRes.ErrorMessage]));
+          UndefinedBehavior := (Pos('(UB)', SvgDoc.Root.Title) > 0);
+          if UndefinedBehavior then
+          begin
+
+            Check(True, 'Undefined Behavior. Nothing to compare against');
+
+          end else
+          begin
+
+            // Compare actual rendered SVG against expected reference PNG
+            CompRes := CompareBitmaps(ActualBmp, ExpectedBmp);
+            Check(CompRes.Match,
+              Format('Comparison failure for "%s" (%s):'#13'%s', [TestFileName, SvgDoc.Root.Title, CompRes.ErrorMessage]));
+
+          end;
         finally
           SvgDoc.Free;
         end;
@@ -288,9 +313,16 @@ begin
     if (Expected.StartsWith('FAIL')) then
     begin
       Inc(FFixes);
-      Result := 'pass (FIXED)';
+      if UndefinedBehavior then
+        Result := 'pass (Undefined Behavior)'
+      else
+        Result := 'pass (FIXED)';
     end else
+    if UndefinedBehavior then
+      Result := 'pass (Undefined Behavior)'
+    else
       Result := 'pass';
+
     if (Expected <> Result) then
       FResultIni.WriteString('results', ResultKey, Result);
   except

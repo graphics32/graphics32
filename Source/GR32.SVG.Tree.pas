@@ -1449,6 +1449,7 @@ type
     FViewBox: TSvgViewBox;
     FPreserveAspectRatio: TSvgPreserveAspectRatio;
     FNodes: TSvgNodeDictionary;
+    FTitle: string;
     function GetNestedDocumentBounds(const AViewport: TFloatRect; AVisual: Boolean): TFloatRect;
     procedure SetColor32(const Value: TColor32);
   protected
@@ -1483,6 +1484,7 @@ type
     property Height: TSvgLength read FHeight write FHeight;
     property ViewBox: TSvgViewBox read FViewBox write FViewBox;
     property PreserveAspectRatio: TSvgPreserveAspectRatio read FPreserveAspectRatio write FPreserveAspectRatio;
+    property Title: string read FTitle write FTitle;
     property CurrentColor: TSvgColor read GetColor write SetColor;
     property CurrentColor32: TColor32 read GetColor32 write SetColor32;
   end;
@@ -2416,7 +2418,7 @@ type
     tagFedropshadow, tagFemorphology, tagFecomponenttransfer, tagFefuncR, tagFefuncG, tagFefuncB, tagFefuncA, tagFeturbulence,
     tagFedisplacementmap, tagFetile, tagFeconvolvematrix, tagFeimage, tagFediffuselighting, tagFespecularlighting,
     tagFedistantlight, tagFepointlight, tagFespotlight, tagImage, tagSwitch, tagText, tagTspan, tagTextpath, tagTextarea, tagTbreak,
-    tagMeshgradient, tagMeshrow, tagMeshpatch);
+    tagMeshgradient, tagMeshrow, tagMeshpatch, tagTitle);
 
 const
   sSvgTagKeywords: array[TSvgTagKeyword] of UTF8String = (
@@ -2426,7 +2428,7 @@ const
     'feDropShadow', 'feMorphology', 'feComponentTransfer', 'feFuncR', 'feFuncG', 'feFuncB', 'feFuncA', 'feTurbulence',
     'feDisplacementMap', 'feTile', 'feConvolveMatrix', 'feImage', 'feDiffuseLighting', 'feSpecularLighting', 'feDistantLight',
     'fePointLight', 'feSpotLight', 'image', 'switch', 'text', 'tspan', 'textPath', 'textArea', 'tbreak',
-    'meshGradient', 'meshRow', 'meshPatch'
+    'meshGradient', 'meshRow', 'meshPatch', 'title'
   );
 
 var
@@ -9258,13 +9260,6 @@ begin
 
   // 3. Zero or negative resolved width/height disables rendering (SVG 2 Sec 5.6)
   if (Width <= 0) or (Height <= 0) then
-    Exit;
-
-  X := GetSizePx(FSymbolNode.X, AParentViewport.Width);
-  Y := GetSizePx(FSymbolNode.Y, AParentViewport.Height);
-
-  // SVG 2 Sec 5.6: Zero or negative resolved width/height disables rendering
-  if (Width <= 0) or (Height <= 0) then
   begin
     ATargetRect := FloatRect(0, 0, 0, 0);
     AViewMat := IdentityMatrix;
@@ -9272,6 +9267,9 @@ begin
     AHasViewport := False;
     Exit;
   end;
+
+  X := GetSizePx(FSymbolNode.X, AParentViewport.Width);
+  Y := GetSizePx(FSymbolNode.Y, AParentViewport.Height);
 
   ATargetRect := FloatRect(X, Y, X + Width, Y + Height);
   AHasViewport := True;
@@ -10888,6 +10886,29 @@ var
           begin
             node := TSvgDocumentNode.Create(AParent);
             ParseAttributes(node, AParser);
+          end;
+
+        tagTitle:
+          if (AParent is TSvgDocumentNode) then
+          begin
+            // Very simple title parser; We just need a one-liner for the unit test
+            AParser.ParseNext;
+            while not(AParser.Kind in [xtEof, xtError]) do
+            begin
+              case AParser.Kind of
+                xtText:
+                  if AParser.ValueToUtf8(Utf8) then
+                    TSvgDocumentNode(AParent).Title := string(Utf8)
+                  else
+                    TSvgDocumentNode(AParent).Title := TValuePUtf8Char(AParser.Value).ToString;
+                xtCData:
+                  TSvgDocumentNode(AParent).Title := TValuePUtf8Char(AParser.Value).ToString;
+              else
+                AParser.ParseNext;
+                continue;
+              end;
+              break;
+            end;
           end;
 
         tagG:

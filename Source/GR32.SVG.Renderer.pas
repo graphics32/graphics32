@@ -3858,7 +3858,7 @@ begin
   if (ATarget = nil) or (AHref = '') then
     Exit;
 
-  if (ATargetRect.Right <= ATargetRect.Left) or (ATargetRect.Bottom <= ATargetRect.Top) then
+  if (ATargetRect.IsEmpty) then
     Exit;
 
   Stream := TMemoryStream.Create;
@@ -3997,12 +3997,20 @@ begin
         AspectMat.Matrix := SourceViewBox.GetTransform(ATargetRect, APreserveAspectRatio);
         TotalMat := AspectMat * FTransformation.Matrix;
 
+        // Establish viewport clip rect for the <image> element in target screen space
+        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(ATargetRect), rrOutside);
+        if not GR32.IntersectRect(ImageClipRect, ImageClipRect, ATarget.ClipRect) then
+          Exit;
+
         FTransformation.Push;
         try
           FTransformation.Clear(TotalMat.Matrix);
 
           DestBounds := FTransformation.GetTransformedBounds(FloatRect(0, 0, Bitmap.Width, Bitmap.Height));
           DestClip := MakeRect(DestBounds, rrOutside);
+
+          if not GR32.IntersectRect(DestClip, DestClip, ImageClipRect) then
+            Exit;
 
           // If the target is axis-aligned then we don't need to do a transformation.
           // Instead we can do a fast BlockTransfer or StretchTransfer. We might be
