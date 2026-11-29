@@ -5148,8 +5148,10 @@ var
   NodeBounds, TargetWorldBounds: TFloatRect;
   NodeRoi: TRect;
   Points: array[0..3] of TFloatPoint;
-  k: Integer;
+  i: Integer;
   NeedsOffscreen: Boolean;
+  SaveCombineMode, CombineMode: TCombineMode;
+  Color: PColor32Entry;
 begin
   if (ATarget = nil) then
     exit;
@@ -5168,9 +5170,21 @@ begin
   if (FRecursionDepth > cMaxRecursions) then
     Exit;
 
+  SaveCombineMode := ATarget.CombineMode;
   ANode.IsRendering := True;
   Inc(FRecursionDepth);
   try
+    // Ensure that we use Merge when drawing directly onto the target bitmap -
+    // unless the bitmap is completely opaque in which case we use Blend
+    // because it's faster.
+    CombineMode := cmBlend;
+    for i := 0 to ATarget.PixelCount-1 do
+      if (TColor32Entry(ATarget.Bits[i]).A <> 255) then
+      begin
+        CombineMode := cmMerge;
+        break;
+      end;
+    ATarget.CombineMode := CombineMode;
 
     // Filter processing takes precedence over direct element rendering.
     // Per W3C SVG 1.1 §14.3.5, filter processing is bypassed when evaluating
@@ -5223,12 +5237,12 @@ begin
           Points[3] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Bottom));
 
           TargetWorldBounds := FloatRect(Points[0].X, Points[0].Y, Points[0].X, Points[0].Y);
-          for k := 1 to 3 do
+          for i := 1 to 3 do
           begin
-            if (Points[k].X < TargetWorldBounds.Left) then TargetWorldBounds.Left := Points[k].X;
-            if (Points[k].X > TargetWorldBounds.Right) then TargetWorldBounds.Right := Points[k].X;
-            if (Points[k].Y < TargetWorldBounds.Top) then TargetWorldBounds.Top := Points[k].Y;
-            if (Points[k].Y > TargetWorldBounds.Bottom) then TargetWorldBounds.Bottom := Points[k].Y;
+            if (Points[i].X < TargetWorldBounds.Left) then TargetWorldBounds.Left := Points[i].X;
+            if (Points[i].X > TargetWorldBounds.Right) then TargetWorldBounds.Right := Points[i].X;
+            if (Points[i].Y < TargetWorldBounds.Top) then TargetWorldBounds.Top := Points[i].Y;
+            if (Points[i].Y > TargetWorldBounds.Bottom) then TargetWorldBounds.Bottom := Points[i].Y;
           end;
         end;
 
@@ -5279,6 +5293,7 @@ begin
   finally
     Dec(FRecursionDepth);
     ANode.IsRendering := False;
+    ATarget.CombineMode := SaveCombineMode;
   end;
 end;
 
