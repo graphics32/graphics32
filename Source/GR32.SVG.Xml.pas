@@ -406,6 +406,15 @@ begin
         'q':
           if (l = 4) and (PCardinal(p)^ = Ord('q') + Ord('u') shl 8 + Ord('o') shl 16 + Ord('t') shl 24) then
             c := Ord('"');
+{$if defined(PATCHED)}
+        // [*] Patched to handle &nbsp;
+        // See issue #422.
+        // Note that &nbsp; isn't legal i XML without explicit DTD declaration
+        // and neither SVG1.1 nor SVG2 declares it.
+        'n':
+          if (l = 4) and (PCardinal(p)^ = Ord('n') + Ord('b') shl 8 + Ord('s') shl 16 + Ord('p') shl 24) then
+            c := $00A0; // Unicode No-Break Space
+{$ifend}
       end;
     end;
 
