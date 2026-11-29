@@ -667,6 +667,7 @@ type
     procedure Scale(Value: TFloat); overload;
     procedure Invert;
     function TransformPoint(const P: TFloatPoint): TFloatPoint;
+    function TransformRect(const r: TFloatRect): TFloatRect;
     function IsIdentity: boolean;
     function IsAxisAligned: boolean;
     function Determinant: TFloat;
@@ -683,6 +684,9 @@ type
 //------------------------------------------------------------------------------
 
 implementation
+
+uses
+  Types;
 
 //------------------------------------------------------------------------------
 //
@@ -2675,15 +2679,36 @@ begin
 end;
 
 function TFloatMatrixHelper.TransformPoint(const P: TFloatPoint): TFloatPoint;
-var
-  vIn, vOut: TVector3f;
 begin
-  vIn[0] := P.X;
-  vIn[1] := P.Y;
-  vIn[2] := 1.0;
-  vOut := VectorTransform(Matrix, vIn);
-  Result.X := vOut[0];
-  Result.Y := vOut[1];
+  Result.X := Matrix[0,0] * P.X + Matrix[1,0] * P.Y + Matrix[2,0];
+  Result.Y := Matrix[0,1] * P.X + Matrix[1,1] * P.Y + Matrix[2,1];
+end;
+
+function TFloatMatrixHelper.TransformRect(const r: TFloatRect): TFloatRect;
+
+  function DoTransform(X, Y: Single): TFloatPoint;
+  begin
+    Result.X := Matrix[0,0] * X + Matrix[1,0] * Y + Matrix[2,0];
+    Result.Y := Matrix[0,1] * X + Matrix[1,1] * Y + Matrix[2,1];
+  end;
+
+var
+  Pts: array[0..3] of TFloatPoint;
+  i: integer;
+begin
+  Pts[0] := DoTransform(r.Left, r.Top);
+  Pts[1] := DoTransform(r.Right, r.Top);
+  Pts[2] := DoTransform(r.Right, r.Bottom);
+  Pts[3] := DoTransform(r.Left, r.Bottom);
+
+  Result := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
+  for i := 1 to 3 do
+  begin
+    if Pts[i].X < Result.Left then Result.Left := Pts[i].X;
+    if Pts[i].X > Result.Right then Result.Right := Pts[i].X;
+    if Pts[i].Y < Result.Top then Result.Top := Pts[i].Y;
+    if Pts[i].Y > Result.Bottom then Result.Bottom := Pts[i].Y;
+  end;
 end;
 
 

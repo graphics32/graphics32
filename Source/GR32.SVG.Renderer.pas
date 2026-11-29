@@ -5151,7 +5151,6 @@ var
   i: Integer;
   NeedsOffscreen: Boolean;
   SaveCombineMode, CombineMode: TCombineMode;
-  Color: PColor32Entry;
 begin
   if (ATarget = nil) then
     exit;

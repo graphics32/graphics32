@@ -4015,12 +4015,10 @@ end;
 
 function TSvgCustomGroupNode.GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect;
 var
-  i, k: Integer;
+  i: Integer;
   Child: TSvgNode;
   ChildBox: TFloatRect;
   First: Boolean;
-  Points: array[0..3] of TFloatPoint;
-  Point: TFloatPoint;
 begin
   // Calculates the object bounding box for a group node by uniting the bounding boxes
   // of all renderable child nodes. Per W3C SVG 1.1 §5.12, the object bounding box is
@@ -4035,7 +4033,7 @@ begin
     Child := FChildren[i];
 
     if (not Child.IsRenderable) or (Child.IsDisplayNone) then
-      Continue;
+      continue;
 
     ChildBox := Child.GetObjectBoundingBox(AViewport);
 
@@ -4043,52 +4041,23 @@ begin
       continue;
 
     if not IsIdentityMatrix(Child.Transform) then
-    begin
-      Points[0] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Left, ChildBox.Top));
-      Points[1] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Right, ChildBox.Top));
-      Points[2] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Right, ChildBox.Bottom));
-      Points[3] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Left, ChildBox.Bottom));
+      ChildBox := TFloatMatrixHelper(Child.Transform).TransformRect(ChildBox);
 
-      for k := 0 to 3 do
-      begin
-        Point := Points[k];
-        if First then
-        begin
-          Result := FloatRect(Point.X, Point.Y, Point.X, Point.Y);
-          First := False;
-        end else
-        begin
-          if Point.X < Result.Left then Result.Left := Point.X;
-          if Point.X > Result.Right then Result.Right := Point.X;
-          if Point.Y < Result.Top then Result.Top := Point.Y;
-          if Point.Y > Result.Bottom then Result.Bottom := Point.Y;
-        end;
-      end;
-    end else
-    begin
-      if First then
-      begin
-        Result := ChildBox;
-        First := False;
-      end else
-      begin
-        if ChildBox.Left < Result.Left then Result.Left := ChildBox.Left;
-        if ChildBox.Right > Result.Right then Result.Right := ChildBox.Right;
-        if ChildBox.Top < Result.Top then Result.Top := ChildBox.Top;
-        if ChildBox.Bottom > Result.Bottom then Result.Bottom := ChildBox.Bottom;
-      end;
-    end;
+    if First then
+      Result := ChildBox
+    else
+      GR32.UnionRect(Result, Result, ChildBox);
+
+    First := False;
   end;
 end;
 
 function TSvgCustomGroupNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
 var
-  i, k: Integer;
+  i: Integer;
   Child: TSvgNode;
   ChildBox: TFloatRect;
   First: Boolean;
-  Points: array[0..3] of TFloatPoint;
-  Point: TFloatPoint;
   BBoxWidth, BBoxHeight, HalfStroke: Single;
 begin
   // Calculates the visual bounding box for a group node by uniting the visual bounding boxes
@@ -4112,41 +4081,13 @@ begin
       continue;
 
     if not IsIdentityMatrix(Child.Transform) then
-    begin
-      Points[0] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Left, ChildBox.Top));
-      Points[1] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Right, ChildBox.Top));
-      Points[2] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Right, ChildBox.Bottom));
-      Points[3] := TFloatMatrixHelper(Child.Transform).TransformPoint(FloatPoint(ChildBox.Left, ChildBox.Bottom));
+      ChildBox := TFloatMatrixHelper(Child.Transform).TransformRect(ChildBox);
 
-      for k := 0 to 3 do
-      begin
-        Point := Points[k];
-        if First then
-        begin
-          Result := FloatRect(Point.X, Point.Y, Point.X, Point.Y);
-          First := False;
-        end else
-        begin
-          if Point.X < Result.Left then Result.Left := Point.X;
-          if Point.X > Result.Right then Result.Right := Point.X;
-          if Point.Y < Result.Top then Result.Top := Point.Y;
-          if Point.Y > Result.Bottom then Result.Bottom := Point.Y;
-        end;
-      end;
-    end else
-    begin
-      if First then
-      begin
-        Result := ChildBox;
-        First := False;
-      end else
-      begin
-        if ChildBox.Left < Result.Left then Result.Left := ChildBox.Left;
-        if ChildBox.Right > Result.Right then Result.Right := ChildBox.Right;
-        if ChildBox.Top < Result.Top then Result.Top := ChildBox.Top;
-        if ChildBox.Bottom > Result.Bottom then Result.Bottom := ChildBox.Bottom;
-      end;
-    end;
+    if First then
+      Result := ChildBox
+    else
+      GR32.UnionRect(Result, Result, ChildBox);
+    First := False;
   end;
 
   // Apply group's own stroke if any
@@ -7283,8 +7224,6 @@ var
   DocTargetRect, InnerViewport: TFloatRect;
   DocVpMat: TFloatMatrix;
   ChildrenBox, TransformedBox: TFloatRect;
-  Pts: array[0..3] of TFloatPoint;
-  k: Integer;
   BBoxWidth, BBoxHeight: Single;
 begin
   // Calculate target placement rectangle in parent user space from X, Y, Width, and Height
@@ -7326,19 +7265,7 @@ begin
     Exit(FloatRect(0, 0, 0, 0));
 
   // Transform child bounding box from inner viewBox space to parent space using DocVpMat
-  Pts[0] := TFloatMatrixHelper(DocVpMat).TransformPoint(FloatPoint(ChildrenBox.Left, ChildrenBox.Top));
-  Pts[1] := TFloatMatrixHelper(DocVpMat).TransformPoint(FloatPoint(ChildrenBox.Right, ChildrenBox.Top));
-  Pts[2] := TFloatMatrixHelper(DocVpMat).TransformPoint(FloatPoint(ChildrenBox.Right, ChildrenBox.Bottom));
-  Pts[3] := TFloatMatrixHelper(DocVpMat).TransformPoint(FloatPoint(ChildrenBox.Left, ChildrenBox.Bottom));
-
-  TransformedBox := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
-  for k := 1 to 3 do
-  begin
-    if Pts[k].X < TransformedBox.Left then TransformedBox.Left := Pts[k].X;
-    if Pts[k].X > TransformedBox.Right then TransformedBox.Right := Pts[k].X;
-    if Pts[k].Y < TransformedBox.Top then TransformedBox.Top := Pts[k].Y;
-    if Pts[k].Y > TransformedBox.Bottom then TransformedBox.Bottom := Pts[k].Y;
-  end;
+  TransformedBox := TFloatMatrixHelper(DocVpMat).TransformRect(ChildrenBox);
 
   // Clip to nested document viewport bounds when overflow is not visible
   if (FOverflow <> ofVisible) then
@@ -9295,8 +9222,6 @@ var
   ViewMat: TFloatMatrix;
   SymbolVp, TargetRect, Box: TFloatRect;
   HasVp: Boolean;
-  Pts: array[0..3] of TFloatPoint;
-  i: Integer;
 begin
   // Resolve viewport dynamically so percentage lengths and viewBox scaling are
   // reflected in the bounding box (FTransform only holds the symbol's own transform).
@@ -9312,19 +9237,7 @@ begin
   if IsIdentityMatrix(ViewMat) then
     Exit(Box);
 
-  Pts[0] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Left, Box.Top));
-  Pts[1] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Right, Box.Top));
-  Pts[2] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Right, Box.Bottom));
-  Pts[3] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Left, Box.Bottom));
-
-  Result := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
-  for i := 1 to 3 do
-  begin
-    if Pts[i].X < Result.Left then Result.Left := Pts[i].X;
-    if Pts[i].X > Result.Right then Result.Right := Pts[i].X;
-    if Pts[i].Y < Result.Top then Result.Top := Pts[i].Y;
-    if Pts[i].Y > Result.Bottom then Result.Bottom := Pts[i].Y;
-  end;
+  Result := TFloatMatrixHelper(ViewMat).TransformRect(Box);
 end;
 
 function TSvgSymbolInstanceNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
@@ -9332,8 +9245,6 @@ var
   ViewMat: TFloatMatrix;
   SymbolVp, TargetRect, Box: TFloatRect;
   HasVp: Boolean;
-  Pts: array[0..3] of TFloatPoint;
-  i: Integer;
 begin
   ComputeViewport(AViewport, ViewMat, SymbolVp, TargetRect, HasVp);
   if HasVp then
@@ -9345,21 +9256,8 @@ begin
     Exit(Box);
 
   if not IsIdentityMatrix(ViewMat) then
-  begin
-    Pts[0] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Left, Box.Top));
-    Pts[1] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Right, Box.Top));
-    Pts[2] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Right, Box.Bottom));
-    Pts[3] := TFloatMatrixHelper(ViewMat).TransformPoint(FloatPoint(Box.Left, Box.Bottom));
-
-    Result := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
-    for i := 1 to 3 do
-    begin
-      if Pts[i].X < Result.Left then Result.Left := Pts[i].X;
-      if Pts[i].X > Result.Right then Result.Right := Pts[i].X;
-      if Pts[i].Y < Result.Top then Result.Top := Pts[i].Y;
-      if Pts[i].Y > Result.Bottom then Result.Bottom := Pts[i].Y;
-    end;
-  end else
+    Result := TFloatMatrixHelper(ViewMat).TransformRect(Box)
+  else
     Result := Box;
 
   // When overflow is hidden, visual bounds cannot exceed the symbol's viewport rect
