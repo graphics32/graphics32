@@ -680,7 +680,8 @@ type
     destructor Destroy; override;
 
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
-    procedure AddStop(const AStop: TSvgGradientStop);
+    procedure AddStop(const AStop: TSvgGradientStop); overload;
+    function AddStop(AOffset: Single; AColor: TSvgColor; AOpacity: Single): TSvgGradientStop; overload;
     procedure InheritFrom(ParentGradient: TSvgGradientNode); virtual;
     function CanFill: boolean; virtual;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
@@ -2452,10 +2453,12 @@ var
 //
 //------------------------------------------------------------------------------
 type
-  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath, stopTagColor);
+  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath,
+    stopTagColor, stopTagId, stopTagClass, stopTagClassName);
 
 const
-  sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path', 'color');
+  sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path',
+    'color', 'id', 'class', 'classname');
 
 var
   SvgStopTagDictionary: TSvgKeywordDictionary<TSvgStopTagKeyword>;
@@ -4690,6 +4693,12 @@ end;
 procedure TSvgGradientNode.AddStop(const AStop: TSvgGradientStop);
 begin
   FStops.Add(AStop);
+end;
+
+function TSvgGradientNode.AddStop(AOffset: Single; AColor: TSvgColor; AOpacity: Single): TSvgGradientStop;
+begin
+  Result := TSvgGradientStop.Create(AOffset, AColor, AOpacity);
+  AddStop(Result);
 end;
 
 procedure TSvgGradientNode.InheritFrom(ParentGradient: TSvgGradientNode);
@@ -10805,23 +10814,19 @@ function ParseSvgXml(AText: TValuePUtf8Char; var AErrorMessage: string): TSvgDoc
 var
   cssStyleSheet: TSvgCssStyleSheet;
 
-  function ParseStopStyle(AStyle: TValuePUtf8Char; var AOpacity: Single; var AElementColor: TSvgColor): TSvgColor;
+  procedure ParseStopStyle(AStyle: TValuePUtf8Char; var AColor: TSvgColor; var AOpacity: Single; var AElementColor: TSvgColor);
   var
     n: Single;
     OneProp: TValuePUtf8Char;
   begin
-    Result := TSvgColor.Create(clBlack32);
-    AOpacity := 1.0;
-
     OneProp := AStyle.Split(';', True);
     OneProp.Trim; // Trim spaces after ';'
 
     while (OneProp.Len > 0) do
     begin
       if OneProp.StartsText('stop-color:', True) then
-      begin
-        Result := TSvgColor.Parse(OneProp);
-      end else
+        AColor := TSvgColor.Parse(OneProp)
+      else
       if OneProp.StartsText('stop-opacity:', True) then
       begin
         if (OneProp.TryToPercent(n)) then
@@ -10874,6 +10879,9 @@ var
     Points: TValuePUtf8Char;
     stopVal: TSvgGradientStop;
     stopPath: TValuePUtf8Char;
+    stopStyleUtf8: RawUtf8;
+    stopClass: RawUtf8;
+    stopId: RawUtf8;
     Color: TSvgColor;
     ElementColor: TSvgColor;
     TextPosNode: TSvgTextPositioningNode;
@@ -10944,88 +10952,98 @@ var
 
         tagStop:
           begin
-            if (AParent <> nil) and (AParent is TSvgGradientNode) then
+            if (AParent <> nil) and ((AParent is TSvgGradientNode) or (AParent is TSvgMeshPatchNode)) then
             begin
-              node := TSvgGradientNode(AParent);
               stopOffset := 0.0;
               stopOpacity := 1.0;
-              Color := TSvgColor.Create(clBlack32);
+              stopPath := Default(TValuePUtf8Char);
+              stopStyleUtf8 := '';
+              stopId := '';
+              stopClass := '';
               ElementColor := TSvgColor.Unset;
+
+              if AParent is TSvgGradientNode then
+                Color := TSvgColor.Create(clBlack32)
+              else
+                Color := TSvgColor.Unset;
+
+              // 1. Parse XML presentation attributes (lowest cascade priority)
               while AParser.ParseNext = xtAttribute do
               begin
                 if (SvgStopTagDictionary.Lookup(AParser.Name, StopTag)) then
                   case StopTag of
                     stopTagOffset:
-                      begin
-                        n := stopOffset;
-                        if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
-                          stopOffset := n; // Not clamped... Correct?
-                      end;
+                      if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
+                        stopOffset := n;
 
                     stopTagStopColor:
                       Color := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
 
                     stopTagStopOpacity:
-                      begin
-                        n := stopOpacity;
-                        if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
-                          stopOpacity := EnsureRange(n, 0.0, 1.0);
-                      end;
-
-                    stopTagStyle:
-                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity, ElementColor);
+                      if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
+                        stopOpacity := EnsureRange(n, 0.0, 1.0);
 
                     stopTagColor:
                       ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
-                  end;
-              end;
-
-              // If <stop> declared its own 'color' attribute/style, resolve 'currentColor' immediately
-              if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then
-                Color := ElementColor;
-
-              stopVal := TSvgGradientStop.Create(stopOffset, Color, stopOpacity);
-              TSvgGradientNode(node).AddStop(stopVal);
-            end else
-            if (AParent <> nil) and (AParent is TSvgMeshPatchNode) then
-            begin
-              stopOpacity := 1.0;
-              stopPath := Default(TValuePUtf8Char);
-              Color := TSvgColor.Unset;
-              ElementColor := TSvgColor.Unset;
-              while AParser.ParseNext = xtAttribute do
-              begin
-                if (SvgStopTagDictionary.Lookup(AParser.Name, StopTag)) then
-                  case StopTag of
-                    stopTagStopColor:
-                      Color := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
-
-                    stopTagStopOpacity:
-                      begin
-                        n := stopOpacity;
-                        if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
-                          stopOpacity := EnsureRange(n, 0.0, 1.0);
-                      end;
-
-                    stopTagStyle:
-                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity, ElementColor);
 
                     stopTagPath:
                       stopPath := TValuePUtf8Char(AParser.Value);
 
-                    stopTagColor:
-                      ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
+                    stopTagId:
+                      stopId := TValuePUtf8Char(AParser.Value).ToUtf8;
+
+                    stopTagClass, stopTagClassName:
+                      stopClass := TValuePUtf8Char(AParser.Value).ToUtf8;
+
+                    stopTagStyle:
+                      if IsUtf8(AParser) and TryValueToUtf8(AParser, Utf8) then
+                        stopStyleUtf8 := Utf8
+                      else
+                        stopStyleUtf8 := TValuePUtf8Char(AParser.Value).ToUtf8;
                   end;
               end;
 
+              // 2. Apply matching CSS stylesheet rules (medium cascade priority)
+              if (cssStyleSheet <> nil) and (not cssStyleSheet.IsEmpty) then
+                cssStyleSheet.ApplyToStop(AParent, stopClass, stopId,
+                  procedure(const AName, AValue: TValuePUtf8Char)
+                  var
+                    CssStopTag: TSvgStopTagKeyword;
+                    CssN: Single;
+                  begin
+                    if SvgStopTagDictionary.Lookup(AName, CssStopTag) then
+                      case CssStopTag of
+                        stopTagStopColor:
+                          Color := TSvgColor.Parse(AValue);
+
+                        stopTagStopOpacity:
+                          if AValue.TryToPercent(CssN) then
+                            stopOpacity := EnsureRange(CssN, 0.0, 1.0);
+
+                        stopTagColor:
+                          ElementColor := TSvgColor.Parse(AValue);
+                      end;
+                  end);
+
+              // 3. Apply inline style="..." (highest cascade priority)
+              if (stopStyleUtf8 <> '') then
+                ParseStopStyle(TValuePUtf8Char.FromString(stopStyleUtf8), Color, stopOpacity, ElementColor);
+
+              // Resolve currentColor if <stop> declared its own 'color'
               if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then
                 Color := ElementColor;
 
-              TSvgMeshPatchNode(AParent).AddStop(Color, stopOpacity, stopPath);
+              if AParent is TSvgGradientNode then
+                TSvgGradientNode(AParent).AddStop(stopOffset, Color, stopOpacity)
+              else
+                TSvgMeshPatchNode(AParent).AddStop(Color, stopOpacity, stopPath);
             end else
-              while AParser.ParseNext = xtAttribute do ;
+            begin
+              while (AParser.ParseNext = xtAttribute) do
+                ;
+            end;
 
-            if AParser.Kind = xtElementEnd then
+            if (AParser.Kind = xtElementEnd) then
               AParser.ParseNext;
             Exit(nil);
           end;

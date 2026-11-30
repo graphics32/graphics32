@@ -1698,4 +1698,6 @@ comment3=Likewise for "pass (FIXED)".
 ..\..\Data\Compare\context-paint\Offscreen ROI shift.svg=pass
 ..\..\Data\Compare\current-color\gradient-stop-currentcolor.svg=pass
 ..\..\Data\Compare\current-color\filter-currentcolor.svg=pass
+..\..\Data\Compare\css\gradient-stop-css-combinators.svg=pass
+..\..\Data\Compare\css\gradient-stop-css.svg=pass
 

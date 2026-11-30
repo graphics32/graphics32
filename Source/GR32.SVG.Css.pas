@@ -102,12 +102,15 @@ type
 // Represents a CSS "Selector" element
 //------------------------------------------------------------------------------
 type
+  TSvgCssSelectorChain = TArray<TSvgCssSelectorComponent>;
+
   TSvgCssSelector = record
-    Chain: TArray<TSvgCssSelectorComponent>;
+    Chain: TSvgCssSelectorChain;
     Specificity: Integer;
     function Matches(ANode: TSvgNode): Boolean; overload;
     function Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean; overload;
     function Matches(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean; overload;
+    function MatchesChild(AParentNode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
     class function Parse(Value: TValuePUtf8Char): TSvgCssSelector; static;
   end;
 
@@ -152,6 +155,8 @@ type
 //------------------------------------------------------------------------------
 type
   TSvgCssStyleSheet = class(TObject)
+  public type
+    TSvgCssApplyPropertyDelegate = reference to procedure(const AName, AValue: TValuePUtf8Char);
   private type
     TSvgCssRuleList = TList<TSvgCssRule>;
   private
@@ -165,6 +170,7 @@ type
     procedure Clear;
     procedure ParseCss(const ACssText: UTF8String);
     procedure ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String);
+    procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; ACallback: TSvgCssApplyPropertyDelegate);
 
     // Note: Rules might be nil if there are no rules
     property Rules: TSvgCssRuleList read FRules;
@@ -439,16 +445,17 @@ function TSvgCssSelector.Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8
 
   function MatchChain(Node: TSvgNode; Index: Integer): Boolean;
   var
-    p: TSvgNode;
     IsTarget: Boolean;
     MatchTag: TValuePUtf8Char;
     MatchClass, MatchID: UTF8String;
   begin
+    Result := False;
+
     if (Index < 0) then
       Exit(True);
 
     if (Node = nil) then
-      Exit(False);
+      exit;
 
     IsTarget := (Node = ANode) and (Index = High(Chain));
 
@@ -468,7 +475,7 @@ function TSvgCssSelector.Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8
     end;
 
     if not Chain[Index].MatchesSimple(MatchTag, MatchClass, MatchID) then
-      Exit(False);
+      exit;
 
     if Index = 0 then
       Exit(True);
@@ -479,17 +486,14 @@ function TSvgCssSelector.Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8
 
       coDescendant:
         begin
-          p := Node.Parent;
-          while p <> nil do
+          Node := Node.Parent;
+          while Node <> nil do
           begin
-            if MatchChain(p, Index - 1) then
+            if MatchChain(Node, Index - 1) then
               Exit(True);
-            p := p.Parent;
+            Node := Node.Parent;
           end;
-          Exit(False);
         end;
-    else
-      Exit(False);
     end;
   end;
 
@@ -508,6 +512,76 @@ begin
   Result := Chain[High(Chain)].MatchesSimple(AElementTag, AClassName, AElementId);
 end;
 
+
+function TSvgCssSelector.MatchesChild(AParentNode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
+
+  function MatchSelectorChain(const AChain: TSvgCssSelectorChain; AParentNode: TSvgNode; Index: Integer): Boolean;
+  var
+    Node: TSvgNode;
+  begin
+    Result := False;
+
+    if (Index < 0) then
+      Exit(True);
+
+    if (AParentNode = nil) then
+      exit;
+
+    if not AChain[Index].MatchesSimple(AParentNode) then
+      exit;
+
+    if Index = 0 then
+      Exit(True);
+
+    case AChain[Index].Combinator of
+      coChild:
+        Exit(MatchSelectorChain(AChain, AParentNode.Parent, Index - 1));
+
+      coDescendant:
+        begin
+          Node := AParentNode.Parent;
+          while Node <> nil do
+          begin
+            if MatchSelectorChain(AChain, Node, Index - 1) then
+              Exit(True);
+            Node := Node.Parent;
+          end;
+        end;
+    end;
+  end;
+
+var
+  LastIndex: Integer;
+  Node: TSvgNode;
+begin
+  Result := False;
+
+  LastIndex := High(Chain);
+  if (LastIndex < 0) then
+    exit;
+
+  if (not Chain[LastIndex].MatchesSimple(AElementTag, AClassName, AElementId)) then
+    exit;
+
+  if (LastIndex = 0) then
+    Exit(True);
+
+  case Chain[LastIndex].Combinator of
+    coChild:
+      Exit(MatchSelectorChain(Chain, AParentNode, LastIndex - 1));
+
+    coDescendant:
+      begin
+        Node := AParentNode;
+        while Node <> nil do
+        begin
+          if MatchSelectorChain(Chain, Node, LastIndex - 1) then
+            Exit(True);
+          Node := Node.Parent;
+        end;
+      end;
+  end;
+end;
 
 //------------------------------------------------------------------------------
 //
@@ -791,5 +865,55 @@ begin
   if (FMatchingRules <> nil) then
     FMatchingRules.Clear;
 end;
+
+//------------------------------------------------------------------------------
+
+procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; ACallback: TSvgCssApplyPropertyDelegate);
+var
+  i, j: Integer;
+  Rule: TSvgCssRule;
+  StopTag: TValuePUtf8Char;
+begin
+  if (AParentNode = nil) or (IsEmpty) or (not Assigned(ACallback)) then
+    Exit;
+
+  if (FMatchingRules <> nil) then
+    FMatchingRules.Clear;
+
+  StopTag := TValuePUtf8Char.FromString('stop');
+
+  for Rule in FRules do
+    if Rule.Selector.MatchesChild(AParentNode, StopTag, AClassName, AElementId) then
+    begin
+      if (FMatchingRules = nil) then
+        FMatchingRules := TSvgCssRuleList.Create;
+
+      FMatchingRules.Add(Rule);
+    end;
+
+  if (FMatchingRules = nil) or (FMatchingRules.Count = 0) then
+    Exit;
+
+  for i := 1 to FMatchingRules.Count - 1 do
+  begin
+    Rule := FMatchingRules[i];
+    j := i - 1;
+    while (j >= 0) and (FMatchingRules[j].Selector.Specificity > Rule.Selector.Specificity) do
+    begin
+      FMatchingRules[j + 1] := FMatchingRules[j];
+      Dec(j);
+    end;
+    FMatchingRules[j + 1] := Rule;
+  end;
+
+  for Rule in FMatchingRules do
+    for j := 0 to High(Rule.Properties) do
+      ACallback(TValuePUtf8Char.FromString(Rule.Properties[j].Name), TValuePUtf8Char.FromString(Rule.Properties[j].Value));
+
+  if (FMatchingRules <> nil) then
+    FMatchingRules.Clear;
+end;
+
+//------------------------------------------------------------------------------
 
 end.
