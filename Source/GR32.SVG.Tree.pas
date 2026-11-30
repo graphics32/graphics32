@@ -3154,8 +3154,45 @@ begin
 end;
 
 function TSvgNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
+
+
+  function GetMarkerReach(AMarker: TSvgMarkerNode): Single;
+  var
+    Width, Height, rx, ry, Scale: Single;
+  begin
+    if (AMarker = nil) then
+      Exit(0.0);
+
+    Width := AMarker.GetSizePx(AMarker.MarkerWidth, AViewport.Width);
+    Height := AMarker.GetSizePx(AMarker.MarkerHeight, AViewport.Height);
+    if (Width <= 0) or (Height <= 0) then
+      Exit(0.0);
+
+    if AMarker.ViewBox.IsValid then
+    begin
+      rx := Abs(AMarker.GetSizePx(AMarker.RefX, AMarker.ViewBox.Width)) * (Width / AMarker.ViewBox.Width);
+      ry := Abs(AMarker.GetSizePx(AMarker.RefY, AMarker.ViewBox.Height)) * (Height / AMarker.ViewBox.Height);
+    end else
+    begin
+      rx := Abs(AMarker.GetSizePx(AMarker.RefX, Width));
+      ry := Abs(AMarker.GetSizePx(AMarker.RefY, Height));
+    end;
+
+    // Account for arbitrary rotation (orient="auto" / orient="angle") around (refX, refY)
+    Result := GR32_Math.Hypot(Width + rx, Height + ry);
+
+    // This matches the rule in RenderMarker
+    if (AMarker.MarkerUnits = muStrokeWidth) then
+    begin
+      Scale := GetSizePx(FStroke.Width, AViewport);
+      if (Scale <= 0) then
+        Scale := 1.0;
+      Result := Result * Scale;
+    end;
+  end;
+
 var
-  BBoxWidth, BBoxHeight, HalfStroke: Single;
+  BBoxWidth, BBoxHeight, HalfStroke, MarkerReach: Single;
 begin
   // Calculates the visual bounding box of the node in local untransformed coordinates.
   // Unlike GetObjectBoundingBox (which returns raw fill geometry bounds),
@@ -3163,20 +3200,31 @@ begin
   // and filter region expansions (per W3C SVG 1.1 §15.5).
   Result := GetObjectBoundingBox(AViewport);
 
+  // Don't use Result.IsEmpty here! We need to apply stroke to
+  // horizontal/vertical lines and even to points.
+  // EndStyle = esRound or esSquare, with a point and a stroke, produces a circle/square.
   if (Result.Right >= Result.Left) and (Result.Bottom >= Result.Top) then
   begin
-    // Don't use Result.IsEmpty here! We need to apply stroke to
-    // horizontal/vertical lines and even to points.
-    // EndStyle = esRound or esSquare, with a point and a stroke, produces a circle/square.
+    // 1. Stroke expansion
     if (FStroke.EndStyle in [esRound, esSquare]) or (Result.Right > Result.Left) or (Result.Bottom > Result.Top) then
     begin
       if ((not FStroke.Color.IsNone) or FStroke.ContextFill or FStroke.ContextStroke) and (FStroke.Width.Value > 0) then
       begin
         HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
-        if FStroke.JoinStyle = jsMiter then
+        if (FStroke.JoinStyle = jsMiter) then
           HalfStroke := HalfStroke * Max(1.0, FStroke.MiterLimit);
         GR32.InflateRect(Result, HalfStroke, HalfStroke);
       end;
+    end;
+
+    // 2. Marker expansion
+    if (FResolvedMarkerStart <> nil) or (FResolvedMarkerMid <> nil) or (FResolvedMarkerEnd <> nil) then
+    begin
+      MarkerReach := Max(GetMarkerReach(FResolvedMarkerStart),
+                     Max(GetMarkerReach(FResolvedMarkerMid),
+                         GetMarkerReach(FResolvedMarkerEnd)));
+      if (MarkerReach > 0) then
+        GR32.InflateRect(Result, MarkerReach, MarkerReach);
     end;
   end;
 
@@ -7812,33 +7860,34 @@ procedure TSvgDocumentNode.ResolveMarkers;
     TargetNode: TSvgNode;
     ID: TValuePUtf8Char;
   begin
-    if ANode = nil then Exit;
+    if (ANode = nil) then
+      exit;
 
-    if ANode.MarkerStart <> '' then
+    if (ANode.MarkerStart <> '') then
     begin
       ID := ExtractUrlID(ANode.MarkerStart);
       TargetNode := ANode.FindNodeById(ID);
-      if TargetNode is TSvgMarkerNode then
+      if (TargetNode is TSvgMarkerNode) then
         ANode.ResolvedMarkerStart := TSvgMarkerNode(TargetNode);
     end;
 
-    if ANode.MarkerMid <> '' then
+    if (ANode.MarkerMid <> '') then
     begin
       ID := ExtractUrlID(ANode.MarkerMid);
       TargetNode := ANode.FindNodeByID(ID);
-      if TargetNode is TSvgMarkerNode then
+      if (TargetNode is TSvgMarkerNode) then
         ANode.ResolvedMarkerMid := TSvgMarkerNode(TargetNode);
     end;
 
-    if ANode.MarkerEnd <> '' then
+    if (ANode.MarkerEnd <> '') then
     begin
       ID := ExtractUrlID(ANode.MarkerEnd);
       TargetNode := ANode.FindNodeByID(ID);
-      if TargetNode is TSvgMarkerNode then
+      if (TargetNode is TSvgMarkerNode) then
         ANode.ResolvedMarkerEnd := TSvgMarkerNode(TargetNode);
     end;
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do

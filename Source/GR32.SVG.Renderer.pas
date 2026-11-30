@@ -962,10 +962,7 @@ begin
 
   VisualBounds := ANode.GetVisualBoundingBox(FViewportRect);
 
-  // If the node has markers we should inflate bounds to accommodate
-  // marker reach... but we ignore that specific case for now.
-
-  // If bounds are empty (or degenerate), there is nothing to draw
+  // If bounds are empty (or degenerate), there is nothing to draw.
   if (VisualBounds.IsEmpty) then
     Exit(True);
 
@@ -1946,7 +1943,15 @@ begin
   // Intersect FloatRoi with ATarget.ClipRect so offscreen surface allocations remain bounded strictly
   // to the visible target viewport instead of allocating huge buffers when zoomed in.
   if not GR32.IntersectRect(FloatRoi, FloatRoi, FloatRect(ATarget.ClipRect)) then
-    Exit;
+  begin
+    // GR32.IntersectRect returns False for zero-width/zero-height paths (such as horizontal/vertical
+    // segments or single-point subpaths with stroke="none"), which can still render markers!
+    // See issue #77
+    if (not HasMarkers) or
+       (FloatRoi.Right < ATarget.ClipRect.Left) or (FloatRoi.Left > ATarget.ClipRect.Right) or
+       (FloatRoi.Bottom < ATarget.ClipRect.Top) or (FloatRoi.Top > ATarget.ClipRect.Bottom) then
+      exit;
+  end;
 
   RoiRect := MakeRect(FloatRoi, rrOutside);
 

@@ -1700,4 +1700,5 @@ comment3=Likewise for "pass (FIXED)".
 ..\..\Data\Compare\current-color\filter-currentcolor.svg=pass
 ..\..\Data\Compare\css\gradient-stop-css-combinators.svg=pass
 ..\..\Data\Compare\css\gradient-stop-css.svg=pass
+..\..\Data\Compare\W3C\markers-positioned.svg=pass
 
