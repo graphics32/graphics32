@@ -158,7 +158,7 @@ type
 
   TSvgFill = record
   public type
-    TSvgFillProperties = set of (fpColor, fpOpacity, fpFillRule);
+    TSvgFillProperties = set of (fpColor, fpOpacity, fpFillRule, fpContextFill, fpContextStroke);
   private
     FSpecified: TSvgFillProperties;
     FColor: TSvgColor;
@@ -170,8 +170,11 @@ type
     procedure SetFillRule(const Value: TPolyFillMode);
     procedure SetOpacity(const Value: Single);
     procedure SetUrl(const Value: UTF8String);
+    function GetContextFill: Boolean; inline;
+    function GetContextStroke: Boolean; inline;
+    procedure SetContextFill(Value: boolean);
+    procedure SetContextStroke(Value: boolean);
   public
-
     procedure ApplySpecified(var ADest: TSvgFill);
 
     property Color: TSvgColor read FColor write SetColor;
@@ -179,6 +182,8 @@ type
     property FillRule: TPolyFillMode read FFillRule write SetFillRule;
     property Url: UTF8String read FUrl write SetUrl;
     property ResolvedPaintServer: TSvgPaintServerNode read FResolvedPaintServer write FResolvedPaintServer;
+    property ContextFill: Boolean read GetContextFill write SetContextFill;
+    property ContextStroke: Boolean read GetContextStroke write SetContextStroke;
     property Specified: TSvgFillProperties read FSpecified;
 
     class function Default: TSvgFill; static;
@@ -192,10 +197,10 @@ type
 //------------------------------------------------------------------------------
 // Stroke properties
 //------------------------------------------------------------------------------
-  TSvgStrokeProperty = (spColor, spWidth, spOpacity, spJoinStyle, spEndStyle, spMiterLimit, spDashArray, spDashOffset);
-  TSvgStrokeProperties = set of TSvgStrokeProperty;
-
   TSvgStroke = record
+  public type
+    TSvgStrokeProperties = set of (spColor, spWidth, spOpacity, spJoinStyle, spEndStyle, spMiterLimit, spDashArray, spDashOffset,
+      spContextFill, spContextStroke);
   private
     FSpecified: TSvgStrokeProperties;
     FColor: TSvgColor;
@@ -218,6 +223,10 @@ type
     procedure SetOpacity(const Value: Single);
     procedure SetUrl(const Value: UTF8String);
     procedure SetWidth(const Value: TSvgLength);
+    function GetContextFill: Boolean; inline;
+    function GetContextStroke: Boolean; inline;
+    procedure SetContextFill(Value: boolean);
+    procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgStroke);
 
@@ -231,6 +240,8 @@ type
     property DashOffset: TSvgLength read FDashOffset write SetDashOffset;
     property Url: UTF8String read FUrl write SetUrl;
     property ResolvedPaintServer: TSvgPaintServerNode read FResolvedPaintServer write FResolvedPaintServer;
+    property ContextFill: Boolean read GetContextFill write SetContextFill;
+    property ContextStroke: Boolean read GetContextStroke write SetContextStroke;
     property Specified: TSvgStrokeProperties read FSpecified;
 
     class function Default: TSvgStroke; static;
@@ -2687,7 +2698,12 @@ begin
     ADest.Color := FColor;
     ADest.Url := FUrl;
     ADest.ResolvedPaintServer := FResolvedPaintServer;
-  end;
+  end else
+  if (fpContextFill in FSpecified) then
+    ADest.ContextFill := True
+  else
+  if (fpContextStroke in FSpecified) then
+    ADest.ContextStroke := True;
 
   if (fpOpacity in FSpecified) then
     ADest.Opacity := FOpacity;
@@ -2706,10 +2722,44 @@ begin
   Result.FSpecified := [];
 end;
 
+function TSvgFill.GetContextFill: Boolean;
+begin
+  Result := (fpContextFill in FSpecified);
+end;
+
+function TSvgFill.GetContextStroke: Boolean;
+begin
+  Result := (fpContextStroke in FSpecified);
+end;
+
 procedure TSvgFill.SetColor(const Value: TSvgColor);
 begin
   FColor := Value;
-  Include(FSpecified, fpColor);
+  FSpecified := FSpecified + [fpColor] - [fpContextFill, fpContextStroke];
+end;
+
+procedure TSvgFill.SetContextFill(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [fpContextFill] - [fpColor, fpContextStroke];
+  end else
+    Exclude(FSpecified, fpContextFill)
+end;
+
+procedure TSvgFill.SetContextStroke(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [fpContextStroke] - [fpColor, fpContextFill];
+  end else
+    Exclude(FSpecified, fpContextStroke)
 end;
 
 procedure TSvgFill.SetFillRule(const Value: TPolyFillMode);
@@ -2727,7 +2777,7 @@ end;
 procedure TSvgFill.SetUrl(const Value: UTF8String);
 begin
   FUrl := Value;
-  Include(FSpecified, fpColor);
+  FSpecified := FSpecified + [fpColor] - [fpContextFill, fpContextStroke];
 end;
 
 
@@ -2743,7 +2793,12 @@ begin
     ADest.Color := FColor;
     ADest.Url := FUrl;
     ADest.ResolvedPaintServer := FResolvedPaintServer;
-  end;
+  end else
+  if (spContextFill in FSpecified) then
+    ADest.ContextFill := True
+  else
+  if (spContextStroke in FSpecified) then
+    ADest.ContextStroke := True;
 
   if (spWidth in FSpecified) then
     ADest.Width := FWidth;
@@ -2782,10 +2837,44 @@ begin
   Result.FSpecified := [];
 end;
 
+function TSvgStroke.GetContextFill: Boolean;
+begin
+  Result := (spContextFill in FSpecified);
+end;
+
+function TSvgStroke.GetContextStroke: Boolean;
+begin
+  Result := (spContextStroke in FSpecified);
+end;
+
 procedure TSvgStroke.SetColor(const Value: TSvgColor);
 begin
   FColor := Value;
-  Include(FSpecified, spColor);
+  FSpecified := FSpecified + [spColor] - [spContextFill, spContextStroke];
+end;
+
+procedure TSvgStroke.SetContextFill(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [spContextFill] - [spColor, spContextStroke];
+  end else
+    Exclude(FSpecified, spContextFill)
+end;
+
+procedure TSvgStroke.SetContextStroke(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [spContextStroke] - [spColor, spContextFill];
+  end else
+    Exclude(FSpecified, spContextStroke)
 end;
 
 procedure TSvgStroke.SetDashArray(const Value: TArrayOfFloat);
@@ -2827,7 +2916,7 @@ end;
 procedure TSvgStroke.SetUrl(const Value: UTF8String);
 begin
   FUrl := Value;
-  Include(FSpecified, spColor);
+  FSpecified := FSpecified + [spColor] - [spContextFill, spContextStroke];
 end;
 
 procedure TSvgStroke.SetWidth(const Value: TSvgLength);
@@ -3078,7 +3167,7 @@ begin
     // EndStyle = esRound or esSquare, with a point and a stroke, produces a circle/square.
     if (FStroke.EndStyle in [esRound, esSquare]) or (Result.Right > Result.Left) or (Result.Bottom > Result.Top) then
     begin
-      if (not FStroke.Color.IsNone) and (FStroke.Width.Value > 0) then
+      if ((not FStroke.Color.IsNone) or FStroke.ContextFill or FStroke.ContextStroke) and (FStroke.Width.Value > 0) then
       begin
         HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
         if FStroke.JoinStyle = jsMiter then
@@ -3361,6 +3450,7 @@ var
   Keyword: TSvgAttributeKeyword;
 begin
   Keyword := KeywordLookup(AName);
+
   if (Keyword <> attrNone) then
     ParseAttribute(Keyword, AValue, AFromCss);
 end;
@@ -3622,10 +3712,18 @@ begin
 
     attrFill:
       begin
-        if (ParseColor(AValue, Color, s)) then
-          FFill.Color := Color;
-        if (s <> '') then
-          FFill.Url := s;
+        if AValue.CompareText('context-fill') then
+          FFill.ContextFill := True
+        else
+        if AValue.CompareText('context-stroke') then
+          FFill.ContextStroke := True
+        else
+        begin
+          if (ParseColor(AValue, Color, s)) then
+            FFill.Color := Color;
+          if (s <> '') then
+            FFill.Url := s;
+        end;
       end;
 
     attrFillOpacity:
@@ -3644,10 +3742,18 @@ begin
 
     attrStroke:
       begin
-        if (ParseColor(AValue, Color, s)) then
-          FStroke.Color := Color;
-        if (s <> '') then
-          FStroke.Url := s;
+        if AValue.CompareText('context-fill') then
+          FStroke.ContextFill := True
+        else
+        if AValue.CompareText('context-stroke') then
+          FStroke.ContextStroke := True
+        else
+        begin
+          if (ParseColor(AValue, Color, s)) then
+            FStroke.Color := Color;
+          if (s <> '') then
+            FStroke.Url := s;
+        end;
       end;
 
     attrStrokeOpacity:
