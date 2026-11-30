@@ -1627,7 +1627,7 @@ begin
   FilterContext.CurrentSurface.Bitmap := Renderer.GetOffscreenBitmap(FilterContext.CurrentSubregion.Width, FilterContext.CurrentSubregion.Height, False);
   FilterContext.CurrentSurface.Region := FilterContext.CurrentSubregion;
 
-  Color := TSvgFeFloodNode(Node).FloodColor.Color;
+  Color := TSvgRendererCracker(Renderer).GetEffectiveColor(Node, TSvgFeFloodNode(Node).FloodColor).ToColor32;
   if TSvgFeFloodNode(Node).FloodOpacity < 1.0 then
     ScaleAlpha(Color, TSvgFeFloodNode(Node).FloodOpacity);
 
@@ -2175,7 +2175,7 @@ begin
     Exit;
   end;
 
-  ShadowColor := TColor32Entry(DropNode.FloodColor.Color);
+  ShadowColor.ARGB := TSvgRendererCracker(Renderer).GetEffectiveColor(DropNode, DropNode.FloodColor).ToColor32;
   ShadowOpacity := Clamp(Round(ShadowColor.A * DropNode.FloodOpacity));
 
   PixelCount := FilterContext.CurrentSubregion.Width * FilterContext.CurrentSubregion.Height;

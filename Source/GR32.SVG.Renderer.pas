@@ -204,6 +204,34 @@ type
     cBitmapMaxOversize = 512*1024;
     cBitmapPoolMaxSize = 256*1024*1024;
 
+  protected type
+    TThemeColor = (tcStroke, tcFill);
+
+  private type
+    TSvgPaintContext = record
+    private
+      FContextNode: TSvgNode;
+      FContextBounds: TFloatRect;
+      FHasContextBounds: Boolean;
+      function GetActive: boolean;
+      function GetContextBounds: TFloatRect;
+      function GetTransformedContextBounds: TFloatRect;
+      procedure SetContextNode(const Value: TSvgNode);
+    public
+      ContextViewport: TFloatRect;
+      ContextMatrix: TFloatMatrix;
+      ContextOffscreenOffset: TPoint;
+      FillColor: TSvgColor;
+      FillPaintServer: TSvgPaintServerNode;
+      StrokeColor: TSvgColor;
+      StrokePaintServer: TSvgPaintServerNode;
+
+      property ContextNode: TSvgNode read FContextNode write SetContextNode;
+      property ContextBounds: TFloatRect read GetContextBounds; // User-space GetObjectBoundingBox of the context element
+      property TransformedContextBounds: TFloatRect read GetTransformedContextBounds;
+      property Active: boolean read GetActive;
+    end;
+
   private
     FTarget: TCustomBitmap32;
     FViewportRect: TFloatRect;
@@ -229,6 +257,7 @@ type
     FOnResolveFontEvent: TSvgRendererResolveFontEvent;
     FMaxFilterDimension: integer;
     FCanRasterizeText: boolean;
+    FPaintContext: TSvgPaintContext;
 
     function GetTransformation: TAffineTransformation;
     procedure SetThemeFillColor32(AColor: TColor32);
@@ -243,14 +272,12 @@ type
     function GetBitmapPoolMaxSize: integer;
     procedure SetBitmapMaxOversize(const Value: integer);
     procedure SetBitmapPoolMaxSize(const Value: integer);
-  protected type
-    TThemeColor = (tcStroke, tcFill);
-
   protected
     // Fill/stroke a polypolygon OR fill a bitmap
     // If APoint=nil then ATarget is filled directly, otherwise the polypolygon is
     // rendered onto it using the fill/stroke.
-    procedure RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor; const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding);
+    procedure RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
+      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding; AUseContextPaint: Boolean = False);
     procedure AdjustOffscreenOffset(X, Y: integer);
 
 
@@ -284,6 +311,11 @@ type
     procedure ResolveFont(const AFontFamily, AWeightStr, AStyleStr: UTF8String; ASize: integer; var AFontInfo: TFontInfo); overload;
     procedure DoResolveFont(const AFontFamily, AWeightStr, AStyleStr: UTF8String; ASize: integer; var AFontInfo: TFontInfo); virtual;
     function DoResolveExternalFile(const Filename: string; Stream: TStream): boolean; virtual;
+    function ResolveFillPaint(ANode: TSvgNode; AOpacity: Single): boolean; overload;
+    function ResolveFillPaint(ANode: TSvgNode; AOpacity: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode): boolean; overload;
+    function ResolveFillPaint(ANode: TSvgNode; AOpacity: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode; out AUseContextBounds: Boolean): boolean; overload;
+    function ResolveStrokePaint(ANode: TSvgNode; AOpacity: Single; AStrokeWidth: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode): boolean; overload;
+    function ResolveStrokePaint(ANode: TSvgNode; AOpacity: Single; AStrokeWidth: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode; out AUseContextBounds: Boolean): boolean; overload;
     procedure BeginRenderClipPath;
     procedure EndRenderClipPath;
     property IsRenderingClipPath: boolean read GetIsRenderingClipPath;
@@ -911,7 +943,7 @@ function TSvgRenderer.CanCullNode(ATarget: TCustomBitmap32; ANode: TSvgNode): bo
 var
   VisualBounds: TFloatRect;
   WorldBounds: TFloatRect;
-  HasMarkers: boolean;
+  HasMarkers, HasFill: boolean;
   WorldStrokeWidth: Single;
 const
   MinStrokeWidthSqr: Single = 0.1 * 0.1;
@@ -930,10 +962,7 @@ begin
 
   VisualBounds := ANode.GetVisualBoundingBox(FViewportRect);
 
-  // If the node has markers we should inflate bounds to accommodate
-  // marker reach... but we ignore that specific case for now.
-
-  // If bounds are empty (or degenerate), there is nothing to draw
+  // If bounds are empty (or degenerate), there is nothing to draw.
   if (VisualBounds.IsEmpty) then
     Exit(True);
 
@@ -945,12 +974,15 @@ begin
 
     // Cull invisible hairline strokes
     HasMarkers := (ANode.ResolvedMarkerStart <> nil) or (ANode.ResolvedMarkerMid <> nil) or (ANode.ResolvedMarkerEnd <> nil);
-    if (not HasMarkers) and
-       ((ANode.Fill.Color.IsNone) or (ANode.Fill.Opacity <= 0)) and
-       (ANode.Fill.ResolvedPaintServer = nil) then
+    HasFill := ResolveFillPaint(ANode, ANode.Fill.Opacity);
+
+    if (not HasMarkers) and (not HasFill) then
     begin
       WorldStrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect);
-      WorldStrokeWidth := (WorldStrokeWidth * WorldStrokeWidth) * TFloatMatrixHelper(FTransformation.Matrix).GetScaleSqr;
+      if (ANode.VectorEffect = veNonScalingStroke) then
+        WorldStrokeWidth := WorldStrokeWidth * WorldStrokeWidth
+      else
+        WorldStrokeWidth := (WorldStrokeWidth * WorldStrokeWidth) * TFloatMatrixHelper(FTransformation.Matrix).GetScaleSqr;
       if (WorldStrokeWidth < MinStrokeWidthSqr) then
         Exit(True);
     end;
@@ -1677,8 +1709,7 @@ begin
       begin
         Result := FloatRect(pt.X, pt.Y, pt.X, pt.Y);
         first := False;
-      end
-      else
+      end else
       begin
         if pt.X < Result.Left then Result.Left := pt.X;
         if pt.X > Result.Right then Result.Right := pt.X;
@@ -1690,26 +1721,54 @@ begin
 end;
 
 procedure TSvgRenderer.RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
-  const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode);
+  const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; AUseContextPaint: Boolean);
 var
   Bounds: TFloatRect;
   Filler: TCustomPolygonFiller;
   Color: TColor32;
   PaintServerRenderer: TPaintServerRendererClass;
+  EffectiveMatrix: TFloatMatrixHelper;
+  OffscreenOffset: TFloatPoint;
 begin
   (*
   ** Fill using paint server
   *)
   if (APaintServer <> nil) then
   begin
-    Bounds := GetPathBounds(APoints);
-
     Filler := nil;
+
     // Get a paint server renderer...
     PaintServerRenderer := TPaintServerRendererGradientClass(APaintServer.GetRenderClass);
     if (PaintServerRenderer <> nil) then
-      // ...and get a filler from it
-      Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
+    begin
+      if AUseContextPaint and FPaintContext.Active then
+      begin
+        // 1. Compute context element's world bounds adjusted for any nested offscreen ROI shift
+        OffscreenOffset := FPaintContext.ContextOffscreenOffset - FOffscreenOffset;
+        Bounds := FPaintContext.TransformedContextBounds;
+        GR32.OffsetRect(Bounds, OffscreenOffset.X, OffscreenOffset.Y);
+
+        // 2. Reconstruct the context element's transformation in the active RenderBmp space
+        //    (removing marker rotation/translation and adjusting for any offscreen ROI shift)
+        EffectiveMatrix.Matrix := FPaintContext.ContextMatrix;
+        if (OffscreenOffset.X <> 0.0) or (OffscreenOffset.Y <> 0.0) then
+          EffectiveMatrix.Translate(OffscreenOffset.X, OffscreenOffset.Y);
+
+        FTransformation.Push;
+        try
+          FTransformation.Clear(EffectiveMatrix.Matrix);
+          // ...and get a filler from it
+          Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
+        finally
+          FTransformation.Pop;
+        end;
+      end else
+      begin
+        Bounds := GetPathBounds(APoints);
+        // ...and get a filler from it
+        Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
+      end;
+    end;
 
     if (Filler <> nil) then
     begin
@@ -1790,8 +1849,23 @@ var
   FillColor, StrokeColor: TSvgColor;
   HasFill, HasStroke, HasMarkers: boolean;
   FillPaintServer, StrokePaintServer: TSvgPaintServerNode;
-  ObjBox: TFloatRect;
   PaintOrder: TSvgPaintOrderElement;
+  UseContextFillBounds, UseContextStrokeBounds: boolean;
+  BoundingBox: TFloatRect;
+  CachedObjectBoundingBox: TFloatRect;
+  HasObjectBoundingBox: boolean;
+
+  function ObjectBoundingBox: TFloatRect;
+  begin
+    if (not HasObjectBoundingBox) then
+    begin
+      // Can be expensive, so we evaluate lazily and cache
+      CachedObjectBoundingBox := APathNode.GetObjectBoundingBox(FViewportRect);
+      HasObjectBoundingBox := True;
+    end;
+    Result := CachedObjectBoundingBox;
+  end;
+
 begin
   if (APathNode = nil) or (ATarget = nil) then
     Exit;
@@ -1804,26 +1878,17 @@ begin
   **    fall back to solid fill/stroke.
   *)
   UserStrokeWidth := APathNode.GetSizePx(APathNode.Stroke.Width, FViewportRect.Width);
-  if (APathNode.Stroke.Opacity > 0) and (UserStrokeWidth > 0) then
-    StrokeColor := GetEffectiveColor(APathNode, APathNode.Stroke.Color, tcStroke)
-  else
-    StrokeColor := TSvgColor.Unset;
-  StrokePaintServer := APathNode.Stroke.ResolvedPaintServer;
-  HasStroke := (UserStrokeWidth > 0) and ((StrokePaintServer <> nil) or (StrokeColor.IsVisible));
-
-  if (APathNode.Fill.Opacity > 0) then
-    FillColor := GetEffectiveColor(APathNode, APathNode.Fill.Color, tcFill)
-  else
-    FillColor := TSvgColor.Unset;
-  FillPaintServer := APathNode.Fill.ResolvedPaintServer;
-  HasFill := (FillPaintServer <> nil) or (FillColor.IsVisible);
-
+  HasStroke := ResolveStrokePaint(APathNode, APathNode.Stroke.Opacity, UserStrokeWidth, StrokeColor, StrokePaintServer, UseContextStrokeBounds);
+  HasFill := ResolveFillPaint(APathNode, APathNode.Fill.Opacity, FillColor, FillPaintServer, UseContextFillBounds);
   HasMarkers := (APathNode.ResolvedMarkerStart <> nil) or (APathNode.ResolvedMarkerMid <> nil) or (APathNode.ResolvedMarkerEnd <> nil);
 
   (*
   ** 2. Generate path and transform into world coordinates
   *)
-  MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+  if (APathNode.VectorEffect = veNonScalingStroke) then
+    MatScale := 1.0
+  else
+    MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
   TransformedPoints := APathNode.GetPathData(FViewportRect, FTransformation, PolyClosed);
   if (TransformedPoints = nil) then
     Exit;
@@ -1884,7 +1949,15 @@ begin
   // Intersect FloatRoi with ATarget.ClipRect so offscreen surface allocations remain bounded strictly
   // to the visible target viewport instead of allocating huge buffers when zoomed in.
   if not GR32.IntersectRect(FloatRoi, FloatRoi, FloatRect(ATarget.ClipRect)) then
-    Exit;
+  begin
+    // GR32.IntersectRect returns False for zero-width/zero-height paths (such as horizontal/vertical
+    // segments or single-point subpaths with stroke="none"), which can still render markers!
+    // See issue #77
+    if (not HasMarkers) or
+       (FloatRoi.Right < ATarget.ClipRect.Left) or (FloatRoi.Left > ATarget.ClipRect.Right) or
+       (FloatRoi.Bottom < ATarget.ClipRect.Top) or (FloatRoi.Top > ATarget.ClipRect.Bottom) then
+      exit;
+  end;
 
   RoiRect := MakeRect(FloatRoi, rrOutside);
 
@@ -1978,11 +2051,10 @@ begin
         FTransformation.Translate(-RoiRect.Left, -RoiRect.Top);
       end;
       try
-        ObjBox := APathNode.GetObjectBoundingBox(FViewportRect);
-
         // By default, order is Fill, Stroke, Markers. If APathNode.PaintOrder specifies
         // a different sequence (e.g. Stroke before Fill, or Markers between/before),
         // dispatch the rendering of Fill, Stroke, and Markers according to that order.
+        HasObjectBoundingBox := False;
         for PaintOrder in APathNode.PaintOrder do
         begin
           case PaintOrder of
@@ -1992,10 +2064,17 @@ begin
               *)
               if (HasFill) then
               begin
-                if (FillPaintServer <> nil) and (not FillPaintServer.ShouldApply(ObjBox)) then
-                  FillPaintServer := nil;
+                if (FillPaintServer <> nil) then
+                begin
+                  if UseContextFillBounds then
+                    BoundingBox := FPaintContext.ContextBounds
+                  else
+                    BoundingBox := ObjectBoundingBox;
+                  if not FillPaintServer.ShouldApply(BoundingBox) then
+                    FillPaintServer := nil;
+                end;
 
-                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity, FillColor, TransformedPoints, APathNode.Fill.FillRule);
+                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
               end;
 
             poStroke:
@@ -2004,15 +2083,22 @@ begin
               *)
               if (StrokePoints <> nil) then
               begin
-                if (StrokePaintServer <> nil) and (not StrokePaintServer.ShouldApply(ObjBox)) then
-                  StrokePaintServer := nil;
+                if (StrokePaintServer <> nil) then
+                begin
+                  if UseContextStrokeBounds then
+                    BoundingBox := FPaintContext.ContextBounds
+                  else
+                    BoundingBox := ObjectBoundingBox;
+                  if not StrokePaintServer.ShouldApply(BoundingBox) then
+                    StrokePaintServer := nil;
+                end;
 
-                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity, StrokeColor, StrokePoints);
+                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
               end;
 
             poMarkers:
               (*
-              ** 8. Markers Rendering (per SVG specification, markers paint on top of fill and stroke)
+              ** 8. Markers Rendering
               *)
               if (HasMarkers) then
                 RenderMarkers(RenderBmp, APathNode, MarkerVertices, UserStrokeWidth);
@@ -2439,6 +2525,8 @@ var
   Angle: Single;
   IsLastOfPath, CoincidentClose: Boolean;
   StartVertex: TSvgPathNode.PMarkerVertex;
+  SavedPaintContext, NewPaintContext: TSvgPaintContext;
+  UseContextFillBounds, UseContextStrokeBounds: boolean;
 begin
   if (APathNode = nil) or (Length(AMarkerVertices) = 0) then
     Exit;
@@ -2450,83 +2538,97 @@ begin
   if (StartMarker = nil) and (MidMarker = nil) and (EndMarker = nil) then
     Exit;
 
-  LastVertex := High(AMarkerVertices);
-  Vertex := @AMarkerVertices[0];
+  SavedPaintContext := FPaintContext;
+  try
+    NewPaintContext.ContextNode := APathNode;
+    NewPaintContext.ContextViewport := FViewportRect;
+    NewPaintContext.ContextMatrix := FTransformation.Matrix;
+    NewPaintContext.ContextOffscreenOffset := FOffscreenOffset;
+    ResolveFillPaint(APathNode, 1.0, NewPaintContext.FillColor, NewPaintContext.FillPaintServer, UseContextFillBounds);
+    ResolveStrokePaint(APathNode, 1.0, 1.0, NewPaintContext.StrokeColor, NewPaintContext.StrokePaintServer, UseContextStrokeBounds);
+    FPaintContext := NewPaintContext;
 
-  for i := 0 to LastVertex do
-  begin
+    LastVertex := High(AMarkerVertices);
+    Vertex := @AMarkerVertices[0];
 
-    IsLastOfPath := (i = LastVertex);
-
-    if Vertex.IsClosed and Vertex.IsSubpathEnd then
-      StartVertex := @AMarkerVertices[Vertex.SubpathStartIdx]
-    else
-      StartVertex := nil;
-
-    // Check if this subpath closed on its coincident end-vertex (i.e. First = Last)
-    CoincidentClose := (StartVertex <> nil) and (not Vertex.IsSubpathStart) and
-      PointsEqual(Vertex.Position, StartVertex.Position);
-
-    (*
-    ** 1. marker-start: Only at the very first vertex of the entire path
-    *)
-    if (StartMarker <> nil) then
+    for i := 0 to LastVertex do
     begin
-      Angle := ResolveMarkerAngle(StartMarker, Vertex, msStart);
-      RenderMarker(ATarget, StartMarker, Vertex.Position, Angle, AStrokeWidth);
-      StartMarker := nil;
-    end;
 
-    (*
-    ** 2. marker-mid:
-    **    - All interior vertices of a subpath
-    **    - Plus the start/end seam of any closed subpath
-    *)
-    if (MidMarker <> nil) then
-    begin
-      if (i <> 0) and (not IsLastOfPath) and (not CoincidentClose) then
+      IsLastOfPath := (i = LastVertex);
+
+      if Vertex.IsClosed and Vertex.IsSubpathEnd then
+        StartVertex := @AMarkerVertices[Vertex.SubpathStartIdx]
+      else
+        StartVertex := nil;
+
+      // Check if this subpath closed on its coincident end-vertex (i.e. First = Last)
+      CoincidentClose := (StartVertex <> nil) and (not Vertex.IsSubpathStart) and
+        PointsEqual(Vertex.Position, StartVertex.Position);
+
+      (*
+      ** 1. marker-start: Only at the very first vertex of the entire path
+      *)
+      if (StartMarker <> nil) then
       begin
-        // Standard interior vertex
-        Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
-        RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
-      end else
-      if Vertex.IsClosed then
+        Angle := ResolveMarkerAngle(StartMarker, Vertex, msStart);
+        RenderMarker(ATarget, StartMarker, Vertex.Position, Angle, AStrokeWidth);
+        StartMarker := nil;
+      end;
+
+      (*
+      ** 2. marker-mid:
+      **    - All interior vertices of a subpath
+      **    - Plus the start/end seam of any closed subpath
+      *)
+      if (MidMarker <> nil) then
       begin
-        // Closed subpath seam
-        if Vertex.IsSubpathStart {$if defined(SVG32_INKSCAPE)} and (i <> 0) {$ifend} then
+        if (i <> 0) and (not IsLastOfPath) and (not CoincidentClose) then
         begin
+          // Standard interior vertex
           Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
           RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
         end else
-        if Vertex.IsSubpathEnd and IsLastOfPath and (not CoincidentClose) then
+        if Vertex.IsClosed then
         begin
-          // Final vertex before Z closes back to sub-path start
-          Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
-          RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
+          // Closed subpath seam
+          if Vertex.IsSubpathStart {$if defined(SVG32_INKSCAPE)} and (i <> 0) {$ifend} then
+          begin
+            Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
+            RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
+          end else
+          if Vertex.IsSubpathEnd and IsLastOfPath and (not CoincidentClose) then
+          begin
+            // Final vertex before Z closes back to sub-path start
+            Angle := ResolveMarkerAngle(MidMarker, Vertex, msMid);
+            RenderMarker(ATarget, MidMarker, Vertex.Position, Angle, AStrokeWidth);
+          end;
         end;
       end;
-    end;
 
-    (*
-    ** 3. marker-end: Only at the very last vertex of the entire path
-    *)
-    if (EndMarker <> nil) and IsLastOfPath then
-    begin
-      if Vertex.IsClosed and (not CoincidentClose) then
+      (*
+      ** 3. marker-end: Only at the very last vertex of the entire path
+      *)
+      if (EndMarker <> nil) and IsLastOfPath then
       begin
-        // In SVG 2, Z returns to sub-path start, so marker-end is drawn at the
-        // subpath's starting coordinate using the incoming angle of the Z segment.
-        Assert(StartVertex <> nil);
-        Angle := ResolveMarkerAngle(EndMarker, StartVertex, msEnd);
-        RenderMarker(ATarget, EndMarker, StartVertex.Position, Angle, AStrokeWidth);
-      end else
-      begin
-        Angle := ResolveMarkerAngle(EndMarker, Vertex, msEnd);
-        RenderMarker(ATarget, EndMarker, Vertex.Position, Angle, AStrokeWidth);
+        if Vertex.IsClosed and (not CoincidentClose) then
+        begin
+          // In SVG 2, Z returns to sub-path start, so marker-end is drawn at the
+          // subpath's starting coordinate using the incoming angle of the Z segment.
+          Assert(StartVertex <> nil);
+          Angle := ResolveMarkerAngle(EndMarker, StartVertex, msEnd);
+          RenderMarker(ATarget, EndMarker, StartVertex.Position, Angle, AStrokeWidth);
+        end else
+        begin
+          Angle := ResolveMarkerAngle(EndMarker, Vertex, msEnd);
+          RenderMarker(ATarget, EndMarker, Vertex.Position, Angle, AStrokeWidth);
+        end;
       end;
+
+      Inc(Vertex);
     end;
 
-    Inc(Vertex);
+  finally
+    FPaintContext := SavedPaintContext;
   end;
 end;
 
@@ -2556,28 +2658,44 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
     ClipPoly: TArrayOfArrayOfFloatPoint;
     OffscreenBmp, MaskBmp: TCustomBitmap32;
     k: Integer;
+    SavedPaintContext, NewPaintContext: TSvgPaintContext;
   begin
     if AGroupNode is TSvgUseNode then
     begin
-      // <use> x/y attributes can be percentages, so resolve them against the
-      // active FViewportRect and translate in local space via ApplyMatrix
-      // (FTransformation.Translate would apply in screen space).
       UseNode := TSvgUseNode(AGroupNode);
-      UseX := UseNode.GetSizePx(UseNode.X, FViewportRect.Width);
-      UseY := UseNode.GetSizePx(UseNode.Y, FViewportRect.Height);
-      if (UseX <> 0) or (UseY <> 0) then
-      begin
-        TranslateMat := IdentityMatrix;
-        TFloatMatrixHelper(TranslateMat).Translate(UseX, UseY);
-        FTransformation.Push;
-        try
-          ApplyMatrix(TranslateMat);
+
+      SavedPaintContext := FPaintContext;
+      try
+        NewPaintContext.ContextNode := UseNode;
+        NewPaintContext.ContextViewport := FViewportRect;
+        NewPaintContext.ContextMatrix := FTransformation.Matrix;
+        NewPaintContext.ContextOffscreenOffset := FOffscreenOffset;
+        ResolveFillPaint(UseNode, 1.0, NewPaintContext.FillColor, NewPaintContext.FillPaintServer);
+        ResolveStrokePaint(UseNode, 1.0, 1.0, NewPaintContext.StrokeColor, NewPaintContext.StrokePaintServer);
+        FPaintContext := NewPaintContext;
+
+        // <use> x/y attributes can be percentages, so resolve them against the
+        // active FViewportRect and translate in local space via ApplyMatrix
+        // (FTransformation.Translate would apply in screen space).
+        UseNode := TSvgUseNode(AGroupNode);
+        UseX := UseNode.GetSizePx(UseNode.X, FViewportRect.Width);
+        UseY := UseNode.GetSizePx(UseNode.Y, FViewportRect.Height);
+        if (UseX <> 0) or (UseY <> 0) then
+        begin
+          TranslateMat := IdentityMatrix;
+          TFloatMatrixHelper(TranslateMat).Translate(UseX, UseY);
+          FTransformation.Push;
+          try
+            ApplyMatrix(TranslateMat);
+            DoRenderChildren(ATargetSurface, AGroupNode);
+          finally
+            FTransformation.Pop;
+          end;
+        end else
           DoRenderChildren(ATargetSurface, AGroupNode);
-        finally
-          FTransformation.Pop;
-        end;
-      end else
-        DoRenderChildren(ATargetSurface, AGroupNode);
+      finally
+        FPaintContext := SavedPaintContext;
+      end;
     end else
     // A symbol only establishes a viewport when it has an effective size
     // (from its viewBox, or from width/height on the <use> element).
@@ -4215,6 +4333,111 @@ end;
 
 //------------------------------------------------------------------------------
 
+function TSvgRenderer.ResolveFillPaint(ANode: TSvgNode; AOpacity: Single): boolean;
+var
+  Color: TSvgColor;
+  PaintServer: TSvgPaintServerNode;
+  UseContextBounds: Boolean;
+begin
+  Result := ResolveFillPaint(ANode, AOpacity, Color, PaintServer, UseContextBounds);
+end;
+
+function TSvgRenderer.ResolveFillPaint(ANode: TSvgNode; AOpacity: Single; out AColor: TSvgColor;
+  out APaintServer: TSvgPaintServerNode): boolean;
+var
+  UseContextBounds: Boolean;
+begin
+  Result := ResolveFillPaint(ANode, AOpacity, AColor, APaintServer, UseContextBounds);
+end;
+
+function TSvgRenderer.ResolveFillPaint(ANode: TSvgNode; AOpacity: Single; out AColor: TSvgColor;
+  out APaintServer: TSvgPaintServerNode; out AUseContextBounds: Boolean): boolean;
+begin
+  AUseContextBounds := False;
+  AColor := TSvgColor.None;
+  APaintServer := nil;
+
+  if (AOpacity <= 0) then
+    Exit(False);
+
+  AColor := ANode.Fill.Color;
+  APaintServer := ANode.Fill.ResolvedPaintServer;
+
+  if ANode.Fill.ContextFill then
+  begin
+    if FPaintContext.Active then
+    begin
+      AColor := FPaintContext.FillColor;
+      APaintServer := FPaintContext.FillPaintServer;
+      AUseContextBounds := (APaintServer <> nil);
+    end;
+  end else
+  if ANode.Fill.ContextStroke then
+  begin
+    if FPaintContext.Active then
+    begin
+      AColor := FPaintContext.StrokeColor;
+      APaintServer := FPaintContext.StrokePaintServer;
+      AUseContextBounds := (APaintServer <> nil);
+    end;
+  end else
+    // context-stroke and context-fill colors has already resolved currentColor
+    AColor := GetEffectiveColor(ANode, AColor, tcFill);
+
+  Assert(not AColor.IsCurrentColor);
+
+  Result := (APaintServer <> nil) or (AColor.IsVisible);
+end;
+
+function TSvgRenderer.ResolveStrokePaint(ANode: TSvgNode; AOpacity, AStrokeWidth: Single; out AColor: TSvgColor;
+  out APaintServer: TSvgPaintServerNode): boolean;
+var
+  UseContextBounds: Boolean;
+begin
+  Result := ResolveStrokePaint(ANode, AOpacity, AStrokeWidth, AColor, APaintServer, UseContextBounds);
+end;
+
+function TSvgRenderer.ResolveStrokePaint(ANode: TSvgNode; AOpacity: Single; AStrokeWidth: Single; out AColor: TSvgColor;
+  out APaintServer: TSvgPaintServerNode; out AUseContextBounds: Boolean): boolean;
+begin
+  AUseContextBounds := False;
+  AColor := TSvgColor.None;
+  APaintServer := nil;
+
+  if (AOpacity <= 0) or (AStrokeWidth <= 0) then
+    Exit(False);
+
+  AColor := ANode.Stroke.Color;
+  APaintServer := ANode.Stroke.ResolvedPaintServer;
+
+  if ANode.Stroke.ContextFill then
+  begin
+    if FPaintContext.Active then
+    begin
+      AColor := FPaintContext.FillColor;
+      APaintServer := FPaintContext.FillPaintServer;
+      AUseContextBounds := (APaintServer <> nil);
+    end;
+  end else
+  if ANode.Stroke.ContextStroke then
+  begin
+    if FPaintContext.Active then
+    begin
+      AColor := FPaintContext.StrokeColor;
+      APaintServer := FPaintContext.StrokePaintServer;
+      AUseContextBounds := (APaintServer <> nil);
+    end;
+  end else
+    // context-stroke and context-fill colors has already resolved currentColor
+    AColor := GetEffectiveColor(ANode, AColor, tcStroke);
+
+  Assert(not AColor.IsCurrentColor);
+
+  Result := (APaintServer <> nil) or (AColor.IsVisible);
+end;
+
+//------------------------------------------------------------------------------
+
 procedure TSvgRenderer.RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
 
   function GetAccumulatedTextOpacity(Node: TSvgNode): Single;
@@ -4236,8 +4459,24 @@ var
   FillColor, StrokeColor: TSvgColor;
   HasFill, HasStroke: boolean;
   FillPaintServer, StrokePaintServer: TSvgPaintServerNode;
-  ObjBox: TFloatRect;
   PaintOrder: TSvgPaintOrderElement;
+  UseContextFillBounds, UseContextStrokeBounds: boolean;
+
+  BoundingBox: TFloatRect;
+  CachedObjectBoundingBox: TFloatRect;
+  HasObjectBoundingBox: boolean;
+
+  function ObjectBoundingBox: TFloatRect;
+  begin
+    if (not HasObjectBoundingBox) then
+    begin
+      // Can be expensive, so we evaluate lazily and cache
+      CachedObjectBoundingBox := ANode.GetObjectBoundingBox(FViewportRect);
+      HasObjectBoundingBox := True;
+    end;
+    Result := CachedObjectBoundingBox;
+  end;
+
 begin
   if (Length(APathPoints) = 0) or (ATarget = nil) then
     Exit;
@@ -4245,30 +4484,19 @@ begin
   AccumulatedOpacity := GetAccumulatedTextOpacity(ANode);
   FillOpacity := ANode.Fill.Opacity * AccumulatedOpacity;
   StrokeOpacity := ANode.Stroke.Opacity * AccumulatedOpacity;
-
-  if (ANode.Fill.Opacity > 0) then
-    FillColor := GetEffectiveColor(ANode, ANode.Fill.Color, tcFill)
-  else
-    FillColor := TSvgColor.Unset;
-  FillPaintServer := ANode.Fill.ResolvedPaintServer;
-  HasFill := (FillPaintServer <> nil) or ((FillColor.IsVisible) and (FillOpacity > 0));
-
   StrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect.Width);
-  if (ANode.Stroke.Opacity > 0) and (StrokeWidth > 0) then
-    StrokeColor := GetEffectiveColor(ANode, ANode.Stroke.Color, tcStroke)
-  else
-    StrokeColor := TSvgColor.Unset;
-  StrokePaintServer := ANode.Stroke.ResolvedPaintServer;
-  HasStroke := (StrokeWidth > 0) and ((StrokePaintServer <> nil) or ((StrokeColor.IsVisible) and (StrokeOpacity > 0)));
+
+  HasStroke := ResolveStrokePaint(ANode, StrokeOpacity, StrokeWidth, StrokeColor, StrokePaintServer, UseContextStrokeBounds);
+  HasFill := ResolveFillPaint(ANode, FillOpacity, FillColor, FillPaintServer, UseContextFillBounds);
 
   if (not HasFill) and (not HasStroke) then
     exit;
 
   TransformedPts := GetTransformedPoints(APathPoints);
-  ObjBox := ANode.GetObjectBoundingBox(FViewportRect);
 
   // By default, text fill is rendered before text stroke. If ANode.PaintOrder
   // specifies stroke before fill, render stroke first.
+  HasObjectBoundingBox := False;
   for PaintOrder in ANode.PaintOrder do
   begin
     case PaintOrder of
@@ -4276,17 +4504,27 @@ begin
         // 1. Fill Rendering
         if (HasFill) then
         begin
-          if (FillPaintServer <> nil) and (not FillPaintServer.ShouldApply(ObjBox)) then
-            FillPaintServer := nil;
+          if (FillPaintServer <> nil) then
+          begin
+            if UseContextFillBounds then
+              BoundingBox := FPaintContext.ContextBounds
+            else
+              BoundingBox := ObjectBoundingBox;
+            if not FillPaintServer.ShouldApply(BoundingBox) then
+              FillPaintServer := nil;
+          end;
 
-          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule);
+          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule, UseContextFillBounds);
         end;
 
       poStroke:
         // 2. Stroke Rendering
         if (HasStroke) then
         begin
-          MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+          if (ANode.VectorEffect = veNonScalingStroke) then
+            MatScale := 1.0
+          else
+            MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
           StrokeWidth := StrokeWidth * MatScale;
 
           ScaledDashArray := nil;
@@ -4313,10 +4551,17 @@ begin
 
           if (StrokePts <> nil) then
           begin
-            if (StrokePaintServer <> nil) and (not StrokePaintServer.ShouldApply(ObjBox)) then
-              StrokePaintServer := nil;
+            if (StrokePaintServer <> nil) then
+            begin
+              if UseContextStrokeBounds then
+                BoundingBox := FPaintContext.ContextBounds
+              else
+                BoundingBox := ObjectBoundingBox;
+              if not StrokePaintServer.ShouldApply(BoundingBox) then
+                StrokePaintServer := nil;
+            end;
 
-            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts);
+            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts, pfWinding, UseContextStrokeBounds);
           end;
         end;
     end;
@@ -5452,6 +5697,38 @@ procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocume
 begin
   if (ATarget <> nil) then
     RenderDocument(ATarget, ADoc, FloatRect(0, 0, ATarget.Width, ATarget.Height));
+end;
+
+{ TSvgRenderer.TSvgPaintContext }
+
+function TSvgRenderer.TSvgPaintContext.GetActive: boolean;
+begin
+  Result := (ContextNode <> nil);
+end;
+
+function TSvgRenderer.TSvgPaintContext.GetContextBounds: TFloatRect;
+begin
+  if (not FHasContextBounds) then
+  begin
+    // GetObjectBoundingBox can be expensive, so we evaluate it lazily and cache the result
+    if (ContextNode <> nil) then
+      FContextBounds := ContextNode.GetObjectBoundingBox(ContextViewport)
+    else
+      FContextBounds := Default(TFloatRect);
+    FHasContextBounds := True;
+  end;
+  Result := FContextBounds;
+end;
+
+function TSvgRenderer.TSvgPaintContext.GetTransformedContextBounds: TFloatRect;
+begin
+  Result := TFloatMatrixHelper(ContextMatrix).TransformRect(ContextBounds);
+end;
+
+procedure TSvgRenderer.TSvgPaintContext.SetContextNode(const Value: TSvgNode);
+begin
+  FContextNode := Value;
+  FHasContextBounds := False;
 end;
 
 end.

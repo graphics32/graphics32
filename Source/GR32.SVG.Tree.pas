@@ -158,7 +158,7 @@ type
 
   TSvgFill = record
   public type
-    TSvgFillProperties = set of (fpColor, fpOpacity, fpFillRule);
+    TSvgFillProperties = set of (fpColor, fpOpacity, fpFillRule, fpContextFill, fpContextStroke);
   private
     FSpecified: TSvgFillProperties;
     FColor: TSvgColor;
@@ -170,8 +170,11 @@ type
     procedure SetFillRule(const Value: TPolyFillMode);
     procedure SetOpacity(const Value: Single);
     procedure SetUrl(const Value: UTF8String);
+    function GetContextFill: Boolean; inline;
+    function GetContextStroke: Boolean; inline;
+    procedure SetContextFill(Value: boolean);
+    procedure SetContextStroke(Value: boolean);
   public
-
     procedure ApplySpecified(var ADest: TSvgFill);
 
     property Color: TSvgColor read FColor write SetColor;
@@ -179,6 +182,8 @@ type
     property FillRule: TPolyFillMode read FFillRule write SetFillRule;
     property Url: UTF8String read FUrl write SetUrl;
     property ResolvedPaintServer: TSvgPaintServerNode read FResolvedPaintServer write FResolvedPaintServer;
+    property ContextFill: Boolean read GetContextFill write SetContextFill;
+    property ContextStroke: Boolean read GetContextStroke write SetContextStroke;
     property Specified: TSvgFillProperties read FSpecified;
 
     class function Default: TSvgFill; static;
@@ -192,10 +197,10 @@ type
 //------------------------------------------------------------------------------
 // Stroke properties
 //------------------------------------------------------------------------------
-  TSvgStrokeProperty = (spColor, spWidth, spOpacity, spJoinStyle, spEndStyle, spMiterLimit, spDashArray, spDashOffset);
-  TSvgStrokeProperties = set of TSvgStrokeProperty;
-
   TSvgStroke = record
+  public type
+    TSvgStrokeProperties = set of (spColor, spWidth, spOpacity, spJoinStyle, spEndStyle, spMiterLimit, spDashArray, spDashOffset,
+      spContextFill, spContextStroke);
   private
     FSpecified: TSvgStrokeProperties;
     FColor: TSvgColor;
@@ -218,6 +223,10 @@ type
     procedure SetOpacity(const Value: Single);
     procedure SetUrl(const Value: UTF8String);
     procedure SetWidth(const Value: TSvgLength);
+    function GetContextFill: Boolean; inline;
+    function GetContextStroke: Boolean; inline;
+    procedure SetContextFill(Value: boolean);
+    procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgStroke);
 
@@ -231,6 +240,8 @@ type
     property DashOffset: TSvgLength read FDashOffset write SetDashOffset;
     property Url: UTF8String read FUrl write SetUrl;
     property ResolvedPaintServer: TSvgPaintServerNode read FResolvedPaintServer write FResolvedPaintServer;
+    property ContextFill: Boolean read GetContextFill write SetContextFill;
+    property ContextStroke: Boolean read GetContextStroke write SetContextStroke;
     property Specified: TSvgStrokeProperties read FSpecified;
 
     class function Default: TSvgStroke; static;
@@ -389,7 +400,8 @@ type
     attrPointsAtZ,
     attrLimitingConeAngle,
     attrPath,
-    attrPathLength
+    attrPathLength,
+    attrVectorEffect
   );
 
 //------------------------------------------------------------------------------
@@ -447,6 +459,7 @@ type
     FTextAlign: TSvgTextAlignmentHorizontal;
     FTextDecoration: TSvgTextDecorations;
     FLetterSpacing: TSvgLength;
+    FVectorEffect: TSvgVectorEffect;
     FIsRendering: boolean;
     function GetFontSize: TSvgLength;
     procedure SetFontSize(const Value: TSvgLength);
@@ -550,6 +563,7 @@ type
     property TextAlign: TSvgTextAlignmentHorizontal read FTextAlign write FTextAlign;
     property TextDecoration: TSvgTextDecorations read FTextDecoration write FTextDecoration;
     property LetterSpacing: TSvgLength read FLetterSpacing write FLetterSpacing;
+    property VectorEffect: TSvgVectorEffect read FVectorEffect write FVectorEffect;
     property IsRenderable: Boolean read GetIsRenderable;
     property ElementTag: UTF8String read GetElementTag;
   end;
@@ -669,7 +683,8 @@ type
     destructor Destroy; override;
 
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
-    procedure AddStop(const AStop: TSvgGradientStop);
+    procedure AddStop(const AStop: TSvgGradientStop); overload;
+    function AddStop(AOffset: Single; AColor: TSvgColor; AOpacity: Single): TSvgGradientStop; overload;
     procedure InheritFrom(ParentGradient: TSvgGradientNode); virtual;
     function CanFill: boolean; virtual;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
@@ -2441,10 +2456,12 @@ var
 //
 //------------------------------------------------------------------------------
 type
-  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath);
+  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath,
+    stopTagColor, stopTagId, stopTagClass, stopTagClassName);
 
 const
-  sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path');
+  sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path',
+    'color', 'id', 'class', 'classname');
 
 var
   SvgStopTagDictionary: TSvgKeywordDictionary<TSvgStopTagKeyword>;
@@ -2600,7 +2617,8 @@ const
     'pointsAtZ',
     'limitingConeAngle',
     'path',
-    'pathLength'
+    'pathLength',
+    'vector-effect'
   );
 
 var
@@ -2687,7 +2705,12 @@ begin
     ADest.Color := FColor;
     ADest.Url := FUrl;
     ADest.ResolvedPaintServer := FResolvedPaintServer;
-  end;
+  end else
+  if (fpContextFill in FSpecified) then
+    ADest.ContextFill := True
+  else
+  if (fpContextStroke in FSpecified) then
+    ADest.ContextStroke := True;
 
   if (fpOpacity in FSpecified) then
     ADest.Opacity := FOpacity;
@@ -2706,10 +2729,44 @@ begin
   Result.FSpecified := [];
 end;
 
+function TSvgFill.GetContextFill: Boolean;
+begin
+  Result := (fpContextFill in FSpecified);
+end;
+
+function TSvgFill.GetContextStroke: Boolean;
+begin
+  Result := (fpContextStroke in FSpecified);
+end;
+
 procedure TSvgFill.SetColor(const Value: TSvgColor);
 begin
   FColor := Value;
-  Include(FSpecified, fpColor);
+  FSpecified := FSpecified + [fpColor] - [fpContextFill, fpContextStroke];
+end;
+
+procedure TSvgFill.SetContextFill(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [fpContextFill] - [fpColor, fpContextStroke];
+  end else
+    Exclude(FSpecified, fpContextFill)
+end;
+
+procedure TSvgFill.SetContextStroke(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [fpContextStroke] - [fpColor, fpContextFill];
+  end else
+    Exclude(FSpecified, fpContextStroke)
 end;
 
 procedure TSvgFill.SetFillRule(const Value: TPolyFillMode);
@@ -2727,7 +2784,7 @@ end;
 procedure TSvgFill.SetUrl(const Value: UTF8String);
 begin
   FUrl := Value;
-  Include(FSpecified, fpColor);
+  FSpecified := FSpecified + [fpColor] - [fpContextFill, fpContextStroke];
 end;
 
 
@@ -2743,7 +2800,12 @@ begin
     ADest.Color := FColor;
     ADest.Url := FUrl;
     ADest.ResolvedPaintServer := FResolvedPaintServer;
-  end;
+  end else
+  if (spContextFill in FSpecified) then
+    ADest.ContextFill := True
+  else
+  if (spContextStroke in FSpecified) then
+    ADest.ContextStroke := True;
 
   if (spWidth in FSpecified) then
     ADest.Width := FWidth;
@@ -2782,10 +2844,44 @@ begin
   Result.FSpecified := [];
 end;
 
+function TSvgStroke.GetContextFill: Boolean;
+begin
+  Result := (spContextFill in FSpecified);
+end;
+
+function TSvgStroke.GetContextStroke: Boolean;
+begin
+  Result := (spContextStroke in FSpecified);
+end;
+
 procedure TSvgStroke.SetColor(const Value: TSvgColor);
 begin
   FColor := Value;
-  Include(FSpecified, spColor);
+  FSpecified := FSpecified + [spColor] - [spContextFill, spContextStroke];
+end;
+
+procedure TSvgStroke.SetContextFill(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [spContextFill] - [spColor, spContextStroke];
+  end else
+    Exclude(FSpecified, spContextFill)
+end;
+
+procedure TSvgStroke.SetContextStroke(Value: boolean);
+begin
+  if (Value) then
+  begin
+    FColor := TSvgColor.None;
+    FUrl := '';
+    FResolvedPaintServer := nil;
+    FSpecified := FSpecified + [spContextStroke] - [spColor, spContextFill];
+  end else
+    Exclude(FSpecified, spContextStroke)
 end;
 
 procedure TSvgStroke.SetDashArray(const Value: TArrayOfFloat);
@@ -2827,7 +2923,7 @@ end;
 procedure TSvgStroke.SetUrl(const Value: UTF8String);
 begin
   FUrl := Value;
-  Include(FSpecified, spColor);
+  FSpecified := FSpecified + [spColor] - [spContextFill, spContextStroke];
 end;
 
 procedure TSvgStroke.SetWidth(const Value: TSvgLength);
@@ -2863,6 +2959,7 @@ begin
   FResolving := False;
   FColor := TSvgColor.Unset;
   FHasFontSize := False;
+  FVectorEffect := veNone;
   if FParent <> nil then
   begin
     FFill := FParent.Fill;
@@ -3016,6 +3113,7 @@ begin
   Result.FMarkerMid := FMarkerMid;
   Result.FMarkerEnd := FMarkerEnd;
   Result.FPaintOrder := FPaintOrder;
+  Result.FVectorEffect := FVectorEffect;
 end;
 
 function TSvgNode.GetColor: TSvgColor;
@@ -3062,8 +3160,45 @@ begin
 end;
 
 function TSvgNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
+
+
+  function GetMarkerReach(AMarker: TSvgMarkerNode): Single;
+  var
+    Width, Height, rx, ry, Scale: Single;
+  begin
+    if (AMarker = nil) then
+      Exit(0.0);
+
+    Width := AMarker.GetSizePx(AMarker.MarkerWidth, AViewport.Width);
+    Height := AMarker.GetSizePx(AMarker.MarkerHeight, AViewport.Height);
+    if (Width <= 0) or (Height <= 0) then
+      Exit(0.0);
+
+    if AMarker.ViewBox.IsValid then
+    begin
+      rx := Abs(AMarker.GetSizePx(AMarker.RefX, AMarker.ViewBox.Width)) * (Width / AMarker.ViewBox.Width);
+      ry := Abs(AMarker.GetSizePx(AMarker.RefY, AMarker.ViewBox.Height)) * (Height / AMarker.ViewBox.Height);
+    end else
+    begin
+      rx := Abs(AMarker.GetSizePx(AMarker.RefX, Width));
+      ry := Abs(AMarker.GetSizePx(AMarker.RefY, Height));
+    end;
+
+    // Account for arbitrary rotation (orient="auto" / orient="angle") around (refX, refY)
+    Result := GR32_Math.Hypot(Width + rx, Height + ry);
+
+    // This matches the rule in RenderMarker
+    if (AMarker.MarkerUnits = muStrokeWidth) then
+    begin
+      Scale := GetSizePx(FStroke.Width, AViewport);
+      if (Scale <= 0) then
+        Scale := 1.0;
+      Result := Result * Scale;
+    end;
+  end;
+
 var
-  BBoxWidth, BBoxHeight, HalfStroke: Single;
+  BBoxWidth, BBoxHeight, HalfStroke, MarkerReach: Single;
 begin
   // Calculates the visual bounding box of the node in local untransformed coordinates.
   // Unlike GetObjectBoundingBox (which returns raw fill geometry bounds),
@@ -3071,20 +3206,31 @@ begin
   // and filter region expansions (per W3C SVG 1.1 §15.5).
   Result := GetObjectBoundingBox(AViewport);
 
+  // Don't use Result.IsEmpty here! We need to apply stroke to
+  // horizontal/vertical lines and even to points.
+  // EndStyle = esRound or esSquare, with a point and a stroke, produces a circle/square.
   if (Result.Right >= Result.Left) and (Result.Bottom >= Result.Top) then
   begin
-    // Don't use Result.IsEmpty here! We need to apply stroke to
-    // horizontal/vertical lines and even to points.
-    // EndStyle = esRound or esSquare, with a point and a stroke, produces a circle/square.
+    // 1. Stroke expansion
     if (FStroke.EndStyle in [esRound, esSquare]) or (Result.Right > Result.Left) or (Result.Bottom > Result.Top) then
     begin
-      if (not FStroke.Color.IsNone) and (FStroke.Width.Value > 0) then
+      if ((not FStroke.Color.IsNone) or FStroke.ContextFill or FStroke.ContextStroke) and (FStroke.Width.Value > 0) then
       begin
         HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
-        if FStroke.JoinStyle = jsMiter then
+        if (FStroke.JoinStyle = jsMiter) then
           HalfStroke := HalfStroke * Max(1.0, FStroke.MiterLimit);
         GR32.InflateRect(Result, HalfStroke, HalfStroke);
       end;
+    end;
+
+    // 2. Marker expansion
+    if (FResolvedMarkerStart <> nil) or (FResolvedMarkerMid <> nil) or (FResolvedMarkerEnd <> nil) then
+    begin
+      MarkerReach := Max(GetMarkerReach(FResolvedMarkerStart),
+                     Max(GetMarkerReach(FResolvedMarkerMid),
+                         GetMarkerReach(FResolvedMarkerEnd)));
+      if (MarkerReach > 0) then
+        GR32.InflateRect(Result, MarkerReach, MarkerReach);
     end;
   end;
 
@@ -3361,6 +3507,7 @@ var
   Keyword: TSvgAttributeKeyword;
 begin
   Keyword := KeywordLookup(AName);
+
   if (Keyword <> attrNone) then
     ParseAttribute(Keyword, AValue, AFromCss);
 end;
@@ -3622,10 +3769,18 @@ begin
 
     attrFill:
       begin
-        if (ParseColor(AValue, Color, s)) then
-          FFill.Color := Color;
-        if (s <> '') then
-          FFill.Url := s;
+        if AValue.CompareText('context-fill') then
+          FFill.ContextFill := True
+        else
+        if AValue.CompareText('context-stroke') then
+          FFill.ContextStroke := True
+        else
+        begin
+          if (ParseColor(AValue, Color, s)) then
+            FFill.Color := Color;
+          if (s <> '') then
+            FFill.Url := s;
+        end;
       end;
 
     attrFillOpacity:
@@ -3644,10 +3799,18 @@ begin
 
     attrStroke:
       begin
-        if (ParseColor(AValue, Color, s)) then
-          FStroke.Color := Color;
-        if (s <> '') then
-          FStroke.Url := s;
+        if AValue.CompareText('context-fill') then
+          FStroke.ContextFill := True
+        else
+        if AValue.CompareText('context-stroke') then
+          FStroke.ContextStroke := True
+        else
+        begin
+          if (ParseColor(AValue, Color, s)) then
+            FStroke.Color := Color;
+          if (s <> '') then
+            FStroke.Url := s;
+        end;
       end;
 
     attrStrokeOpacity:
@@ -3811,6 +3974,9 @@ begin
     attrStyle:
       // Defer inline style parsing so stylesheet rules (classes/IDs) apply first during cascade evaluation
       FStyleAttr := AValue.ToUtf8;
+
+    attrVectorEffect:
+      FVectorEffect := ParseSvgVectorEffect(AValue);
   end;
 end;
 
@@ -4584,6 +4750,12 @@ end;
 procedure TSvgGradientNode.AddStop(const AStop: TSvgGradientStop);
 begin
   FStops.Add(AStop);
+end;
+
+function TSvgGradientNode.AddStop(AOffset: Single; AColor: TSvgColor; AOpacity: Single): TSvgGradientStop;
+begin
+  Result := TSvgGradientStop.Create(AOffset, AColor, AOpacity);
+  AddStop(Result);
 end;
 
 procedure TSvgGradientNode.InheritFrom(ParentGradient: TSvgGradientNode);
@@ -7697,33 +7869,34 @@ procedure TSvgDocumentNode.ResolveMarkers;
     TargetNode: TSvgNode;
     ID: TValuePUtf8Char;
   begin
-    if ANode = nil then Exit;
+    if (ANode = nil) then
+      exit;
 
-    if ANode.MarkerStart <> '' then
+    if (ANode.MarkerStart <> '') then
     begin
       ID := ExtractUrlID(ANode.MarkerStart);
       TargetNode := ANode.FindNodeById(ID);
-      if TargetNode is TSvgMarkerNode then
+      if (TargetNode is TSvgMarkerNode) then
         ANode.ResolvedMarkerStart := TSvgMarkerNode(TargetNode);
     end;
 
-    if ANode.MarkerMid <> '' then
+    if (ANode.MarkerMid <> '') then
     begin
       ID := ExtractUrlID(ANode.MarkerMid);
       TargetNode := ANode.FindNodeByID(ID);
-      if TargetNode is TSvgMarkerNode then
+      if (TargetNode is TSvgMarkerNode) then
         ANode.ResolvedMarkerMid := TSvgMarkerNode(TargetNode);
     end;
 
-    if ANode.MarkerEnd <> '' then
+    if (ANode.MarkerEnd <> '') then
     begin
       ID := ExtractUrlID(ANode.MarkerEnd);
       TargetNode := ANode.FindNodeByID(ID);
-      if TargetNode is TSvgMarkerNode then
+      if (TargetNode is TSvgMarkerNode) then
         ANode.ResolvedMarkerEnd := TSvgMarkerNode(TargetNode);
     end;
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
@@ -7903,6 +8076,14 @@ begin
     IsAxisAligned := True;
 
   APolyClosed := nil; // nil=False
+
+  (*
+    Note: We have a minor bug with vector-effect="non-scaling-stroke", or maybe even with
+          stroked curves in general: The tesselation tolerances are based on the unstroked
+          curves.
+          For example, let's say a radius 2px circle flattens to 5 vertices. If we now apply
+          a 10px stroke to that flattened path, we get 7px radius pentagon.
+  *)
 
   (*
   ** If the transformation is axis-aligned we do a simple translation of coordinates,
@@ -10699,28 +10880,26 @@ function ParseSvgXml(AText: TValuePUtf8Char; var AErrorMessage: string): TSvgDoc
 var
   cssStyleSheet: TSvgCssStyleSheet;
 
-  function ParseStopStyle(AStyle: TValuePUtf8Char; var AOpacity: Single): TSvgColor;
+  procedure ParseStopStyle(AStyle: TValuePUtf8Char; var AColor: TSvgColor; var AOpacity: Single; var AElementColor: TSvgColor);
   var
     n: Single;
     OneProp: TValuePUtf8Char;
   begin
-    Result := TSvgColor.Create(clBlack32);
-    AOpacity := 1.0;
-
     OneProp := AStyle.Split(';', True);
     OneProp.Trim; // Trim spaces after ';'
 
     while (OneProp.Len > 0) do
     begin
       if OneProp.StartsText('stop-color:', True) then
-      begin
-        Result := TSvgColor.Parse(OneProp);
-      end else
+        AColor := TSvgColor.Parse(OneProp)
+      else
       if OneProp.StartsText('stop-opacity:', True) then
       begin
         if (OneProp.TryToPercent(n)) then
           AOpacity := EnsureRange(n, 0.0, 1.0);
-      end;
+      end else
+      if OneProp.StartsText('color:', True) then
+        AElementColor := TSvgColor.Parse(OneProp);
 
       // Move on to the next property
       OneProp := AStyle.Split(';', True);
@@ -10766,7 +10945,11 @@ var
     Points: TValuePUtf8Char;
     stopVal: TSvgGradientStop;
     stopPath: TValuePUtf8Char;
+    stopStyleUtf8: RawUtf8;
+    stopClass: RawUtf8;
+    stopId: RawUtf8;
     Color: TSvgColor;
+    ElementColor: TSvgColor;
     TextPosNode: TSvgTextPositioningNode;
     i: Integer;
     c: Char;
@@ -10835,71 +11018,98 @@ var
 
         tagStop:
           begin
-            if (AParent <> nil) and (AParent is TSvgGradientNode) then
+            if (AParent <> nil) and ((AParent is TSvgGradientNode) or (AParent is TSvgMeshPatchNode)) then
             begin
-              node := TSvgGradientNode(AParent);
               stopOffset := 0.0;
               stopOpacity := 1.0;
-              Color := TSvgColor.Create(clBlack32);
+              stopPath := Default(TValuePUtf8Char);
+              stopStyleUtf8 := '';
+              stopId := '';
+              stopClass := '';
+              ElementColor := TSvgColor.Unset;
+
+              if AParent is TSvgGradientNode then
+                Color := TSvgColor.Create(clBlack32)
+              else
+                Color := TSvgColor.Unset;
+
+              // 1. Parse XML presentation attributes (lowest cascade priority)
               while AParser.ParseNext = xtAttribute do
               begin
                 if (SvgStopTagDictionary.Lookup(AParser.Name, StopTag)) then
                   case StopTag of
                     stopTagOffset:
-                      begin
-                        n := stopOffset;
-                        if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
-                          stopOffset := n; // Not clamped... Correct?
-                      end;
+                      if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
+                        stopOffset := n;
 
                     stopTagStopColor:
                       Color := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
 
                     stopTagStopOpacity:
-                      begin
-                        n := stopOpacity;
-                        if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
-                          stopOpacity := EnsureRange(n, 0.0, 1.0);
-                      end;
+                      if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
+                        stopOpacity := EnsureRange(n, 0.0, 1.0);
 
-                    stopTagStyle:
-                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity);
-                  end;
-              end;
-              stopVal := TSvgGradientStop.Create(stopOffset, Color, stopOpacity);
-              TSvgGradientNode(node).AddStop(stopVal);
-            end else
-            if (AParent <> nil) and (AParent is TSvgMeshPatchNode) then
-            begin
-              stopOpacity := 1.0;
-              stopPath := Default(TValuePUtf8Char);
-              Color := TSvgColor.Unset;
-              while AParser.ParseNext = xtAttribute do
-              begin
-                if (SvgStopTagDictionary.Lookup(AParser.Name, StopTag)) then
-                  case StopTag of
-                    stopTagStopColor:
-                      Color := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
-
-                    stopTagStopOpacity:
-                      begin
-                        n := stopOpacity;
-                        if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
-                          stopOpacity := EnsureRange(n, 0.0, 1.0);
-                      end;
-
-                    stopTagStyle:
-                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity);
+                    stopTagColor:
+                      ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
 
                     stopTagPath:
                       stopPath := TValuePUtf8Char(AParser.Value);
+
+                    stopTagId:
+                      stopId := TValuePUtf8Char(AParser.Value).ToUtf8;
+
+                    stopTagClass, stopTagClassName:
+                      stopClass := TValuePUtf8Char(AParser.Value).ToUtf8;
+
+                    stopTagStyle:
+                      if IsUtf8(AParser) and TryValueToUtf8(AParser, Utf8) then
+                        stopStyleUtf8 := Utf8
+                      else
+                        stopStyleUtf8 := TValuePUtf8Char(AParser.Value).ToUtf8;
                   end;
               end;
-              TSvgMeshPatchNode(AParent).AddStop(Color, stopOpacity, stopPath);
-            end else
-              while AParser.ParseNext = xtAttribute do ;
 
-            if AParser.Kind = xtElementEnd then
+              // 2. Apply matching CSS stylesheet rules (medium cascade priority)
+              if (cssStyleSheet <> nil) and (not cssStyleSheet.IsEmpty) then
+                cssStyleSheet.ApplyToStop(AParent, stopClass, stopId,
+                  procedure(const AName, AValue: TValuePUtf8Char)
+                  var
+                    CssStopTag: TSvgStopTagKeyword;
+                    CssN: Single;
+                  begin
+                    if SvgStopTagDictionary.Lookup(AName, CssStopTag) then
+                      case CssStopTag of
+                        stopTagStopColor:
+                          Color := TSvgColor.Parse(AValue);
+
+                        stopTagStopOpacity:
+                          if AValue.TryToPercent(CssN) then
+                            stopOpacity := EnsureRange(CssN, 0.0, 1.0);
+
+                        stopTagColor:
+                          ElementColor := TSvgColor.Parse(AValue);
+                      end;
+                  end);
+
+              // 3. Apply inline style="..." (highest cascade priority)
+              if (stopStyleUtf8 <> '') then
+                ParseStopStyle(TValuePUtf8Char.FromString(stopStyleUtf8), Color, stopOpacity, ElementColor);
+
+              // Resolve currentColor if <stop> declared its own 'color'
+              if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then
+                Color := ElementColor;
+
+              if AParent is TSvgGradientNode then
+                TSvgGradientNode(AParent).AddStop(stopOffset, Color, stopOpacity)
+              else
+                TSvgMeshPatchNode(AParent).AddStop(Color, stopOpacity, stopPath);
+            end else
+            begin
+              while (AParser.ParseNext = xtAttribute) do
+                ;
+            end;
+
+            if (AParser.Kind = xtElementEnd) then
               AParser.ParseNext;
             Exit(nil);
           end;
