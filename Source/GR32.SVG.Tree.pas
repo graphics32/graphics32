@@ -400,7 +400,8 @@ type
     attrPointsAtZ,
     attrLimitingConeAngle,
     attrPath,
-    attrPathLength
+    attrPathLength,
+    attrVectorEffect
   );
 
 //------------------------------------------------------------------------------
@@ -458,6 +459,7 @@ type
     FTextAlign: TSvgTextAlignmentHorizontal;
     FTextDecoration: TSvgTextDecorations;
     FLetterSpacing: TSvgLength;
+    FVectorEffect: TSvgVectorEffect;
     FIsRendering: boolean;
     function GetFontSize: TSvgLength;
     procedure SetFontSize(const Value: TSvgLength);
@@ -561,6 +563,7 @@ type
     property TextAlign: TSvgTextAlignmentHorizontal read FTextAlign write FTextAlign;
     property TextDecoration: TSvgTextDecorations read FTextDecoration write FTextDecoration;
     property LetterSpacing: TSvgLength read FLetterSpacing write FLetterSpacing;
+    property VectorEffect: TSvgVectorEffect read FVectorEffect write FVectorEffect;
     property IsRenderable: Boolean read GetIsRenderable;
     property ElementTag: UTF8String read GetElementTag;
   end;
@@ -2614,7 +2617,8 @@ const
     'pointsAtZ',
     'limitingConeAngle',
     'path',
-    'pathLength'
+    'pathLength',
+    'vector-effect'
   );
 
 var
@@ -2955,6 +2959,7 @@ begin
   FResolving := False;
   FColor := TSvgColor.Unset;
   FHasFontSize := False;
+  FVectorEffect := veNone;
   if FParent <> nil then
   begin
     FFill := FParent.Fill;
@@ -3108,6 +3113,7 @@ begin
   Result.FMarkerMid := FMarkerMid;
   Result.FMarkerEnd := FMarkerEnd;
   Result.FPaintOrder := FPaintOrder;
+  Result.FVectorEffect := FVectorEffect;
 end;
 
 function TSvgNode.GetColor: TSvgColor;
@@ -3968,6 +3974,9 @@ begin
     attrStyle:
       // Defer inline style parsing so stylesheet rules (classes/IDs) apply first during cascade evaluation
       FStyleAttr := AValue.ToUtf8;
+
+    attrVectorEffect:
+      FVectorEffect := ParseSvgVectorEffect(AValue);
   end;
 end;
 
@@ -8067,6 +8076,14 @@ begin
     IsAxisAligned := True;
 
   APolyClosed := nil; // nil=False
+
+  (*
+    Note: We have a minor bug with vector-effect="non-scaling-stroke", or maybe even with
+          stroked curves in general: The tesselation tolerances are based on the unstroked
+          curves.
+          For example, let's say a radius 2px circle flattens to 5 vertices. If we now apply
+          a 10px stroke to that flattened path, we get 7px radius pentagon.
+  *)
 
   (*
   ** If the transformation is axis-aligned we do a simple translation of coordinates,

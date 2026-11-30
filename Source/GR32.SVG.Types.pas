@@ -291,6 +291,19 @@ const
 
 //------------------------------------------------------------------------------
 //
+//      TSvgVectorEffect
+//
+//------------------------------------------------------------------------------
+// TSvgVectorEffect defines stroke transformation behavior.
+//------------------------------------------------------------------------------
+type
+  TSvgVectorEffect = (
+    veNone,
+    veNonScalingStroke
+  );
+
+//------------------------------------------------------------------------------
+//
 //      String to enum value
 //
 //------------------------------------------------------------------------------
@@ -326,7 +339,7 @@ function ParseSvgPaintOrder(const AValue: TValuePUtf8Char): TSvgPaintOrder; over
 function ParseSvgPaintOrder(const AValue: UTF8String): TSvgPaintOrder; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 function ParseSvgTextDecoration(const AValue: TValuePUtf8Char): TSvgTextDecorations; overload;
 function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
-
+function ParseSvgVectorEffect(const AName: TValuePUtf8Char): TSvgVectorEffect;
 
 //------------------------------------------------------------------------------
 //
@@ -348,6 +361,7 @@ function SvgLengthAdjustToString(ALengthAdjust: TSvgLengthAdjust): string;
 function SvgMeshTypeToString(AMeshType: TSvgMeshType): string;
 function SvgPaintOrderToString(const AOrder: TSvgPaintOrder): string;
 function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
+function SvgVectorEffectToString(AEffect: TSvgVectorEffect): string;
 
 
 //------------------------------------------------------------------------------
@@ -1137,6 +1151,33 @@ begin
     else
       Result := Result + ' line-through';
   end;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TSvgVectorEffect
+//
+//------------------------------------------------------------------------------
+function ParseSvgVectorEffect(const AName: TValuePUtf8Char): TSvgVectorEffect;
+var
+  Val: TValuePUtf8Char;
+begin
+  Val := AName;
+  Val.Trim;
+  Val.TrimEnd;
+  if Val.CompareText('non-scaling-stroke') then
+    Result := veNonScalingStroke
+  else
+    Result := veNone;
+end;
+
+function SvgVectorEffectToString(AEffect: TSvgVectorEffect): string;
+begin
+  if (AEffect = veNonScalingStroke) then
+    Result := 'non-scaling-stroke'
+  else
+    Result := 'none';
 end;
 
 

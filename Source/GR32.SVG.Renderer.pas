@@ -979,7 +979,10 @@ begin
     if (not HasMarkers) and (not HasFill) then
     begin
       WorldStrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect);
-      WorldStrokeWidth := (WorldStrokeWidth * WorldStrokeWidth) * TFloatMatrixHelper(FTransformation.Matrix).GetScaleSqr;
+      if (ANode.VectorEffect = veNonScalingStroke) then
+        WorldStrokeWidth := WorldStrokeWidth * WorldStrokeWidth
+      else
+        WorldStrokeWidth := (WorldStrokeWidth * WorldStrokeWidth) * TFloatMatrixHelper(FTransformation.Matrix).GetScaleSqr;
       if (WorldStrokeWidth < MinStrokeWidthSqr) then
         Exit(True);
     end;
@@ -1882,7 +1885,10 @@ begin
   (*
   ** 2. Generate path and transform into world coordinates
   *)
-  MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+  if (APathNode.VectorEffect = veNonScalingStroke) then
+    MatScale := 1.0
+  else
+    MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
   TransformedPoints := APathNode.GetPathData(FViewportRect, FTransformation, PolyClosed);
   if (TransformedPoints = nil) then
     Exit;
@@ -4515,7 +4521,10 @@ begin
         // 2. Stroke Rendering
         if (HasStroke) then
         begin
-          MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+          if (ANode.VectorEffect = veNonScalingStroke) then
+            MatScale := 1.0
+          else
+            MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
           StrokeWidth := StrokeWidth * MatScale;
 
           ScaledDashArray := nil;

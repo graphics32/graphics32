@@ -1701,4 +1701,5 @@ comment3=Likewise for "pass (FIXED)".
 ..\..\Data\Compare\css\gradient-stop-css-combinators.svg=pass
 ..\..\Data\Compare\css\gradient-stop-css.svg=pass
 ..\..\Data\Compare\W3C\markers-positioned.svg=pass
+..\..\Data\Compare\vector-effect\vector-effect-non-scaling-stroke.svg=pass
 
