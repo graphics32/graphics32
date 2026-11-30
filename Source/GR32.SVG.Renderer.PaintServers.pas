@@ -88,6 +88,8 @@ type
     WrapMode: array[TSvgSpreadMethod] of TWrapMode = (wmClamp, wmReflect, wmRepeat);
   protected
     class function DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller; virtual; abstract;
+    class function ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AStop: TSvgGradientStop; AOpacity: Single): TColor32; overload;
+    class function ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AColor: TSvgColor; AOpacity: Single): TColor32; overload;
   public
     class function CreateFiller(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; const ABounds: TFloatRect; AOpacity: Single = 1.0): TCustomPolygonFiller; override;
   end;
@@ -194,6 +196,44 @@ begin
   Result := DoCreateFiller(ARenderer, TSvgGradientNode(ANode), ABounds, AOpacity);
 end;
 
+class function TPaintServerRendererGradient.ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AStop: TSvgGradientStop; AOpacity: Single): TColor32;
+var
+  EffectiveColor: TSvgColor;
+begin
+  if AStop.Color.IsCurrentColor then
+  begin
+    if ARenderer.CurrentColor.IsSet then
+      EffectiveColor := ARenderer.CurrentColor
+    else
+      EffectiveColor := AColorContext.Color;
+  end else
+    EffectiveColor := AStop.Color;
+
+  Result := EffectiveColor.ToColor32;
+
+  if (AStop.Opacity < 1.0) or (AOpacity < 1.0) then
+    ScaleAlpha(Result, AStop.Opacity * AOpacity);
+end;
+
+class function TPaintServerRendererGradient.ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AColor: TSvgColor; AOpacity: Single): TColor32;
+var
+  EffectiveColor: TSvgColor;
+begin
+  if AColor.IsCurrentColor then
+  begin
+    if ARenderer.CurrentColor.IsSet then
+      EffectiveColor := ARenderer.CurrentColor
+    else
+      EffectiveColor := AColorContext.Color;
+  end else
+    EffectiveColor := AColor;
+
+  Result := EffectiveColor.ToColor32;
+
+  if (AOpacity < 1.0) then
+    ScaleAlpha(Result, AOpacity);
+end;
+
 //------------------------------------------------------------------------------
 //
 //      TPaintServerRendererLinearGradient
@@ -259,9 +299,7 @@ begin
     for i := 0 to AGradNode.Stops.Count - 1 do
     begin
       Stop := AGradNode.Stops[i];
-      StopColor := Stop.Color.Color;
-      if (Stop.Opacity < 1.0) or (AOpacity < 1.0) then
-        ScaleAlpha(StopColor, Stop.Opacity * AOpacity);
+      StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
       LinearFiller.Gradient.AddColorStop(Stop.Offset, StopColor);
     end;
 
@@ -354,9 +392,7 @@ begin
     for i := 0 to AGradNode.Stops.Count - 1 do
     begin
       Stop := AGradNode.Stops[i];
-      StopColor := Stop.Color.Color;
-      if (Stop.Opacity < 1.0) or (AOpacity < 1.0) then
-        ScaleAlpha(StopColor, Stop.Opacity * AOpacity);
+      StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
       RadialFiller.Gradient.AddColorStop(Stop.Offset, StopColor);
     end;
   except
@@ -424,9 +460,7 @@ begin
     for i := 0 to AGradNode.Stops.Count - 1 do
     begin
       Stop := AGradNode.Stops[i];
-      StopColor := Stop.Color.Color;
-      if (Stop.Opacity < 1.0) or (AOpacity < 1.0) then
-        ScaleAlpha(StopColor, Stop.Opacity * AOpacity);
+      StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
       ConicalFiller.Gradient.AddColorStop(Stop.Offset, StopColor);
     end;
   except
@@ -484,9 +518,7 @@ begin
 
           for StopIdx := 0 to 3 do
           begin
-            StopColor := PatchNode.CornerColors[StopIdx].Color;
-            if (PatchNode.CornerOpacities[StopIdx] < 1.0) or (AOpacity < 1.0) then
-              ScaleAlpha(StopColor, PatchNode.CornerOpacities[StopIdx] * AOpacity);
+            StopColor := ResolveStopColor(ARenderer, PatchNode, PatchNode.CornerColors[StopIdx], PatchNode.CornerOpacities[StopIdx] * AOpacity);
             Patch.Colors[StopIdx] := StopColor;
           end;
 

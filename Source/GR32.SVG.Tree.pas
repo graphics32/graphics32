@@ -2452,10 +2452,10 @@ var
 //
 //------------------------------------------------------------------------------
 type
-  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath);
+  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath, stopTagColor);
 
 const
-  sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path');
+  sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path', 'color');
 
 var
   SvgStopTagDictionary: TSvgKeywordDictionary<TSvgStopTagKeyword>;
@@ -10805,7 +10805,7 @@ function ParseSvgXml(AText: TValuePUtf8Char; var AErrorMessage: string): TSvgDoc
 var
   cssStyleSheet: TSvgCssStyleSheet;
 
-  function ParseStopStyle(AStyle: TValuePUtf8Char; var AOpacity: Single): TSvgColor;
+  function ParseStopStyle(AStyle: TValuePUtf8Char; var AOpacity: Single; var AElementColor: TSvgColor): TSvgColor;
   var
     n: Single;
     OneProp: TValuePUtf8Char;
@@ -10826,7 +10826,9 @@ var
       begin
         if (OneProp.TryToPercent(n)) then
           AOpacity := EnsureRange(n, 0.0, 1.0);
-      end;
+      end else
+      if OneProp.StartsText('color:', True) then
+        AElementColor := TSvgColor.Parse(OneProp);
 
       // Move on to the next property
       OneProp := AStyle.Split(';', True);
@@ -10873,6 +10875,7 @@ var
     stopVal: TSvgGradientStop;
     stopPath: TValuePUtf8Char;
     Color: TSvgColor;
+    ElementColor: TSvgColor;
     TextPosNode: TSvgTextPositioningNode;
     i: Integer;
     c: Char;
@@ -10947,6 +10950,7 @@ var
               stopOffset := 0.0;
               stopOpacity := 1.0;
               Color := TSvgColor.Create(clBlack32);
+              ElementColor := TSvgColor.Unset;
               while AParser.ParseNext = xtAttribute do
               begin
                 if (SvgStopTagDictionary.Lookup(AParser.Name, StopTag)) then
@@ -10969,9 +10973,17 @@ var
                       end;
 
                     stopTagStyle:
-                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity);
+                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity, ElementColor);
+
+                    stopTagColor:
+                      ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
                   end;
               end;
+
+              // If <stop> declared its own 'color' attribute/style, resolve 'currentColor' immediately
+              if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then
+                Color := ElementColor;
+
               stopVal := TSvgGradientStop.Create(stopOffset, Color, stopOpacity);
               TSvgGradientNode(node).AddStop(stopVal);
             end else
@@ -10980,6 +10992,7 @@ var
               stopOpacity := 1.0;
               stopPath := Default(TValuePUtf8Char);
               Color := TSvgColor.Unset;
+              ElementColor := TSvgColor.Unset;
               while AParser.ParseNext = xtAttribute do
               begin
                 if (SvgStopTagDictionary.Lookup(AParser.Name, StopTag)) then
@@ -10995,12 +11008,19 @@ var
                       end;
 
                     stopTagStyle:
-                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity);
+                      Color := ParseStopStyle(TValuePUtf8Char(AParser.Value), stopOpacity, ElementColor);
 
                     stopTagPath:
                       stopPath := TValuePUtf8Char(AParser.Value);
+
+                    stopTagColor:
+                      ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
                   end;
               end;
+
+              if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then
+                Color := ElementColor;
+
               TSvgMeshPatchNode(AParent).AddStop(Color, stopOpacity, stopPath);
             end else
               while AParser.ParseNext = xtAttribute do ;
