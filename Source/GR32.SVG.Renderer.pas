@@ -277,7 +277,7 @@ type
     // If APoint=nil then ATarget is filled directly, otherwise the polypolygon is
     // rendered onto it using the fill/stroke.
     procedure RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
-      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding; const APaintBounds: PFloatRect = nil);
+      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding; AUseContextPaint: Boolean = False);
     procedure AdjustOffscreenOffset(X, Y: integer);
 
 
@@ -1709,8 +1709,7 @@ begin
       begin
         Result := FloatRect(pt.X, pt.Y, pt.X, pt.Y);
         first := False;
-      end
-      else
+      end else
       begin
         if pt.X < Result.Left then Result.Left := pt.X;
         if pt.X > Result.Right then Result.Right := pt.X;
@@ -1722,29 +1721,54 @@ begin
 end;
 
 procedure TSvgRenderer.RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
-  const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; const APaintBounds: PFloatRect);
+  const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; AUseContextPaint: Boolean);
 var
   Bounds: TFloatRect;
   Filler: TCustomPolygonFiller;
   Color: TColor32;
   PaintServerRenderer: TPaintServerRendererClass;
+  EffectiveMatrix: TFloatMatrixHelper;
+  OffscreenOffset: TFloatPoint;
 begin
   (*
   ** Fill using paint server
   *)
   if (APaintServer <> nil) then
   begin
-    if (APaintBounds <> nil) then
-      Bounds := APaintBounds^
-    else
-      Bounds := GetPathBounds(APoints);
-
     Filler := nil;
+
     // Get a paint server renderer...
     PaintServerRenderer := TPaintServerRendererGradientClass(APaintServer.GetRenderClass);
     if (PaintServerRenderer <> nil) then
-      // ...and get a filler from it
-      Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
+    begin
+      if AUseContextPaint and FPaintContext.Active then
+      begin
+        // 1. Compute context element's world bounds adjusted for any nested offscreen ROI shift
+        OffscreenOffset := FPaintContext.ContextOffscreenOffset - FOffscreenOffset;
+        Bounds := FPaintContext.TransformedContextBounds;
+        GR32.OffsetRect(Bounds, OffscreenOffset.X, OffscreenOffset.Y);
+
+        // 2. Reconstruct the context element's transformation in the active RenderBmp space
+        //    (removing marker rotation/translation and adjusting for any offscreen ROI shift)
+        EffectiveMatrix.Matrix := FPaintContext.ContextMatrix;
+        if (OffscreenOffset.X <> 0.0) or (OffscreenOffset.Y <> 0.0) then
+          EffectiveMatrix.Translate(OffscreenOffset.X, OffscreenOffset.Y);
+
+        FTransformation.Push;
+        try
+          FTransformation.Clear(EffectiveMatrix.Matrix);
+          // ...and get a filler from it
+          Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
+        finally
+          FTransformation.Pop;
+        end;
+      end else
+      begin
+        Bounds := GetPathBounds(APoints);
+        // ...and get a filler from it
+        Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
+      end;
+    end;
 
     if (Filler <> nil) then
     begin
@@ -1827,8 +1851,6 @@ var
   FillPaintServer, StrokePaintServer: TSvgPaintServerNode;
   PaintOrder: TSvgPaintOrderElement;
   UseContextFillBounds, UseContextStrokeBounds: boolean;
-  WorldPaintBounds: TFloatRect;
-  PaintBounds: PFloatRect;
   BoundingBox: TFloatRect;
   CachedObjectBoundingBox: TFloatRect;
   HasObjectBoundingBox: boolean;
@@ -2031,28 +2053,17 @@ begin
               *)
               if (HasFill) then
               begin
-                PaintBounds := nil;
                 if (FillPaintServer <> nil) then
                 begin
                   if UseContextFillBounds then
                     BoundingBox := FPaintContext.ContextBounds
                   else
                     BoundingBox := ObjectBoundingBox;
-                  if FillPaintServer.ShouldApply(BoundingBox) then
-                  begin
-                    if UseContextFillBounds then
-                    begin
-                      WorldPaintBounds := FPaintContext.TransformedContextBounds;
-                      GR32.OffsetRect(WorldPaintBounds,
-                        FPaintContext.ContextOffscreenOffset.X - FOffscreenOffset.X,
-                        FPaintContext.ContextOffscreenOffset.Y - FOffscreenOffset.Y);
-                      PaintBounds := @WorldPaintBounds;
-                    end;
-                  end else
+                  if not FillPaintServer.ShouldApply(BoundingBox) then
                     FillPaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity, FillColor, TransformedPoints, APathNode.Fill.FillRule, PaintBounds);
+                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
               end;
 
             poStroke:
@@ -2061,28 +2072,17 @@ begin
               *)
               if (StrokePoints <> nil) then
               begin
-                PaintBounds := nil;
                 if (StrokePaintServer <> nil) then
                 begin
                   if UseContextStrokeBounds then
                     BoundingBox := FPaintContext.ContextBounds
                   else
                     BoundingBox := ObjectBoundingBox;
-                  if StrokePaintServer.ShouldApply(BoundingBox) then
-                  begin
-                    if UseContextStrokeBounds then
-                    begin
-                      WorldPaintBounds := FPaintContext.TransformedContextBounds;
-                      GR32.OffsetRect(WorldPaintBounds,
-                        FPaintContext.ContextOffscreenOffset.X - FOffscreenOffset.X,
-                        FPaintContext.ContextOffscreenOffset.Y - FOffscreenOffset.Y);
-                      PaintBounds := @WorldPaintBounds;
-                    end;
-                  end else
+                  if not StrokePaintServer.ShouldApply(BoundingBox) then
                     StrokePaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity, StrokeColor, StrokePoints, pfWinding, PaintBounds);
+                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
               end;
 
             poMarkers:
@@ -4450,8 +4450,6 @@ var
   FillPaintServer, StrokePaintServer: TSvgPaintServerNode;
   PaintOrder: TSvgPaintOrderElement;
   UseContextFillBounds, UseContextStrokeBounds: boolean;
-  WorldPaintBounds: TFloatRect;
-  PaintBounds: PFloatRect;
 
   BoundingBox: TFloatRect;
   CachedObjectBoundingBox: TFloatRect;
@@ -4495,28 +4493,17 @@ begin
         // 1. Fill Rendering
         if (HasFill) then
         begin
-          PaintBounds := nil;
           if (FillPaintServer <> nil) then
           begin
             if UseContextFillBounds then
               BoundingBox := FPaintContext.ContextBounds
             else
               BoundingBox := ObjectBoundingBox;
-            if FillPaintServer.ShouldApply(BoundingBox) then
-            begin
-              if UseContextFillBounds then
-              begin
-                WorldPaintBounds := FPaintContext.TransformedContextBounds;
-                GR32.OffsetRect(WorldPaintBounds,
-                  FPaintContext.ContextOffscreenOffset.X - FOffscreenOffset.X,
-                  FPaintContext.ContextOffscreenOffset.Y - FOffscreenOffset.Y);
-                PaintBounds := @WorldPaintBounds;
-              end;
-            end else
+            if not FillPaintServer.ShouldApply(BoundingBox) then
               FillPaintServer := nil;
           end;
 
-          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule, PaintBounds);
+          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule, UseContextFillBounds);
         end;
 
       poStroke:
@@ -4550,28 +4537,17 @@ begin
 
           if (StrokePts <> nil) then
           begin
-            PaintBounds := nil;
             if (StrokePaintServer <> nil) then
             begin
               if UseContextStrokeBounds then
                 BoundingBox := FPaintContext.ContextBounds
               else
                 BoundingBox := ObjectBoundingBox;
-              if StrokePaintServer.ShouldApply(BoundingBox) then
-              begin
-                if UseContextStrokeBounds then
-                begin
-                  WorldPaintBounds := FPaintContext.TransformedContextBounds;
-                  GR32.OffsetRect(WorldPaintBounds,
-                    FPaintContext.ContextOffscreenOffset.X - FOffscreenOffset.X,
-                    FPaintContext.ContextOffscreenOffset.Y - FOffscreenOffset.Y);
-                  PaintBounds := @WorldPaintBounds;
-                end;
-              end else
+              if not StrokePaintServer.ShouldApply(BoundingBox) then
                 StrokePaintServer := nil;
             end;
 
-            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts, pfWinding, PaintBounds);
+            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts, pfWinding, UseContextStrokeBounds);
           end;
         end;
     end;
