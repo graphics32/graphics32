@@ -1441,20 +1441,20 @@ begin
     p1 := docNode.FindNodeById('p1');
     Check(p1 <> nil, 'p1 should exist');
     CheckEquals(2, Length(p1.Stroke.DashArray), 'p1 dash array length should be 2');
-    CheckEquals(0.15, p1.Stroke.DashArray[0], 1E-4);
-    CheckEquals(0.025, p1.Stroke.DashArray[1], 1E-4);
+    CheckEquals(0.15, p1.Stroke.DashArray[0].ToPixels, 1E-4);
+    CheckEquals(0.025, p1.Stroke.DashArray[1].ToPixels, 1E-4);
     CheckEquals(0.01, p1.Stroke.DashOffset.ToPixels, 1E-4);
 
     p2 := docNode.FindNodeById('p2');
     Check(p2 <> nil, 'p2 should exist');
     // Odd number of values (3) in stroke-dasharray should double array length to 6 per SVG spec
     CheckEquals(6, Length(p2.Stroke.DashArray), 'p2 dash array should double length from 3 to 6 for odd-count input');
-    CheckEquals(1.0, p2.Stroke.DashArray[0], 1E-4);
-    CheckEquals(2.0, p2.Stroke.DashArray[1], 1E-4);
-    CheckEquals(3.0, p2.Stroke.DashArray[2], 1E-4);
-    CheckEquals(1.0, p2.Stroke.DashArray[3], 1E-4);
-    CheckEquals(2.0, p2.Stroke.DashArray[4], 1E-4);
-    CheckEquals(3.0, p2.Stroke.DashArray[5], 1E-4);
+    CheckEquals(1.0, p2.Stroke.DashArray[0].ToPixels, 1E-4);
+    CheckEquals(2.0, p2.Stroke.DashArray[1].ToPixels, 1E-4);
+    CheckEquals(3.0, p2.Stroke.DashArray[2].ToPixels, 1E-4);
+    CheckEquals(1.0, p2.Stroke.DashArray[3].ToPixels, 1E-4);
+    CheckEquals(2.0, p2.Stroke.DashArray[4].ToPixels, 1E-4);
+    CheckEquals(3.0, p2.Stroke.DashArray[5].ToPixels, 1E-4);
     CheckEquals(5.0, p2.Stroke.DashOffset.ToPixels, 1E-4);
 
     p3 := docNode.FindNodeById('p3');

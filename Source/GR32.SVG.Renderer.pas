@@ -1871,6 +1871,8 @@ var
     Result := CachedObjectBoundingBox;
   end;
 
+var
+  DashArray: TArrayOfFloat;
 begin
   if (APathNode = nil) or (ATarget = nil) then
     Exit;
@@ -1920,9 +1922,10 @@ begin
       end else
         DashScale := MatScale;
 
-      SetLength(ScaledDashArray, Length(APathNode.Stroke.DashArray));
-      for i := 0 to High(APathNode.Stroke.DashArray) do
-        ScaledDashArray[i] := APathNode.Stroke.DashArray[i] * DashScale;
+      DashArray := APathNode.Stroke.ResolveDashArray(APathNode.GetFontSizePx);
+      SetLength(ScaledDashArray, Length(DashArray));
+      for i := 0 to High(DashArray) do
+        ScaledDashArray[i] := DashArray[i] * DashScale;
       ScaledOffset := -APathNode.GetSizePx(APathNode.Stroke.DashOffset, FViewportRect) * DashScale;
     end;
 
@@ -4619,6 +4622,8 @@ var
     Result := CachedObjectBoundingBox;
   end;
 
+var
+  DashArray: TArrayOfFloat;
 begin
   if (Length(APathPoints) = 0) or (ATarget = nil) then
     Exit;
@@ -4671,11 +4676,12 @@ begin
 
           ScaledDashArray := nil;
           ScaledOffset := 0;
-          if Length(ANode.Stroke.DashArray) > 0 then
+          DashArray := ANode.Stroke.ResolveDashArray(ANode.GetFontSizePx);
+          if Length(DashArray) > 0 then
           begin
-            SetLength(ScaledDashArray, Length(ANode.Stroke.DashArray));
-            for k := 0 to High(ANode.Stroke.DashArray) do
-              ScaledDashArray[k] := ANode.Stroke.DashArray[k] * MatScale;
+            SetLength(ScaledDashArray, Length(DashArray));
+            for k := 0 to High(DashArray) do
+              ScaledDashArray[k] := DashArray[k] * MatScale;
             ScaledOffset := -ANode.GetSizePx(ANode.Stroke.DashOffset, FViewportRect) * MatScale;
           end;
 

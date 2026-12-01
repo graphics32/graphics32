@@ -209,13 +209,15 @@ type
     FJoinStyle: TJoinStyle;
     FEndStyle: TEndStyle;
     FMiterLimit: Single;
-    FDashArray: TArrayOfFloat;
+    FDashArray: TArrayOfSvgLength;
+    FResolvedDashArray: TArrayOfFloat;
+    FResolvedFontSize: Single;
     FDashOffset: TSvgLength;
     FUrl: UTF8String;
     FResolvedPaintServer: TSvgPaintServerNode; // Pointer to resolved TSvgGradientNode or TSvgPatternNode
   private
     procedure SetColor(const Value: TSvgColor);
-    procedure SetDashArray(const Value: TArrayOfFloat);
+    procedure SetDashArray(const Value: TArrayOfSvgLength);
     procedure SetDashOffset(const Value: TSvgLength);
     procedure SetEndStyle(const Value: TEndStyle);
     procedure SetJoinStyle(const Value: TJoinStyle);
@@ -229,6 +231,7 @@ type
     procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgStroke);
+    function ResolveDashArray(AFontSize: Single): TArrayOfFloat;
 
     property Color: TSvgColor read FColor write SetColor;
     property Width: TSvgLength read FWidth write SetWidth;
@@ -236,7 +239,7 @@ type
     property JoinStyle: TJoinStyle read FJoinStyle write SetJoinStyle;
     property EndStyle: TEndStyle read FEndStyle write SetEndStyle;
     property MiterLimit: Single read FMiterLimit write SetMiterLimit;
-    property DashArray: TArrayOfFloat read FDashArray write SetDashArray;
+    property DashArray: TArrayOfSvgLength read FDashArray write SetDashArray;
     property DashOffset: TSvgLength read FDashOffset write SetDashOffset;
     property Url: UTF8String read FUrl write SetUrl;
     property ResolvedPaintServer: TSvgPaintServerNode read FResolvedPaintServer write FResolvedPaintServer;
@@ -2188,7 +2191,7 @@ type
 //------------------------------------------------------------------------------
 function ParseFloatArray(Values: TValuePUtf8Char): TArrayOfFloat;
 function ParseLengthArray(Values: TValuePUtf8Char): TArrayOfSvgLength;
-function ParseStrokeDashArray(Values: TValuePUtf8Char): TArrayOfFloat;
+function ParseStrokeDashArray(Values: TValuePUtf8Char): TArrayOfSvgLength;
 
 function ParsePolylinePath(AValues: TValuePUtf8Char; AClosed: Boolean): TArrayOfFloatPoint; overload;
 {$if defined(UNIT_TEST)}
@@ -2869,6 +2872,26 @@ begin
   Result := (spContextStroke in FSpecified);
 end;
 
+function TSvgStroke.ResolveDashArray(AFontSize: Single): TArrayOfFloat;
+var
+  i: integer;
+  Pixels: Single;
+begin
+  if ((FResolvedDashArray = nil) or (FResolvedFontSize <> AFontSize)) and (FDashArray <> nil) then
+  begin
+    SetLength(FResolvedDashArray, Length(FDashArray));
+    for i := 0 to High(FDashArray) do
+    begin
+      Pixels := FDashArray[i].ToPixels(16, AFontSize);
+      if (Pixels < 0.0) then
+        Pixels := 0.0;
+      FResolvedDashArray[i] := Pixels;
+    end;
+    FResolvedFontSize := AFontSize;
+  end;
+  Result := FResolvedDashArray;
+end;
+
 procedure TSvgStroke.SetColor(const Value: TSvgColor);
 begin
   FColor := Value;
@@ -2899,9 +2922,10 @@ begin
     Exclude(FSpecified, spContextStroke)
 end;
 
-procedure TSvgStroke.SetDashArray(const Value: TArrayOfFloat);
+procedure TSvgStroke.SetDashArray(const Value: TArrayOfSvgLength);
 begin
   FDashArray := Value;
+  FResolvedDashArray := nil;
   Include(FSpecified, spDashArray);
 end;
 
@@ -10749,11 +10773,10 @@ end;
 
 //------------------------------------------------------------------------------
 
-function ParseStrokeDashArray(Values: TValuePUtf8Char): TArrayOfFloat;
+function ParseStrokeDashArray(Values: TValuePUtf8Char): TArray<TSvglength>;
 var
   Count: Integer;
   LengthValue: TSvgLength;
-  Pixels: Single;
   Len: PtrInt;
   i: integer;
 begin
@@ -10777,13 +10800,9 @@ begin
     if (Len = Values.Len) then
       break;
 
-    Pixels := LengthValue.ToPixels;
-    if (Pixels < 0) then
-      Pixels := 0;
-
     if (Count > High(Result)) then
       SetLength(Result, Length(Result) * 2);
-    Result[Count] := Pixels;
+    Result[Count] := LengthValue;
     Inc(count);
   end;
 
