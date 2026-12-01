@@ -1482,6 +1482,7 @@ type
     procedure ResolveFilters;
     procedure ResolveTextPaths;
     procedure ResolveSwitchNodes;
+    procedure ResolveImageNodes(AStyleSheet: TObject = nil);
   public
     constructor Create(AParent: TSvgNode = nil); override;
     destructor Destroy; override;
@@ -1492,7 +1493,7 @@ type
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
     function FindNodeByID(AID: TValuePUtf8Char): TSvgNode; override;
-    procedure Resolve;
+    procedure Resolve(AStyleSheet: TObject = nil);
     property X: TSvgLength read FX write FX;
     property Y: TSvgLength read FY write FY;
     property Width: TSvgLength read FWidth write FWidth;
@@ -2015,12 +2016,17 @@ type
     FWidth: TSvgLength;
     FHeight: TSvgLength;
     FHref: UTF8String;
+    FFragmentId: UTF8String;
     FPreserveAspectRatio: TSvgPreserveAspectRatio;
+    FResolvedTargetNode: TSvgNode;
+    procedure SetResolvedTargetNode(const Value: TSvgNode);
   protected
     function GetElementTag: UTF8String; override;
     function DumpNode(Indent: Integer = 0): string; override;
   public
     constructor Create(AParent: TSvgNode = nil); override;
+    destructor Destroy; override;
+
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
@@ -2029,7 +2035,9 @@ type
     property Width: TSvgLength read FWidth write FWidth;
     property Height: TSvgLength read FHeight write FHeight;
     property Href: UTF8String read FHref write FHref;
+    property FragmentId: UTF8String read FFragmentId write FFragmentId;
     property PreserveAspectRatio: TSvgPreserveAspectRatio read FPreserveAspectRatio write FPreserveAspectRatio;
+    property ResolvedTargetNode: TSvgNode read FResolvedTargetNode write SetResolvedTargetNode;
   end;
 
 
@@ -7582,17 +7590,17 @@ procedure TSvgDocumentNode.ResolveSwitchNodes;
     if ANode = nil then
       Exit;
 
-    if ANode is TSvgSwitchNode then
+    if (ANode is TSvgSwitchNode) then
     begin
       SwitchNode := TSvgSwitchNode(ANode);
       // Stage 2 Normalization: Evaluate conditional processing and store pointer to selected Child on TSvgSwitchNode,
       // while preserving all parsed Child nodes in FChildren for complete AST preservation.
       SwitchNode.SelectedChild := SwitchNode.GetSelectedChild;
 
-      if SwitchNode.SelectedChild <> nil then
+      if (SwitchNode.SelectedChild <> nil) then
         ProcessNode(SwitchNode.SelectedChild);
     end else
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
 
@@ -7602,6 +7610,11 @@ procedure TSvgDocumentNode.ResolveSwitchNodes;
         if (Child <> nil) and Child.PassesConditionalProcessing then
           ProcessNode(Child);
       end;
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7629,7 +7642,7 @@ const
     // Mark current node as active in the resolution call stack
     ANode.FResolving := True;
     try
-      if ANode is TSvgUseNode then
+      if (ANode is TSvgUseNode) then
       begin
         UseNode := TSvgUseNode(ANode);
         // Only attempt expansion if UseNode has a non-empty href and no children cloned yet
@@ -7658,7 +7671,7 @@ const
           end;
         end;
       end else
-      if ANode is TSvgCustomGroupNode then
+      if (ANode is TSvgCustomGroupNode) then
       begin
         // Recurse into children of regular container groups
         Group := TSvgCustomGroupNode(ANode);
@@ -7713,7 +7726,7 @@ procedure TSvgDocumentNode.ResolveGradients;
     i: Integer;
     Group: TSvgCustomGroupNode;
   begin
-    if ANode is TSvgGradientNode then
+    if (ANode is TSvgGradientNode) then
       ResolveGradient(TSvgGradientNode(ANode));
 
     if ANode is TSvgCustomGroupNode then
@@ -7721,6 +7734,11 @@ procedure TSvgDocumentNode.ResolveGradients;
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7728,8 +7746,143 @@ begin
   ProcessNode(Self);
 end;
 
-procedure TSvgDocumentNode.Resolve;
+procedure TSvgDocumentNode.ResolveImageNodes(AStyleSheet: TObject);
+const
+  MaxImageDepth = 8;
+
+  procedure ApplyTargetCascade(ANode: TSvgNode; const ATargetId: UTF8String);
+  var
+    i: Integer;
+    Group: TSvgCustomGroupNode;
+  begin
+    if (ANode = nil) or (AStyleSheet = nil) then
+      Exit;
+
+    TSvgCssStyleSheet(AStyleSheet).ApplyToNode(ANode, ATargetId);
+    if (ANode.StyleAttr <> '') then
+      ANode.ParseStyleAttribute(ANode.StyleAttr);
+
+    if (ANode is TSvgCustomGroupNode) then
+    begin
+      Group := TSvgCustomGroupNode(ANode);
+      for i := 0 to Group.Children.Count - 1 do
+        ApplyTargetCascade(Group.Children[i], ATargetId);
+    end;
+  end;
+
+  procedure CopyIDs(ASource, ADest: TSvgNode);
+  var
+    i: Integer;
+    SrcGroup, DstGroup: TSvgCustomGroupNode;
+  begin
+    if (ASource = nil) or (ADest = nil) then
+      Exit;
+
+    // Assign directly to the backing field (bypassing SetID/NodeAdded) so the
+    // document's ID lookup dictionary is not modified.
+    ADest.FID := ASource.FID;
+
+    if (ASource is TSvgCustomGroupNode) and (ADest is TSvgCustomGroupNode) then
+    begin
+      SrcGroup := TSvgCustomGroupNode(ASource);
+      DstGroup := TSvgCustomGroupNode(ADest);
+      for i := 0 to Min(SrcGroup.Children.Count, DstGroup.Children.Count) - 1 do
+        CopyIDs(SrcGroup.Children[i], DstGroup.Children[i]);
+    end;
+  end;
+
+  procedure ClearIDs(ANode: TSvgNode);
+  var
+    i: Integer;
+    Group: TSvgCustomGroupNode;
+  begin
+    if (ANode = nil) then
+      Exit;
+
+    ANode.FID := '';
+
+    if ANode is TSvgCustomGroupNode then
+    begin
+      Group := TSvgCustomGroupNode(ANode);
+      for i := 0 to Group.Children.Count - 1 do
+        ClearIDs(Group.Children[i]);
+    end;
+  end;
+
+  procedure ProcessNode(ANode: TSvgNode; ADepth: Integer);
+  var
+    i: Integer;
+    Group: TSvgCustomGroupNode;
+    ImageNode: TSvgImageNode;
+    HrefVal, FragVal: TValuePUtf8Char;
+    TargetNode, ClonedTarget: TSvgNode;
+  begin
+    if (ANode = nil) or ANode.FResolving or (ADepth > MaxImageDepth) then
+      Exit;
+
+    ANode.FResolving := True;
+    try
+      if ANode is TSvgImageNode then
+      begin
+        ImageNode := TSvgImageNode(ANode);
+        HrefVal := TValuePUtf8Char.FromString(ImageNode.Href);
+        HrefVal.Trim;
+
+        if HrefVal.StartsText('#', False) and (ImageNode.ResolvedTargetNode = nil) then
+        begin
+          FragVal := ExtractUrlID(HrefVal);
+          ImageNode.FragmentId := FragVal.ToUtf8;
+          TargetNode := ImageNode.FindNodeByID(FragVal);
+
+          if (TargetNode <> nil) and (not TargetNode.FResolving) then
+          begin
+            TargetNode.FResolving := True;
+            try
+              ClonedTarget := TargetNode.Clone(ImageNode);
+              ImageNode.ResolvedTargetNode := ClonedTarget;
+
+              if (AStyleSheet <> nil) and TSvgCssStyleSheet(AStyleSheet).HasTargetRules then
+              begin
+                // TSvgNode.Clone intentionally leaves FID empty across the cloned subtree to
+                // prevent duplicate ID collisions in TSvgDocumentNode's ID lookup dictionary.
+                // Temporarily mirror source IDs onto the cloned subtree so both #target:target
+                // and nested #childId selectors match during CSS cascade evaluation, then
+                // clear them.
+                CopyIDs(TargetNode, ClonedTarget);
+                try
+
+                  ApplyTargetCascade(ClonedTarget, ImageNode.FragmentId);
+
+                finally
+                  ClearIDs(ClonedTarget);
+                end;
+              end;
+
+              ProcessNode(ClonedTarget, ADepth + 1);
+            finally
+              TargetNode.FResolving := False;
+            end;
+          end;
+        end;
+      end else
+      if (ANode is TSvgCustomGroupNode) then
+      begin
+        Group := TSvgCustomGroupNode(ANode);
+        for i := 0 to Group.Children.Count - 1 do
+          ProcessNode(Group.Children[i], ADepth + 1);
+      end;
+    finally
+      ANode.FResolving := False;
+    end;
+  end;
+
 begin
+  ProcessNode(Self, 0);
+end;
+
+procedure TSvgDocumentNode.Resolve(AStyleSheet: TObject);
+begin
+  ResolveImageNodes(AStyleSheet);
   ResolveUseNodes;
   ResolveGradients;
   ResolvePatterns;
@@ -7750,13 +7903,14 @@ procedure TSvgDocumentNode.ResolveClipPathsAndMasks;
     TargetNode: TSvgNode;
     ID: TValuePUtf8Char;
   begin
-    if ANode = nil then Exit;
+    if (ANode = nil) then
+      Exit;
 
     if (ANode.ClipPathID <> '') then
     begin
       ID := ExtractUrlID(ANode.ClipPathID);
       TargetNode := ANode.FindNodeById(ID);
-      if TargetNode is TSvgClipPathNode then
+      if (TargetNode is TSvgClipPathNode) then
         ANode.ResolvedClipPath := TSvgClipPathNode(TargetNode);
     end;
 
@@ -7764,15 +7918,20 @@ procedure TSvgDocumentNode.ResolveClipPathsAndMasks;
     begin
       ID := ExtractUrlID(ANode.MaskID);
       TargetNode := ANode.FindNodeById(ID);
-      if TargetNode is TSvgMaskNode then
+      if (TargetNode is TSvgMaskNode) then
         ANode.ResolvedMask := TSvgMaskNode(TargetNode);
     end;
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7805,11 +7964,16 @@ procedure TSvgDocumentNode.ResolveFilters;
         ANode.ResolvedFilter := TSvgFilterNode(TargetNode);
     end;
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7828,10 +7992,10 @@ procedure TSvgDocumentNode.ResolvePaintServers;
     TargetNode: TSvgNode;
     ID: TValuePUtf8Char;
   begin
-    if ANode = nil then
+    if (ANode = nil) then
       Exit;
 
-    if ANode.Fill.Url <> '' then
+    if (ANode.Fill.Url <> '') then
     begin
       ID := ExtractUrlID(ANode.Fill.Url);
       TargetNode := ANode.FindNodeByID(ID);
@@ -7843,7 +8007,7 @@ procedure TSvgDocumentNode.ResolvePaintServers;
       end;
     end;
 
-    if ANode.Stroke.Url <> '' then
+    if (ANode.Stroke.Url <> '') then
     begin
       ID := ExtractUrlID(ANode.Stroke.Url);
       TargetNode := ANode.FindNodeByID(ID);
@@ -7855,11 +8019,16 @@ procedure TSvgDocumentNode.ResolvePaintServers;
       end;
     end;
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7908,6 +8077,11 @@ procedure TSvgDocumentNode.ResolveMarkers;
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7930,23 +8104,28 @@ procedure TSvgDocumentNode.ResolveTextPaths;
     if (ANode = nil) then
       exit;
 
-    if ANode is TSvgTextPathNode then
+    if (ANode is TSvgTextPathNode) then
     begin
       TextPathNode := TSvgTextPathNode(ANode);
       if (TextPathNode.Href <> '') then
       begin
         ID := ExtractUrlID(TextPathNode.Href);
         TargetNode := TextPathNode.FindNodeByID(ID);
-        if TargetNode is TSvgPathNode then
+        if (TargetNode is TSvgPathNode) then
           TextPathNode.ResolvedPathNode := TSvgPathNode(TargetNode);
       end;
     end;
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -7986,14 +8165,19 @@ procedure TSvgDocumentNode.ResolvePatterns;
     i: Integer;
     Group: TSvgCustomGroupNode;
   begin
-    if ANode is TSvgPatternNode then
+    if (ANode is TSvgPatternNode) then
       ResolvePattern(TSvgPatternNode(ANode));
 
-    if ANode is TSvgCustomGroupNode then
+    if (ANode is TSvgCustomGroupNode) then
     begin
       Group := TSvgCustomGroupNode(ANode);
       for i := 0 to Group.Children.Count - 1 do
         ProcessNode(Group.Children[i]);
+    end else
+    if (ANode is TSvgImageNode) then
+    begin
+      if (TSvgImageNode(ANode).ResolvedTargetNode <> nil) then
+        ProcessNode(TSvgImageNode(ANode).ResolvedTargetNode);
     end;
   end;
 
@@ -10343,6 +10527,8 @@ begin
   TSvgImageNode(Result).FHeight := FHeight;
   TSvgImageNode(Result).FHref := FHref;
   TSvgImageNode(Result).FPreserveAspectRatio := FPreserveAspectRatio;
+  if (FResolvedTargetNode <> nil) then
+    TSvgImageNode(Result).FResolvedTargetNode := FResolvedTargetNode.Clone(Result);
 end;
 
 procedure TSvgImageNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
@@ -10370,6 +10556,14 @@ begin
   end;
 end;
 
+procedure TSvgImageNode.SetResolvedTargetNode(const Value: TSvgNode);
+begin
+  if (FResolvedTargetNode = Value) then
+    exit;
+  FResolvedTargetNode.Free;
+  FResolvedTargetNode := Value;
+end;
+
 function TSvgImageNode.GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect;
 begin
   Result.Left := GetSizePx(FX, AViewport.Width);
@@ -10390,6 +10584,12 @@ end;
 function TSvgImageNode.GetElementTag: UTF8String;
 begin
   Result := 'image';
+end;
+
+destructor TSvgImageNode.Destroy;
+begin
+  FResolvedTargetNode.Free;
+  inherited;
 end;
 
 function TSvgImageNode.DumpNode(Indent: Integer): string;
@@ -11833,7 +12033,7 @@ begin
 
           if (Parser.Kind <> xtError) and (Result <> nil) then
           begin
-            Result.Resolve;
+            Result.Resolve(cssStyleSheet);
             Exit;
           end;
         end;

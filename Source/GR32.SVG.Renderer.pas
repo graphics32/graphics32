@@ -195,6 +195,11 @@ type
     rqHigh              // Resample using TKernelResampler
   );
 
+  TSvgProcessingMode = (// https://www.w3.org/TR/SVG/conform.html#processing-modes
+    pmSecureStatic,     // Default: External files disabled; data: URIs & #fragments allowed (SVG 2 Secure Static Mode)
+    pmStatic            // External files allowed via OnResolveExternalFile (SVG 2 Static Mode)
+  );
+
   TSvgRendererResolveExternalFileEvent = procedure(Sender: TObject; const Filename: string; Stream: TStream; var Allow: boolean) of object;
   TSvgRendererResolveFontEvent = procedure(Sender: TObject; const AFontFamily, AWeightStr, AStyleStr: string; ASize: integer; var AFontInfo: TFontInfo);
 
@@ -238,7 +243,7 @@ type
     FDocumentRoot: TSvgDocumentNode;
     FBitmapPool: TSvgBitmapPool;
     FPolyRenderer: TPolygonRenderer32;
-    FAllowExternalImages: Boolean;
+    FProcessingMode: TSvgProcessingMode;
     FRecursionDepth: integer;
     FRenderingClipPath: integer;
     FFilteredNode: TSvgNode;
@@ -344,7 +349,7 @@ type
 
     property Transformation: TAffineTransformation read GetTransformation;
     property ViewportRect: TFloatRect read FViewportRect write FViewportRect;
-    property AllowExternalImages: Boolean read FAllowExternalImages write FAllowExternalImages;
+    property ProcessingMode: TSvgProcessingMode read FProcessingMode write FProcessingMode;
     property ThemeFillColor: TSvgColor read FThemeFillColor write FThemeFillColor;
     property ThemeFillColor32: TColor32 read GetThemeFillColor32 write SetThemeFillColor32;
     property ThemeStrokeColor: TSvgColor read FThemeStrokeColor write FThemeStrokeColor;
@@ -1529,7 +1534,7 @@ begin
   FBitmapPool := TSvgBitmapPool.Create;
   FBitmapPool.BitmapMaxOversize := cBitmapMaxOversize;
   FBitmapPool.MaxSize := cBitmapPoolMaxSize;
-  FAllowExternalImages := False;
+  FProcessingMode := pmSecureStatic;
   FThemeFillColor := TSvgColor.Unset;
   FThemeStrokeColor := TSvgColor.Unset;
   FCurrentColor := TSvgColor.Unset;
@@ -4088,7 +4093,7 @@ begin
           Stream.WriteBuffer(UTF8Bytes[1], Length(UTF8Bytes));
       end;
     end else
-    if FAllowExternalImages then
+    if (FProcessingMode = pmStatic) then
     begin
       s := hRef.ToString;
 
@@ -4166,9 +4171,11 @@ begin
             // Set FDocumentRoot so SubDoc is recognized as the root document of the sub-renderer
             // rather than a nested <svg> element, preventing duplicate viewBox transform applications.
             SubRenderer.FDocumentRoot := SubDoc;
-            SubRenderer.AllowExternalImages := FAllowExternalImages;
             SubRenderer.Transformation.Clear(FTransformation.Matrix);
             SubRenderer.ViewportRect := SubViewportRect;
+            // SVG2 section 2.3. Processing modes for SVG sub-resource documents
+            // "An SVG embedded within an ‘image’ element must be processed [...] in secure static mode
+            SubRenderer.ProcessingMode := pmSecureStatic;
 
             SubRenderer.RenderNode(ATarget, SubDoc);
           finally
@@ -4253,13 +4260,16 @@ procedure TSvgRenderer.RenderImageNode(ATarget: TCustomBitmap32; AImageNode: TSv
 var
   WidthPx, HeightPx, xPx, yPx: Single;
   TargetRect: TFloatRect;
+  SourceViewBox: TSvgViewBox;
+  SourceBounds: TFloatRect;
+  AspectMat: TFloatMatrixHelper;
+  SaveTargetClipRect, ImageClipRect: TRect;
 begin
   if (ATarget = nil) or (AImageNode = nil) then
     Exit;
 
-
   if (AImageNode.Width.IsAuto) then
-    WidthPx := FViewportRect.Width // TODO : Should resolve to image width, but we don't have at this point
+    WidthPx := FViewportRect.Width // TODO : Should resolve to image width, but we don't have it at this point
   else
     WidthPx := AImageNode.GetSizePx(AImageNode.Width, FViewportRect.Width);
   if (AImageNode.Height.IsAuto) then
@@ -4273,7 +4283,51 @@ begin
   yPx := AImageNode.GetSizePx(AImageNode.Y, FViewportRect.Height);
   TargetRect := FloatRect(xPx, yPx, xPx + WidthPx, yPx + HeightPx);
 
-  RenderImage(ATarget, AImageNode.Href, TargetRect, AImageNode.PreserveAspectRatio);
+  // Same-document fragment reference (e.g. xlink:href="#target") resolved at parse time
+  if (AImageNode.FragmentId <> '') then
+  begin
+    // Broken reference doesn't render
+    if (AImageNode.ResolvedTargetNode = nil) then
+      Exit;
+
+    if (AImageNode.ResolvedTargetNode is TSvgDocumentNode) and TSvgDocumentNode(AImageNode.ResolvedTargetNode).ViewBox.IsValid then
+      SourceViewBox := TSvgDocumentNode(AImageNode.ResolvedTargetNode).ViewBox
+    else
+    if (AImageNode.ResolvedTargetNode is TSvgSymbolNode) and TSvgSymbolNode(AImageNode.ResolvedTargetNode).ViewBox.IsValid then
+      SourceViewBox := TSvgSymbolNode(AImageNode.ResolvedTargetNode).ViewBox
+    else
+    begin
+      SourceBounds := AImageNode.ResolvedTargetNode.GetVisualBoundingBox(FViewportRect);
+      if (SourceBounds.Right <= SourceBounds.Left) or (SourceBounds.Bottom <= SourceBounds.Top) then
+        Exit;
+      SourceViewBox := TSvgViewBox.Create(SourceBounds.Left, SourceBounds.Top, SourceBounds.Width, SourceBounds.Height);
+    end;
+
+    AspectMat.Matrix := SourceViewBox.GetTransform(TargetRect, AImageNode.PreserveAspectRatio);
+
+    SaveTargetClipRect := ATarget.ClipRect;
+    if (AImageNode.Overflow <> ofVisible) then
+    begin
+      ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(TargetRect), rrOutside);
+      if not GR32.IntersectRect(ImageClipRect, SaveTargetClipRect, ImageClipRect) then
+        Exit;
+    end else
+      ImageClipRect := SaveTargetClipRect;
+
+    FTransformation.Push;
+    try
+
+      ATarget.ClipRect := ImageClipRect;
+      ApplyMatrix(AspectMat.Matrix);
+
+      RenderNode(ATarget, AImageNode.ResolvedTargetNode);
+
+    finally
+      ATarget.ClipRect := SaveTargetClipRect;
+      FTransformation.Pop;
+    end;
+  end else
+    RenderImage(ATarget, AImageNode.Href, TargetRect, AImageNode.PreserveAspectRatio);
 end;
 
 //------------------------------------------------------------------------------

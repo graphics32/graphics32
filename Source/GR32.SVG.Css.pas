@@ -90,8 +90,9 @@ type
     Name: UTF8String;
     Specificity: Integer;
     Combinator: TSvgCssCombinator;
-    function MatchesSimple(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean; overload;
-    function MatchesSimple(ANode: TSvgNode): Boolean; overload;
+    RequireTarget: Boolean;
+    function MatchesSimple(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''): Boolean; overload;
+    function MatchesSimple(ANode: TSvgNode; const ATargetId: UTF8String = ''): Boolean; overload;
   end;
 
 //------------------------------------------------------------------------------
@@ -107,10 +108,10 @@ type
   TSvgCssSelector = record
     Chain: TSvgCssSelectorChain;
     Specificity: Integer;
-    function Matches(ANode: TSvgNode): Boolean; overload;
-    function Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean; overload;
-    function Matches(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean; overload;
-    function MatchesChild(AParentNode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
+    function Matches(ANode: TSvgNode; const ATargetId: UTF8String = ''): Boolean; overload;
+    function Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''): Boolean; overload;
+    function Matches(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''): Boolean; overload;
+    function MatchesChild(AParentNode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''): Boolean;
     class function Parse(Value: TValuePUtf8Char): TSvgCssSelector; static;
   end;
 
@@ -162,6 +163,7 @@ type
   private
     FRules: TSvgCssRuleList;
     FMatchingRules: TSvgCssRuleList;
+    FHasTargetRules: Boolean;
     function GetIsEmpty: Boolean; inline;
   public
     constructor Create;
@@ -169,12 +171,14 @@ type
 
     procedure Clear;
     procedure ParseCss(const ACssText: UTF8String);
-    procedure ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String);
-    procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; ACallback: TSvgCssApplyPropertyDelegate);
+    procedure ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''); overload;
+    procedure ApplyToNode(ANode: TSvgNode; const ATargetId: UTF8String = ''); overload;
+    procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; ACallback: TSvgCssApplyPropertyDelegate; const ATargetId: UTF8String = '');
 
     // Note: Rules might be nil if there are no rules
     property Rules: TSvgCssRuleList read FRules;
     property IsEmpty: Boolean read GetIsEmpty;
+    property HasTargetRules: Boolean read FHasTargetRules;
   end;
 
 
@@ -231,10 +235,16 @@ end;
 //      TSvgCssSelector
 //
 //------------------------------------------------------------------------------
-function TSvgCssSelectorComponent.MatchesSimple(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
+function TSvgCssSelectorComponent.MatchesSimple(const AElementTag: TValuePUtf8Char; const AClassName, AElementId, ATargetId: UTF8String): Boolean;
 var
   TagVal: TValuePUtf8Char;
 begin
+  if RequireTarget then
+  begin
+    if (ATargetId = '') or (AElementId <> ATargetId) then
+      Exit(False);
+  end;
+
   case Kind of
     skUniversal:
       Exit(True);
@@ -287,11 +297,11 @@ begin
   end;
 end;
 
-function TSvgCssSelectorComponent.MatchesSimple(ANode: TSvgNode): Boolean;
+function TSvgCssSelectorComponent.MatchesSimple(ANode: TSvgNode; const ATargetId: UTF8String): Boolean;
 begin
-  if ANode = nil then
+  if (ANode = nil) then
     Exit(False);
-  Result := MatchesSimple(ANode.ElementTag, ANode.CssClassName, ANode.ID);
+  Result := MatchesSimple(ANode.ElementTag, ANode.CssClassName, ANode.ID, ATargetId);
 end;
 
 //------------------------------------------------------------------------------
@@ -312,6 +322,14 @@ class function TSvgCssSelector.Parse(Value: TValuePUtf8Char): TSvgCssSelector;
     Comp.Id := '';
     Comp.Name := '';
     Comp.Specificity := 0;
+    Comp.RequireTarget := False;
+
+    // Check for trailing :target pseudo-class (e.g. ":target", "*:target", "#target:target", "circle.foo:target")
+    if CompStr.EndsText(':target', True) then
+    begin
+      Comp.RequireTarget := True;
+      Inc(Comp.Specificity, 10);
+    end;
 
     if (CompStr.Len = 0) or ((CompStr.Len = 1) and (CompStr.Text^ = '*')) then
       Exit;
@@ -431,17 +449,17 @@ end;
 
 //------------------------------------------------------------------------------
 
-function TSvgCssSelector.Matches(ANode: TSvgNode): Boolean;
+function TSvgCssSelector.Matches(ANode: TSvgNode; const ATargetId: UTF8String): Boolean;
 var
   DummyTag: TValuePUtf8Char;
 begin
   if ANode = nil then
     Exit(False);
   DummyTag := TValuePUtf8Char.FromString(ANode.ElementTag);
-  Result := Matches(ANode, DummyTag, ANode.CssClassName, ANode.ID);
+  Result := Matches(ANode, DummyTag, ANode.CssClassName, ANode.ID, ATargetId);
 end;
 
-function TSvgCssSelector.Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
+function TSvgCssSelector.Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId, ATargetId: UTF8String): Boolean;
 
   function MatchChain(Node: TSvgNode; Index: Integer): Boolean;
   var
@@ -474,7 +492,7 @@ function TSvgCssSelector.Matches(ANode: TSvgNode; const AElementTag: TValuePUtf8
       MatchID := Node.ID;
     end;
 
-    if not Chain[Index].MatchesSimple(MatchTag, MatchClass, MatchID) then
+    if not Chain[Index].MatchesSimple(MatchTag, MatchClass, MatchID, ATargetId) then
       exit;
 
     if Index = 0 then
@@ -504,16 +522,16 @@ begin
   Result := MatchChain(ANode, High(Chain));
 end;
 
-function TSvgCssSelector.Matches(const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
+function TSvgCssSelector.Matches(const AElementTag: TValuePUtf8Char; const AClassName, AElementId, ATargetId: UTF8String): Boolean;
 begin
   if Length(Chain) = 0 then
     Exit(False);
 
-  Result := Chain[High(Chain)].MatchesSimple(AElementTag, AClassName, AElementId);
+  Result := Chain[High(Chain)].MatchesSimple(AElementTag, AClassName, AElementId, ATargetId);
 end;
 
 
-function TSvgCssSelector.MatchesChild(AParentNode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String): Boolean;
+function TSvgCssSelector.MatchesChild(AParentNode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId, ATargetId: UTF8String): Boolean;
 
   function MatchSelectorChain(const AChain: TSvgCssSelectorChain; AParentNode: TSvgNode; Index: Integer): Boolean;
   var
@@ -527,7 +545,7 @@ function TSvgCssSelector.MatchesChild(AParentNode: TSvgNode; const AElementTag: 
     if (AParentNode = nil) then
       exit;
 
-    if not AChain[Index].MatchesSimple(AParentNode) then
+    if not AChain[Index].MatchesSimple(AParentNode, ATargetId) then
       exit;
 
     if Index = 0 then
@@ -560,7 +578,7 @@ begin
   if (LastIndex < 0) then
     exit;
 
-  if (not Chain[LastIndex].MatchesSimple(AElementTag, AClassName, AElementId)) then
+  if (not Chain[LastIndex].MatchesSimple(AElementTag, AClassName, AElementId, ATargetId)) then
     exit;
 
   if (LastIndex = 0) then
@@ -643,8 +661,11 @@ end;
 
 procedure TSvgCssStyleSheet.Clear;
 begin
+  FHasTargetRules := False;
+
   if (FRules <> nil) then
     FRules.Clear;
+
   if (FMatchingRules <> nil) then
     FMatchingRules.Clear;
 end;
@@ -735,6 +756,14 @@ begin
         if (SelCount >= Length(Selectors)) then
           SetLength(Selectors, Length(Selectors) * 2);
         Selectors[SelCount] := TSvgCssSelector.Parse(Selector);
+
+        for i := 0 to High(Selectors[SelCount].Chain) do
+          if Selectors[SelCount].Chain[i].RequireTarget then
+          begin
+            FHasTargetRules := True;
+            break;
+          end;
+
         Inc(SelCount);
       end;
     end;
@@ -800,7 +829,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TSvgCssStyleSheet.ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String);
+procedure TSvgCssStyleSheet.ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId, ATargetId: UTF8String);
 // CSS Specificity values based on W3C CSS2 / SVG 1.1 specification:
 //   0   = Universal selector (*)
 //   1   = Type / Element tag selector (e.g. 'path', 'rect')
@@ -825,7 +854,7 @@ begin
 
   for Rule in FRules do
   begin
-    if Rule.Selector.Matches(ANode, AElementTag, AClassName, AElementId) then
+    if Rule.Selector.Matches(ANode, AElementTag, AClassName, AElementId, ATargetId) then
     begin
       if (FMatchingRules = nil) then
         FMatchingRules := TSvgCssRuleList.Create;
@@ -866,9 +895,16 @@ begin
     FMatchingRules.Clear;
 end;
 
+procedure TSvgCssStyleSheet.ApplyToNode(ANode: TSvgNode; const ATargetId: UTF8String);
+begin
+  if (ANode <> nil) then
+    ApplyToNode(ANode, TValuePUtf8Char.FromString(ANode.ElementTag), ANode.CssClassName, ANode.ID, ATargetId);
+end;
+
 //------------------------------------------------------------------------------
 
-procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; ACallback: TSvgCssApplyPropertyDelegate);
+procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String;
+  ACallback: TSvgCssApplyPropertyDelegate; const ATargetId: UTF8String);
 var
   i, j: Integer;
   Rule: TSvgCssRule;
@@ -883,7 +919,7 @@ begin
   StopTag := TValuePUtf8Char.FromString('stop');
 
   for Rule in FRules do
-    if Rule.Selector.MatchesChild(AParentNode, StopTag, AClassName, AElementId) then
+    if Rule.Selector.MatchesChild(AParentNode, StopTag, AClassName, AElementId, ATargetId) then
     begin
       if (FMatchingRules = nil) then
         FMatchingRules := TSvgCssRuleList.Create;

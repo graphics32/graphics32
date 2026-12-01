@@ -3483,7 +3483,7 @@ begin
   bmp := TBitmap32.Create;
   renderer := TSvgRenderer.Create;
   try
-    Check(not renderer.AllowExternalImages, 'AllowExternalImages should default to False');
+    Check(renderer.ProcessingMode = pmSecureStatic, 'ProcessingMode should default to pmSecureStatic');
 
     bmp.SetSize(100, 100);
     bmp.Clear(clWhite32);

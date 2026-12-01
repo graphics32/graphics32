@@ -268,7 +268,10 @@ begin
   FLayer.Scaled := True;
   FLayer.MouseEvents := True;
   FLayer.Renderer.OnResolveExternalFile := ResolveExternalFileHandler;
-  FLayer.Renderer.AllowExternalImages := ActionAllowExternal.Checked;
+  if (ActionAllowExternal.Checked) then
+    FLayer.Renderer.ProcessingMode := pmStatic
+  else
+    FLayer.Renderer.ProcessingMode := pmSecureStatic;
 
   FRubberbandLayer := TRubberbandLayer.Create(Image32.Layers);
   FRubberbandLayer.ChildLayer := FLayer;
@@ -775,7 +778,7 @@ begin
   try
     Renderer.OnResolveExternalFile := ResolveExternalFileHandler;
     ApplyColorTheme(Renderer);
-    Renderer.AllowExternalImages := FLayer.Renderer.AllowExternalImages;
+    Renderer.ProcessingMode := FLayer.Renderer.ProcessingMode;
 
     Renderer.RenderDocument(Bitmap, FDocNode);
   finally
@@ -828,7 +831,10 @@ end;
 procedure TFormSVGviewer.ActionAllowExternalExecute(Sender: TObject);
 begin
   TAction(Sender).Checked := not TAction(Sender).Checked;
-  FLayer.Renderer.AllowExternalImages := TAction(Sender).Checked;
+  if TAction(Sender).Checked then
+    FLayer.Renderer.ProcessingMode := pmStatic
+  else
+    FLayer.Renderer.ProcessingMode := pmSecureStatic;
   ActionReload.Execute;
 
   if TAction(Sender).Checked then
