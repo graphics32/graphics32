@@ -1569,17 +1569,24 @@ type
           Y2: TSvgLength;
         end);
     end;
+
+    TCacheKey = record
+      ViewportWidth: Single;
+      ViewportHeight: Single;
+      Matrix: TFloatMatrix;
+    end;
+    TCacheData = record
+      PathData: TArrayOfArrayOfFloatPoint;
+      PolyClosed: TPolyClosedState;
+      Key: TCacheKey;
+    end;
   private
     FWidth: TSvgLength;
     FHeight: TSvgLength;
     FProperties: TPathNodeProperties;
     FPathCommands: TSvgPathCommands;
     FPolyPoints: TArrayOfFloatPoint;
-    FCachedViewportWidth: Single;
-    FCachedViewportHeight: Single;
-    FCachedMatrix: TFloatMatrix;
-    FCachedPathData: TArrayOfArrayOfFloatPoint;
-    FCachedPolyClosed: TPolyClosedState;
+    FCache: TCacheData;
     FPathLength: Single;
     FHasPathLength: Boolean;
   protected
@@ -8031,9 +8038,6 @@ begin
   inherited Create(AParent);
   FProperties.Kind := skPath;
   FPathCommands := TSvgPathCommands.Create;
-  FCachedViewportWidth := -1.0;
-  FCachedViewportHeight := -1.0;
-  FCachedMatrix := IdentityMatrix;
   FPathLength := 0;
   FHasPathLength := False;
 end;
@@ -8052,16 +8056,19 @@ var
   p, p2, r: TFloatPoint;
   Points: TArrayOfFloatPoint;
   n: Single;
+  CacheKey: TCacheKey;
 begin
   ViewportWidth := AViewport.Width;
   ViewportHeight := AViewport.Height;
 
-  if (FCachedPathData <> nil) and
-     (FCachedViewportWidth = ViewportWidth) and (FCachedViewportHeight = ViewportHeight) and
-     (CompareMem(@FCachedMatrix, @ATransformation.Matrix, SizeOf(FCachedMatrix))) then
+  CacheKey.ViewportWidth := ViewportWidth;
+  CacheKey.ViewportHeight := ViewportHeight;
+  CacheKey.Matrix := ATransformation.Matrix;
+
+  if (FCache.PathData <> nil) and (CompareMem(@CacheKey, @FCache.Key, SizeOf(TCacheKey))) then
   begin
-    Result := FCachedPathData;
-    APolyClosed := FCachedPolyClosed;
+    Result := FCache.PathData;
+    APolyClosed := FCache.PolyClosed;
 {$if defined(BENCHMARK_FLATTEN)}
     for Points in Result do
       Inc(SvgVertexCount, Length(Points));
@@ -8081,8 +8088,24 @@ begin
     Note: We have a minor bug with vector-effect="non-scaling-stroke", or maybe even with
           stroked curves in general: The tesselation tolerances are based on the unstroked
           curves.
-          For example, let's say a radius 2px circle flattens to 5 vertices. If we now apply
-          a 10px stroke to that flattened path, we get 7px radius pentagon.
+          For example, let's say a radius 2px circle flattens to 6 vertices. If we now apply
+          a 20px stroke to that flattened path, we get a 12px radius hexagon.
+
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+            <g transform="translate(100, 100) scale(0.05)">
+              <circle cx="0" cy="0" r="10" fill="gold" stroke="navy" stroke-width="12" vector-effect="non-scaling-stroke"/>
+            </g>
+          </svg>
+
+          In order to solve this problem generally we would have to:
+            1) Pass the stroke width/radius offset from the call site, calculate the circle/arc
+               steps based on the adjusted radius, and pass those to the circle/arc function.
+          or
+            2) Temporarily apply a scaled transformation based on radius/stroke width ratio,
+               flatten, and apply the reverse scaled transformation to the result before
+               returning it.
+          Either solutions are pretty invasive, and I don't think the problem justifies the
+          required changes.
   *)
 
   (*
@@ -8273,14 +8296,11 @@ begin
       end;
   end;
 
-  FCachedViewportWidth := ViewportWidth;
-  FCachedViewportHeight := ViewportHeight;
-  FCachedMatrix := ATransformation.Matrix;
-
   SanitizePolyPolygon(Result, APolyClosed);
 
-  FCachedPathData := Result;
-  FCachedPolyClosed := APolyClosed;
+  FCache.PathData := Result;
+  FCache.PolyClosed := APolyClosed;
+  FCache.Key := CacheKey;
 
 {$if defined(BENCHMARK_FLATTEN)}
   for Points in Result do
@@ -8343,11 +8363,7 @@ begin
   pathRes.FHasPathLength := FHasPathLength;
 
   // Don't clone the cache
-  pathRes.FCachedViewportWidth := 0;
-  pathRes.FCachedViewportHeight := 0;
-  pathRes.FCachedMatrix := Default(TFloatMatrix);
-  pathRes.FCachedPathData := nil;
-  pathRes.FCachedPolyClosed := nil;
+  pathRes.FCache.PathData := nil;
 
   Result := pathRes;
 end;
