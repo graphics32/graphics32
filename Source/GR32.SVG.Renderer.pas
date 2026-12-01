@@ -292,7 +292,7 @@ type
     procedure RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
     procedure RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSvgCustomGroupNode);
     procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
-    procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
+    procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
     procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
     procedure RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
@@ -301,7 +301,7 @@ type
     function CanCullNode(ATarget: TCustomBitmap32; ANode: TSvgNode): boolean;
     function CanRasterizeText(ABitmap: TCustomBitmap32): boolean;
     procedure ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect; ATranslate: boolean = True);
-    procedure ApplyMaskNode(ATarget: TCustomBitmap32; AMaskNode: TSvgMaskNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
+    procedure ApplyMaskNode(ATarget: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     function GetTransformedPoints(const APoints: TArrayOfArrayOfFloatPoint): TArrayOfArrayOfFloatPoint;
     function GetPathBounds(const APoints: TArrayOfArrayOfFloatPoint): TFloatRect;
     function GetEffectiveColor(ANode: TSvgNode; AColor: TSvgColor; AThemeColor: TThemeColor = tcFill): TSvgColor; // protected to be accesible by TFilterContext
@@ -2126,7 +2126,7 @@ begin
 
       // Apply Alpha Mask in ROI space
       if (APathNode.ResolvedMask <> nil) then
-        ApplyMaskNode(OffscreenBmp, APathNode.ResolvedMask, FloatRoi, RoiRect);
+        ApplyMaskNode(OffscreenBmp, APathNode.ResolvedMask, ObjectBoundingBox, FloatRoi, RoiRect);
 
       // Apply Opacity
       if (APathNode.Opacity < 1.0) then
@@ -2141,7 +2141,7 @@ begin
   end;
 end;
 
-procedure TSvgRenderer.ApplyMaskNode(ATarget: TCustomBitmap32; AMaskNode: TSvgMaskNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
+procedure TSvgRenderer.ApplyMaskNode(ATarget: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
 var
   MaskBmp: TCustomBitmap32;
 begin
@@ -2155,7 +2155,7 @@ begin
     try
       FTransformation.Translate(-ARoiRect.Left, -ARoiRect.Top);
 
-      RenderMaskNode(MaskBmp, AMaskNode, ATargetBounds, ARoiRect);
+      RenderMaskNode(MaskBmp, AMaskNode, AUserObjectBounds, ATargetBounds, ARoiRect);
     finally
       FTransformation.Pop;
     end;
@@ -2272,10 +2272,19 @@ begin
   end;
 end;
 
-procedure TSvgRenderer.RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
+procedure TSvgRenderer.RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode;
+  const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
 var
-  Width, Height, OffsetX, OffsetY: Single;
+  Width, Height: Single;
+  MaskRect: TFloatRect;
+  ScreenMaskRect: TFloatRect;
+  ClipBounds, SavedClipRect: TRect;
+  Quad: TArrayOfFloatPoint;
+  TargetBitmap: TCustomBitmap32;
+  StencilBitmap: TCustomBitmap32;
+  Filler: TBitmapPolygonFiller;
   i: Integer;
+  ObjMat: TFloatMatrixHelper;
 begin
   // Renders child nodes of a <mask> onto a temporary luminance/alpha surface.
   // If maskContentUnits = guObjectBoundingBox, applies translation and scale
@@ -2286,43 +2295,122 @@ begin
 
   if (AMaskNode = nil) then
   begin
-    AMaskBmp.Clear(clBlack32);
+    AMaskBmp.Clear(clBlack32); // No masking
     exit;
   end;
+
+  // Clear entire mask surface to transparent black (0), NOT opaque clBlack32!
+  // Note: In luminance masks, (R=0, G=0, B=0, A=0) has luminance*alpha = 0, AND in
+  // alpha masks A=0 ensures masked-out regions outside ClipBounds remain completely
+  // transparent.
+  AMaskBmp.Clear(0);
 
   // If the 'mask' property references a 'mask' element containing no children,
   // the element referencing it is not rendered.
   if (AMaskNode.Children.Count = 0) then
-  begin
-    AMaskBmp.Clear(0);
     exit;
+
+  // 1. Compute <mask> clipping region in local user space
+  if (AMaskNode.MaskUnits = guObjectBoundingBox) then
+  begin
+    MaskRect.Left := AUserObjectBounds.Left + AMaskNode.X.ToPixels(1.0) * AUserObjectBounds.Width;
+    MaskRect.Top := AUserObjectBounds.Top + AMaskNode.Y.ToPixels(1.0) * AUserObjectBounds.Height;
+    MaskRect.Right := MaskRect.Left + AMaskNode.Width.ToPixels(1.0) * AUserObjectBounds.Width;
+    MaskRect.Bottom := MaskRect.Top + AMaskNode.Height.ToPixels(1.0) * AUserObjectBounds.Height;
+  end else
+  begin
+    // maskUnits = guUserSpaceOnUse
+    MaskRect.Left := AMaskNode.GetSizePx(AMaskNode.X, FViewportRect.Width);
+    MaskRect.Top := AMaskNode.GetSizePx(AMaskNode.Y, FViewportRect.Height);
+    MaskRect.Right := MaskRect.Left + AMaskNode.GetSizePx(AMaskNode.Width, FViewportRect.Width);
+    MaskRect.Bottom := MaskRect.Top + AMaskNode.GetSizePx(AMaskNode.Height, FViewportRect.Height);
   end;
 
-  AMaskBmp.Clear(clBlack32);
+  // Empty or negative mask region -> everything is masked out (alpha = 0)
+  if (MaskRect.IsEmpty) then
+    exit;
 
-  FTransformation.Push;
+  // 2. Transform MaskRect into AMaskBmp (ROI) coordinates
+  ScreenMaskRect := FTransformation.GetTransformedBounds(MaskRect);
+  ClipBounds := MakeRect(ScreenMaskRect, rrOutside);
+  if not GR32.IntersectRect(ClipBounds, ClipBounds, AMaskBmp.BoundsRect) then
+    exit;
+
+  // If the mask is rotated/skewed then we render the mask onto a stencil bitmap
+  // and use a polygon filler to transfer the poly-clipped mask onto the target
+  // mask bitmap. Otherwise we just render the mask directly onto the mask bitmap.
+  StencilBitmap := nil;
   try
-    if AMaskNode.MaskContentUnits = guObjectBoundingBox then
+    if TFloatMatrixHelper(FTransformation.Matrix).IsAxisAligned then
     begin
-      Width := ATargetBounds.Width;
-      Height := ATargetBounds.Height;
-      if Width <= 0 then
-        Width := 1.0;
-      if Height <= 0 then
-        Height := 1.0;
-
-      OffsetX := ATargetBounds.Left - ARoiRect.Left;
-      OffsetY := ATargetBounds.Top - ARoiRect.Top;
-
-      FTransformation.Clear;
-      FTransformation.Scale(Width, Height);
-      FTransformation.Translate(OffsetX, OffsetY);
+      TargetBitmap := AMaskBmp;
+    end else
+    begin
+      StencilBitmap := GetOffscreenBitmap(AMaskBmp.Width, AMaskBmp.Height, True);
+      StencilBitmap.DrawMode := dmOpaque; // Target mask has been cleared; There's nothing to blend against
+      TargetBitmap := StencilBitmap;
     end;
 
-    for i := 0 to AMaskNode.Children.Count - 1 do
-      RenderNode(AMaskBmp, AMaskNode.Children[i]);
+    SavedClipRect := TargetBitmap.ClipRect;
+    FTransformation.Push;
+    try
+      TargetBitmap.ClipRect := ClipBounds;
+
+      if (AMaskNode.MaskContentUnits = guObjectBoundingBox) then
+      begin
+        // Note: For rotated elements with maskContentUnits="objectBoundingBox",
+        // scale and translate in user space BEFORE the element's world transform!
+        Width := AUserObjectBounds.Width;
+        Height := AUserObjectBounds.Height;
+        if Width <= 0 then Width := 1.0;
+        if Height <= 0 then Height := 1.0;
+
+        ObjMat.Matrix := IdentityMatrix;
+        ObjMat.Scale(Width, Height);
+        ObjMat.Translate(AUserObjectBounds.Left, AUserObjectBounds.Top);
+        ApplyMatrix(ObjMat.Matrix);
+      end;
+
+      for i := 0 to AMaskNode.Children.Count - 1 do
+        RenderNode(TargetBitmap, AMaskNode.Children[i]);
+    finally
+      FTransformation.Pop;
+      TargetBitmap.ClipRect := SavedClipRect;
+    end;
+
+    // 3. If rotated/skewed, clip AMaskBmp precisely to the 4-corner polygon of MaskRect
+    if (StencilBitmap <> nil) then
+    begin
+      SetLength(Quad, 4);
+      Quad[0] := FTransformation.Transform(FloatPoint(MaskRect.Left, MaskRect.Top));
+      Quad[1] := FTransformation.Transform(FloatPoint(MaskRect.Right, MaskRect.Top));
+      Quad[2] := FTransformation.Transform(FloatPoint(MaskRect.Right, MaskRect.Bottom));
+      Quad[3] := FTransformation.Transform(FloatPoint(MaskRect.Left, MaskRect.Bottom));
+
+      // Clip mask using polygon filler
+      if (FPolyRenderer = nil) then
+        FPolyRenderer := DefaultPolygonRendererClass.Create(AMaskBmp);
+
+      FPolyRenderer.Bitmap := AMaskBmp;
+      Filler := TBitmapPolygonFiller.Create;
+      try
+        Filler.Pattern := StencilBitmap;
+
+        FPolyRenderer.Filler := Filler;
+        try
+          FPolyRenderer.FillMode := pfNonZero;
+          FPolyRenderer.PolyPolygonFS([Quad]);
+        finally
+          FPolyRenderer.Filler := nil;
+        end;
+      finally
+        Filler.Free;
+      end;
+    end;
+
   finally
-    FTransformation.Pop;
+    if (StencilBitmap <> nil) then
+      ReleaseOffscreenBitmap(StencilBitmap);
   end;
 end;
 
@@ -3010,7 +3098,7 @@ begin
 
     // Apply Alpha Mask in ROI coordinate space (bypassed inside clipPath)
     if (not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil) then
-      ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, TargetWorldBounds, GroupRoi);
+      ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, GroupBounds, TargetWorldBounds, GroupRoi);
 
     // Apply Group Opacity (bypassed inside clipPath)
     if (not IsRenderingClipPath) and (AGroupNode.Opacity < 1.0) then
@@ -3726,7 +3814,7 @@ begin
               ApplyClipPathNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedClipPath, TargetWorldBounds, FilterContext.ROI, False);
 
             if (ANode.ResolvedMask <> nil) then
-              ApplyMaskNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedMask, TargetWorldBounds, FilterContext.ROI);
+              ApplyMaskNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedMask, NodeBounds, TargetWorldBounds, FilterContext.ROI);
 
             if (ANode.Opacity < 1.0) then
               ApplyOpacity(FilterContext.CurrentSurface.Bitmap, ANode.Opacity);
@@ -5516,7 +5604,7 @@ begin
 
           // Apply Alpha Mask
           if (ANode.ResolvedMask <> nil) then
-            ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, TargetWorldBounds, NodeRoi);
+            ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, NodeBounds, TargetWorldBounds, NodeRoi);
 
           // Apply Opacity
           if (ANode.Opacity < 1.0) then
