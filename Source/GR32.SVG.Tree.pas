@@ -932,7 +932,10 @@ type
 // Represents a <mask> node.
 //------------------------------------------------------------------------------
   TSvgMaskNode = class(TSvgCustomGroupNode)
+  public type
+    TSvgMaskProperties = set of (mpX, mpY, mpWidth, mpHeight);
   private
+    FSpecified: TSvgMaskProperties;
     FX: TSvgLength;
     FY: TSvgLength;
     FWidth: TSvgLength;
@@ -953,6 +956,7 @@ type
     property Height: TSvgLength read FHeight write FHeight;
     property MaskUnits: TSvgGradientUnits read FMaskUnits write FMaskUnits;
     property MaskContentUnits: TSvgGradientUnits read FMaskContentUnits write FMaskContentUnits;
+    property Specified: TSvgMaskProperties read FSpecified write FSpecified;
   end;
 
 
@@ -4347,29 +4351,31 @@ begin
   end;
 
   // Apply group's own filter if any
-  if (ResolvedFilter = nil) then
-    exit;
-
-  if (Result.IsEmpty) then
-    Result := AViewport;
-
-  BBoxWidth := Result.Width;
-  BBoxHeight := Result.Height;
-  if BBoxWidth <= 0 then BBoxWidth := 1.0;
-  if BBoxHeight <= 0 then BBoxHeight := 1.0;
-
-  if (ResolvedFilter.FilterUnits = guObjectBoundingBox) then
+  if (ResolvedFilter <> nil) then
   begin
-    Result.Left := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.X, 1.0) * BBoxWidth;
-    Result.Top := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Y, 1.0) * BBoxHeight;
-    Result.Right := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.Width, 1.0) * BBoxWidth;
-    Result.Bottom := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Height, 1.0) * BBoxHeight;
-  end else
-  begin
-    Result.Left := ResolvedFilter.GetSizePx(ResolvedFilter.X, AViewport.Width);
-    Result.Top := ResolvedFilter.GetSizePx(ResolvedFilter.Y, AViewport.Height);
-    Result.Right := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.Width, AViewport.Width);
-    Result.Bottom := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Height, AViewport.Height);
+
+    if (Result.IsEmpty) then
+      Result := AViewport;
+
+    BBoxWidth := Result.Width;
+    BBoxHeight := Result.Height;
+    if BBoxWidth <= 0 then BBoxWidth := 1.0;
+    if BBoxHeight <= 0 then BBoxHeight := 1.0;
+
+    if (ResolvedFilter.FilterUnits = guObjectBoundingBox) then
+    begin
+      Result.Left := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.X, 1.0) * BBoxWidth;
+      Result.Top := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Y, 1.0) * BBoxHeight;
+      Result.Right := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.Width, 1.0) * BBoxWidth;
+      Result.Bottom := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Height, 1.0) * BBoxHeight;
+    end else
+    begin
+      Result.Left := ResolvedFilter.GetSizePx(ResolvedFilter.X, AViewport.Width);
+      Result.Top := ResolvedFilter.GetSizePx(ResolvedFilter.Y, AViewport.Height);
+      Result.Right := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.Width, AViewport.Width);
+      Result.Bottom := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Height, AViewport.Height);
+    end;
+
   end;
 
   // Cache the result
@@ -6180,6 +6186,7 @@ begin
   maskRes.FHeight := FHeight;
   maskRes.FMaskUnits := FMaskUnits;
   maskRes.FMaskContentUnits := FMaskContentUnits;
+  maskRes.FSpecified := FSpecified;
   Result := maskRes;
 end;
 
@@ -6206,16 +6213,28 @@ procedure TSvgMaskNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AVal
 begin
   case AKeyword of
     attrX:
-      FX := TSvgLength.Parse(AValue);
+      begin
+        FX := TSvgLength.Parse(AValue);
+        Include(FSpecified, mpX);
+      end;
 
     attrY:
-      FY := TSvgLength.Parse(AValue);
+      begin
+        FY := TSvgLength.Parse(AValue);
+        Include(FSpecified, mpY);
+      end;
 
     attrWidth:
-      FWidth := TSvgLength.Parse(AValue);
+      begin
+        FWidth := TSvgLength.Parse(AValue);
+        Include(FSpecified, mpWidth);
+      end;
 
     attrHeight:
-      FHeight := TSvgLength.Parse(AValue);
+      begin
+        FHeight := TSvgLength.Parse(AValue);
+        Include(FSpecified, mpHeight);
+      end;
 
     attrMaskUnits:
       begin

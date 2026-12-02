@@ -2286,13 +2286,12 @@ var
   Width, Height: Single;
   MaskRect: TFloatRect;
   ScreenMaskRect: TFloatRect;
-  ClipBounds, SavedClipRect: TRect;
+  ClipBounds: TRect;
   Quad: TArrayOfFloatPoint;
-  TargetBitmap: TCustomBitmap32;
   StencilBitmap: TCustomBitmap32;
-  Filler: TBitmapPolygonFiller;
   i: Integer;
   ObjMat: TFloatMatrixHelper;
+  HasMaskRegion: boolean;
 begin
   // Renders child nodes of a <mask> onto a temporary luminance/alpha surface.
   // If maskContentUnits = guObjectBoundingBox, applies translation and scale
@@ -2318,51 +2317,59 @@ begin
   if (AMaskNode.Children.Count = 0) then
     exit;
 
-  // 1. Compute <mask> clipping region in local user space
-  if (AMaskNode.MaskUnits = guObjectBoundingBox) then
+  HasMaskRegion := True;
+{$if defined(SVG32_INKSCAPE)}
+  // Inkscape exports emit <mask maskUnits="userSpaceOnUse"> without x/y/width/height
+  // while placing mask paths outside the root viewBox (compensated by group transforms).
+  // This bug appears to be "known" (first reported around 2009ish).
+  // https://bugs.launchpad.net/inkscape/+bug/404009
+  // https://gitlab.com/inkscape/inkscape/-/work_items/3183
+  if (AMaskNode.MaskUnits = guUserSpaceOnUse) and (AMaskNode.Specified = []) then
+    HasMaskRegion := False;
+{$ifend}
+
+  if (HasMaskRegion) then
   begin
-    MaskRect.Left := AUserObjectBounds.Left + AMaskNode.X.ToPixels(1.0) * AUserObjectBounds.Width;
-    MaskRect.Top := AUserObjectBounds.Top + AMaskNode.Y.ToPixels(1.0) * AUserObjectBounds.Height;
-    MaskRect.Right := MaskRect.Left + AMaskNode.Width.ToPixels(1.0) * AUserObjectBounds.Width;
-    MaskRect.Bottom := MaskRect.Top + AMaskNode.Height.ToPixels(1.0) * AUserObjectBounds.Height;
-  end else
-  begin
-    // maskUnits = guUserSpaceOnUse
-    MaskRect.Left := AMaskNode.GetSizePx(AMaskNode.X, FViewportRect.Width);
-    MaskRect.Top := AMaskNode.GetSizePx(AMaskNode.Y, FViewportRect.Height);
-    MaskRect.Right := MaskRect.Left + AMaskNode.GetSizePx(AMaskNode.Width, FViewportRect.Width);
-    MaskRect.Bottom := MaskRect.Top + AMaskNode.GetSizePx(AMaskNode.Height, FViewportRect.Height);
+    // 1. Compute <mask> clipping region in local user space
+    if (AMaskNode.MaskUnits = guObjectBoundingBox) then
+    begin
+      MaskRect.Left := AUserObjectBounds.Left + AMaskNode.X.ToPixels(1.0) * AUserObjectBounds.Width;
+      MaskRect.Top := AUserObjectBounds.Top + AMaskNode.Y.ToPixels(1.0) * AUserObjectBounds.Height;
+      MaskRect.Right := MaskRect.Left + AMaskNode.Width.ToPixels(1.0) * AUserObjectBounds.Width;
+      MaskRect.Bottom := MaskRect.Top + AMaskNode.Height.ToPixels(1.0) * AUserObjectBounds.Height;
+    end else
+    begin
+      // maskUnits = guUserSpaceOnUse
+      MaskRect.Left := AMaskNode.GetSizePx(AMaskNode.X, FViewportRect.Width);
+      MaskRect.Top := AMaskNode.GetSizePx(AMaskNode.Y, FViewportRect.Height);
+      MaskRect.Right := MaskRect.Left + AMaskNode.GetSizePx(AMaskNode.Width, FViewportRect.Width);
+      MaskRect.Bottom := MaskRect.Top + AMaskNode.GetSizePx(AMaskNode.Height, FViewportRect.Height);
+    end;
+
+    // Empty or negative mask region -> everything is masked out (alpha = 0)
+    if (MaskRect.IsEmpty) then
+      exit;
+
+    // 2. Transform MaskRect into AMaskBmp (ROI) coordinates
+    ScreenMaskRect := FTransformation.GetTransformedBounds(MaskRect);
+    ClipBounds := MakeRect(ScreenMaskRect, rrOutside);
+    if not GR32.IntersectRect(ClipBounds, ClipBounds, AMaskBmp.BoundsRect) then
+      exit;
   end;
-
-  // Empty or negative mask region -> everything is masked out (alpha = 0)
-  if (MaskRect.IsEmpty) then
-    exit;
-
-  // 2. Transform MaskRect into AMaskBmp (ROI) coordinates
-  ScreenMaskRect := FTransformation.GetTransformedBounds(MaskRect);
-  ClipBounds := MakeRect(ScreenMaskRect, rrOutside);
-  if not GR32.IntersectRect(ClipBounds, ClipBounds, AMaskBmp.BoundsRect) then
-    exit;
 
   // If the mask is rotated/skewed then we render the mask onto a stencil bitmap
   // and use a polygon filler to transfer the poly-clipped mask onto the target
   // mask bitmap. Otherwise we just render the mask directly onto the mask bitmap.
   StencilBitmap := nil;
   try
-    if TFloatMatrixHelper(FTransformation.Matrix).IsAxisAligned then
-    begin
-      TargetBitmap := AMaskBmp;
-    end else
-    begin
-      StencilBitmap := GetOffscreenBitmap(AMaskBmp.Width, AMaskBmp.Height, True);
-      StencilBitmap.DrawMode := dmOpaque; // Target mask has been cleared; There's nothing to blend against
-      TargetBitmap := StencilBitmap;
-    end;
 
-    SavedClipRect := TargetBitmap.ClipRect;
+    if not TFloatMatrixHelper(FTransformation.Matrix).IsAxisAligned then
+      StencilBitmap := GetOffscreenBitmap(AMaskBmp.Width, AMaskBmp.Height, True);
+
+    // 3. Render <mask> children into AMaskBmp without pre-clipping so child filters
+    //    (e.g. Gaussian blur) can sample source pixels outside ClipBounds.
     FTransformation.Push;
     try
-      TargetBitmap.ClipRect := ClipBounds;
 
       if (AMaskNode.MaskContentUnits = guObjectBoundingBox) then
       begin
@@ -2380,14 +2387,28 @@ begin
       end;
 
       for i := 0 to AMaskNode.Children.Count - 1 do
-        RenderNode(TargetBitmap, AMaskNode.Children[i]);
+        RenderNode(AMaskBmp, AMaskNode.Children[i]);
+
     finally
       FTransformation.Pop;
-      TargetBitmap.ClipRect := SavedClipRect;
     end;
 
-    // 3. If rotated/skewed, clip AMaskBmp precisely to the 4-corner polygon of MaskRect
-    if (StencilBitmap <> nil) then
+    // 4. Clip AMaskBmp precisely to the 4-corner polygon of MaskRect
+    if (StencilBitmap = nil) then
+    begin
+      if (HasMaskRegion) then
+      begin
+        // Clear the 4 strips outside ClipBounds to transparent black (0)
+        if ClipBounds.Top > 0 then
+          AMaskBmp.FillRect(0, 0, AMaskBmp.Width, ClipBounds.Top, 0);
+        if ClipBounds.Bottom < AMaskBmp.Height then
+          AMaskBmp.FillRect(0, ClipBounds.Bottom, AMaskBmp.Width, AMaskBmp.Height, 0);
+        if ClipBounds.Left > 0 then
+          AMaskBmp.FillRect(0, ClipBounds.Top, ClipBounds.Left, ClipBounds.Bottom, 0);
+        if ClipBounds.Right < AMaskBmp.Width then
+          AMaskBmp.FillRect(ClipBounds.Right, ClipBounds.Top, AMaskBmp.Width, ClipBounds.Bottom, 0);
+      end;
+    end else
     begin
       SetLength(Quad, 4);
       Quad[0] := FTransformation.Transform(FloatPoint(MaskRect.Left, MaskRect.Top));
@@ -2395,25 +2416,16 @@ begin
       Quad[2] := FTransformation.Transform(FloatPoint(MaskRect.Right, MaskRect.Bottom));
       Quad[3] := FTransformation.Transform(FloatPoint(MaskRect.Left, MaskRect.Bottom));
 
-      // Clip mask using polygon filler
       if (FPolyRenderer = nil) then
-        FPolyRenderer := DefaultPolygonRendererClass.Create(AMaskBmp);
+        FPolyRenderer := DefaultPolygonRendererClass.Create(StencilBitmap);
 
-      FPolyRenderer.Bitmap := AMaskBmp;
-      Filler := TBitmapPolygonFiller.Create;
-      try
-        Filler.Pattern := StencilBitmap;
+      FPolyRenderer.Bitmap := StencilBitmap;
+      FPolyRenderer.Color := clWhite32;
+      FPolyRenderer.FillMode := pfNonZero;
+      FPolyRenderer.PolygonFS(Quad);
 
-        FPolyRenderer.Filler := Filler;
-        try
-          FPolyRenderer.FillMode := pfNonZero;
-          FPolyRenderer.PolyPolygonFS([Quad]);
-        finally
-          FPolyRenderer.Filler := nil;
-        end;
-      finally
-        Filler.Free;
-      end;
+      // Modulate AMaskBmp alpha by the anti-aliased Quad coverage
+      ApplyAlphaMask(StencilBitmap, AMaskBmp);
     end;
 
   finally
@@ -3001,7 +3013,8 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
 var
   k: Integer;
   OffscreenBmp: TCustomBitmap32;
-  GroupBounds, TargetWorldBounds: TFloatRect;
+  GroupBounds, MaskObjectBounds: TFloatRect;
+  TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
   GroupRoi: TRect;
   Points: array[0..3] of TFloatPoint;
   NeedsOffscreen: Boolean;
@@ -3078,6 +3091,7 @@ begin
   // Intersect TargetWorldBounds with ATarget.ClipRect so offscreen surface allocations
   // remain bounded strictly to the visible target viewport instead of allocating huge 
   // buffers when zoomed in.
+  UnclippedWorldBounds := TargetWorldBounds;
   if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
     exit;
 
@@ -3102,11 +3116,16 @@ begin
 
     // Apply ClipPath in ROI coordinate space
     if (AGroupNode.ResolvedClipPath <> nil) then
-      ApplyClipPathNode(OffscreenBmp, AGroupNode.ResolvedClipPath, TargetWorldBounds, GroupRoi);
+      ApplyClipPathNode(OffscreenBmp, AGroupNode.ResolvedClipPath, UnclippedWorldBounds, GroupRoi);
 
     // Apply Alpha Mask in ROI coordinate space (bypassed inside clipPath)
     if (not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil) then
-      ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, GroupBounds, TargetWorldBounds, GroupRoi);
+    begin
+      MaskObjectBounds := AGroupNode.GetObjectBoundingBox(FViewportRect);
+      if MaskObjectBounds.IsEmpty then
+        MaskObjectBounds := GroupBounds;
+      ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, GroupRoi);
+    end;
 
     // Apply Group Opacity (bypassed inside clipPath)
     if (not IsRenderingClipPath) and (AGroupNode.Opacity < 1.0) then
@@ -5538,7 +5557,8 @@ procedure TSvgRenderer.RenderNode(ATarget: TCustomBitmap32; ANode: TSvgNode);
 var
   OffscreenBmp: TCustomBitmap32;
   EffectiveBlendMode: TSvgBlendMode;
-  NodeBounds, TargetWorldBounds: TFloatRect;
+  NodeBounds, MaskObjectBounds: TFloatRect;
+  TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
   NodeRoi: TRect;
   Points: array[0..3] of TFloatPoint;
   i: Integer;
@@ -5638,6 +5658,7 @@ begin
           end;
         end;
 
+        UnclippedWorldBounds := TargetWorldBounds;
         if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
           Exit;
 
@@ -5660,11 +5681,16 @@ begin
 
           // Apply ClipPath
           if (ANode.ResolvedClipPath <> nil) then
-            ApplyClipPathNode(OffscreenBmp, ANode.ResolvedClipPath, TargetWorldBounds, NodeRoi);
+            ApplyClipPathNode(OffscreenBmp, ANode.ResolvedClipPath, UnclippedWorldBounds, NodeRoi);
 
           // Apply Alpha Mask
           if (ANode.ResolvedMask <> nil) then
-            ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, NodeBounds, TargetWorldBounds, NodeRoi);
+          begin
+            MaskObjectBounds := ANode.GetObjectBoundingBox(FViewportRect);
+            if MaskObjectBounds.IsEmpty then
+              MaskObjectBounds := NodeBounds;
+            ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, NodeRoi);
+          end;
 
           // Apply Opacity
           if (ANode.Opacity < 1.0) then
