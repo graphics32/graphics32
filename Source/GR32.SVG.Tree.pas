@@ -601,6 +601,10 @@ type
   TSvgCustomGroupNode = class abstract(TSvgNode)
   private
     FChildren: TObjectList<TSvgNode>;
+    FCachedViewport: TFloatRect; // The Viewport that was used to calculate the cached ObjectBoundingBox
+    FCachedObjectBoundingBox: TFloatRect;
+    FCachedVisualViewport: TFloatRect;
+    FCachedVisualBoundingBox: TFloatRect;
   protected
     function DumpNode(Indent: Integer = 0): string; override;
     function DumpChildren(Indent: Integer = 0): string; override;
@@ -1600,6 +1604,8 @@ type
     FCache: TCacheData;
     FPathLength: Single;
     FHasPathLength: Boolean;
+    FCachedViewport: TFloatRect; // The Viewport that was used to calculate the cached ObjectBoundingBox
+    FCachedObjectBoundingBox: TFloatRect;
   protected
     function GetElementTag: UTF8String; override;
     function DumpNode(Indent: Integer = 0): string; override;
@@ -4217,6 +4223,8 @@ constructor TSvgCustomGroupNode.Create(AParent: TSvgNode);
 begin
   inherited Create(AParent);
   FChildren := TObjectList<TSvgNode>.Create(True);
+  FCachedViewport := FloatRect(NaN, Nan, Nan, Nan);
+  FCachedVisualViewport := FloatRect(NaN, Nan, Nan, Nan);
 end;
 
 destructor TSvgCustomGroupNode.Destroy;
@@ -4233,6 +4241,8 @@ begin
   groupRes := TSvgCustomGroupNode(inherited Clone(AParent));
   for i := 0 to FChildren.Count - 1 do
     groupRes.AddChild(FChildren[i].Clone(groupRes));
+  groupRes.FCachedViewport := FloatRect(NaN, Nan, Nan, Nan);
+  groupRes.FCachedVisualViewport := FloatRect(NaN, Nan, Nan, Nan);
   Result := groupRes;
 end;
 
@@ -4247,6 +4257,9 @@ begin
   // of all renderable child nodes. Per W3C SVG 1.1 §5.12, the object bounding box is
   // calculated strictly on fill geometry without stroke, clipping, markers, or filter effects.
   // Child node transformations are applied to transform child bounds into parent group coordinate space.
+
+  if (not IsNan(FCachedViewport.Left)) and (FCachedViewport = AViewport) then
+    Exit(FCachedObjectBoundingBox);
 
   First := True;
   Result := FloatRect(0, 0, 0, 0);
@@ -4273,6 +4286,10 @@ begin
 
     First := False;
   end;
+
+  // Cache the result
+  FCachedViewport := AViewPort;
+  FCachedObjectBoundingBox := Result;
 end;
 
 function TSvgCustomGroupNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
@@ -4287,6 +4304,9 @@ begin
   // of all renderable child nodes (including stroke and child filter expansions), ensuring container
   // group bounding boxes (GroupBounds) and offscreen surface allocations (GroupRoi) in
   // TSvgRenderer.RenderGroupNode encompass child filter region expansions and strokes.
+
+  if (not IsNan(FCachedVisualViewport.Left)) and (FCachedVisualViewport = AViewport) then
+    Exit(FCachedVisualBoundingBox);
 
   First := True;
   Result := FloatRect(0, 0, 0, 0);
@@ -4351,6 +4371,10 @@ begin
     Result.Right := Result.Left + ResolvedFilter.GetSizePx(ResolvedFilter.Width, AViewport.Width);
     Result.Bottom := Result.Top + ResolvedFilter.GetSizePx(ResolvedFilter.Height, AViewport.Height);
   end;
+
+  // Cache the result
+  FCachedVisualViewport := AViewPort;
+  FCachedVisualBoundingBox := Result;
 end;
 
 procedure TSvgCustomGroupNode.AddChild(AChild: TSvgNode);
@@ -8306,6 +8330,7 @@ begin
   FPathCommands := TSvgPathCommands.Create;
   FPathLength := 0;
   FHasPathLength := False;
+  FCachedViewport := FloatRect(NaN, Nan, Nan, Nan);
 end;
 
 destructor TSvgPathNode.Destroy;
@@ -8631,6 +8656,7 @@ begin
 
   // Don't clone the cache
   pathRes.FCache.PathData := nil;
+  pathRes.FCachedViewport := FloatRect(NaN, Nan, Nan, Nan);
 
   Result := pathRes;
 end;
@@ -9334,7 +9360,13 @@ var
   Cmd: TSvgPathCommand;
   CurrPt: TFloatPoint;
 begin
+  if (not IsNan(FCachedViewport.Left)) and (FCachedViewport = AViewport) then
+    Exit(FCachedObjectBoundingBox);
+
   Result := FloatRect(0, 0, 0, 0);
+
+  FCachedViewport := Result;
+  FCachedObjectBoundingBox := Result;
 
   VpW := AViewport.Width;
   VpH := AViewport.Height;
@@ -9437,6 +9469,10 @@ begin
       end;
 
   end;
+
+  // Cache the result
+  FCachedViewport := AViewPort;
+  FCachedObjectBoundingBox := Result;
 end;
 
 
