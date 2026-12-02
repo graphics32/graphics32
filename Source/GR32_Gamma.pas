@@ -275,7 +275,7 @@ begin
   for i := 0 to $FF do
   begin
     Value := i * COne255th;
-    if (Value < 0.004045) then
+    if (Value < 0.04045) then
       GammaTable[i] := Round($FF * Value / 12.92)
     else
       GammaTable[i] := Round($FF * Power((Value + 0.055) / 1.055, 2.4));
