@@ -3425,18 +3425,18 @@ end;
 function TSvgNode.GetRadiiPx(const ARxLength, ARyLength: TSvgLength; AViewportWidth, AViewportHeight: Single; out Rx, Ry: Single): boolean;
 begin
   Result := True;
-  if ARxLength.IsAuto and ARyLength.IsAuto then
+  if (ARxLength.IsAuto or (ARxLength.Value < 0)) and (ARyLength.IsAuto or (ARyLength.Value < 0)) then
   begin
     Rx := 0.0;
     Ry := 0.0;
     Result := False;
   end else
-  if ARxLength.IsAuto then
+  if (ARxLength.IsAuto or (ARxLength.Value < 0)) then
   begin
     Ry := GetSizePx(ARyLength, AViewportHeight);
     Rx := Ry;
   end else
-  if ARyLength.IsAuto then
+  if (ARyLength.IsAuto or (ARyLength.Value < 0)) then
   begin
     Rx := GetSizePx(ARxLength, AViewportWidth);
     Ry := Rx;
@@ -8508,11 +8508,12 @@ begin
 
     skEllipse:
       begin
-        APolyClosed := [True];
-        p.X := GetSizePx(FProperties.ellipse.Cx, ViewportWidth);
-        p.Y := GetSizePx(FProperties.ellipse.Cy, ViewportHeight);
         if GetRadiiPx(FProperties.ellipse.Rx, FProperties.ellipse.Ry, ViewportWidth, ViewportHeight, r.X, r.Y) then
         begin
+          APolyClosed := [True];
+          p.X := GetSizePx(FProperties.ellipse.Cx, ViewportWidth);
+          p.Y := GetSizePx(FProperties.ellipse.Cy, ViewportHeight);
+
           if (IsAxisAligned) then
           begin
             p := ATransformation.Transform(p);
@@ -9150,20 +9151,20 @@ var
     Cx, Cy, Rx, Ry: Single;
   begin
     // SVG 2 rx/ry auto-fallback
-    if GetRadiiPx(FProperties.ellipse.Rx, FProperties.ellipse.Ry, AViewport, Rx, Ry) then
-    begin
-      Cx := GetSizePx(FProperties.ellipse.Cx, AViewport.Width);
-      Cy := GetSizePx(FProperties.ellipse.Cy, AViewport.Height);
+    if not GetRadiiPx(FProperties.ellipse.Rx, FProperties.ellipse.Ry, AViewport, Rx, Ry) then
+      exit;
 
-      SetLength(Result, 5);
-      EmitMoveTo(FloatPoint(Cx + Rx, Cy     ));
-      EmitArcTo( FloatPoint(Cx     , Cy + Ry), Rx, Ry);
-      EmitArcTo( FloatPoint(Cx - Rx, Cy     ), Rx, Ry);
-      EmitArcTo( FloatPoint(Cx     , Cy - Ry), Rx, Ry);
-      EmitArcTo( FloatPoint(Cx + Rx, Cy     ), Rx, Ry);
+    Cx := GetSizePx(FProperties.ellipse.Cx, AViewport.Width);
+    Cy := GetSizePx(FProperties.ellipse.Cy, AViewport.Height);
 
-      CloseSubpath(True);
-    end;
+    SetLength(Result, 5);
+    EmitMoveTo(FloatPoint(Cx + Rx, Cy     ));
+    EmitArcTo( FloatPoint(Cx     , Cy + Ry), Rx, Ry);
+    EmitArcTo( FloatPoint(Cx - Rx, Cy     ), Rx, Ry);
+    EmitArcTo( FloatPoint(Cx     , Cy - Ry), Rx, Ry);
+    EmitArcTo( FloatPoint(Cx + Rx, Cy     ), Rx, Ry);
+
+    CloseSubpath(True);
   end;
 
 begin
@@ -9359,8 +9360,7 @@ begin
       begin
         cx := GetSizePx(FProperties.ellipse.Cx, VpW);
         cy := GetSizePx(FProperties.ellipse.Cy, VpH);
-        rx := GetSizePx(FProperties.ellipse.Rx, VpW);
-        ry := GetSizePx(FProperties.ellipse.Ry, VpH);
+        GetRadiiPx(FProperties.ellipse.Rx, FProperties.ellipse.Ry, VpW, VpH, rx, ry);
         Result := FloatRect(cx - rx, cy - ry, cx + rx, cy + ry);
       end;
 
@@ -11831,19 +11831,35 @@ var
             TSvgPathNode(node).FProperties.Kind := skEllipse;
             while AParser.ParseNext = xtAttribute do
             begin
-              if AParser.Name.CompareText('cx') then
-                TSvgPathNode(node).FProperties.ellipse.Cx := TSvgLength.Parse(TValuePUtf8Char(AParser.Value))
-              else
-              if AParser.Name.CompareText('cy') then
-                TSvgPathNode(node).FProperties.ellipse.Cy := TSvgLength.Parse(TValuePUtf8Char(AParser.Value))
-              else
-              if AParser.Name.CompareText('rx') then
-                TSvgPathNode(node).FProperties.ellipse.Rx := TSvgLength.Parse(TValuePUtf8Char(AParser.Value))
-              else
-              if AParser.Name.CompareText('ry') then
-                TSvgPathNode(node).FProperties.ellipse.Ry := TSvgLength.Parse(TValuePUtf8Char(AParser.Value))
-              else
-                TSvgPathNode(node).ParseAttribute(AParser.Name, TValuePUtf8Char(AParser.Value));
+              if (AParser.Name.Len = 2) then
+              begin
+                case AParser.Name.Text^ of
+                  'c', 'C':
+                    if (AParser.Name.Text[1] in ['x', 'X']) then
+                    begin
+                      TSvgPathNode(node).FProperties.ellipse.Cx := TSvgLength.Parse(TValuePUtf8Char(AParser.Value));
+                      continue;
+                    end else
+                    if (AParser.Name.Text[1] in ['y', 'Y']) then
+                    begin
+                      TSvgPathNode(node).FProperties.ellipse.Cy := TSvgLength.Parse(TValuePUtf8Char(AParser.Value));
+                      continue;
+                    end;
+
+                  'r', 'R':
+                    if (AParser.Name.Text[1] in ['x', 'X']) then
+                    begin
+                      TSvgPathNode(node).FProperties.ellipse.Rx := TSvgLength.Parse(TValuePUtf8Char(AParser.Value));
+                      continue;
+                    end else
+                    if (AParser.Name.Text[1] in ['y', 'Y']) then
+                    begin
+                      TSvgPathNode(node).FProperties.ellipse.Ry := TSvgLength.Parse(TValuePUtf8Char(AParser.Value));
+                      continue;
+                    end;
+                end;
+              end;
+              TSvgPathNode(node).ParseAttribute(AParser.Name, TValuePUtf8Char(AParser.Value));
             end;
           end;
 
