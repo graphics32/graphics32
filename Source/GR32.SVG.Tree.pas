@@ -39,6 +39,13 @@ interface
 // This can be used to tune the flattening/vertex culling algorithms.
 {-$define BENCHMARK_FLATTEN}
 
+// Define SVG32_STRICT to strictly enforce SVG1.1 and SVG2 parsing rules.
+// If SVG32_STRICT is not defined, we try to be as tolerant as possible when
+// parsing the svg.
+// Note that SVG32_STRICT was introduced very late, so it mostly isn't
+// enforced.
+{-$define SVG32_STRICT}
+
 uses
   SysUtils, Classes, Generics.Collections,
   GR32, GR32_Transforms, GR32_Polygons, GR32_VectorUtils,
@@ -6885,13 +6892,33 @@ begin
 end;
 
 procedure TSvgFeOffsetNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
+{$if defined(SVG32_STRICT)}
+var
+  Value: TValuePUtf8Char;
+{$ifend}
 begin
   case AKeyword of
     attrDx:
-      AValue.TryToFloat(FDx);
+      begin
+{$if defined(SVG32_STRICT)}
+        Value := AValue;
+        if (not Value.TryToFloat(FDx, True)) or (Value.Len > 0) then
+          FDx := 0.0;
+{$else}
+        AValue.TryToFloat(FDx);
+{$ifend}
+      end;
 
     attrDy:
-      AValue.TryToFloat(FDy);
+      begin
+{$if defined(SVG32_STRICT)}
+        Value := AValue;
+        if (not Value.TryToFloat(FDy, True)) or (Value.Len > 0) then
+          FDy := 0.0;
+{$else}
+        AValue.TryToFloat(FDy);
+{$ifend}
+      end;
   else
     inherited;
   end;
@@ -7054,10 +7081,30 @@ var
 begin
   case AKeyword of
     attrDx:
-      AValue.TryToFloat(FDx);
+      begin
+{$if defined(SVG32_STRICT)}
+        // The resvg unit tests expects us to discard the value if the value
+        // is specified as anything but a pure number.
+        // Not that it matters because we will still fail any test that
+        // involves blur due to differences in our blur algorithms.
+        Value := AValue;
+        if (not Value.TryToFloat(FDx, True)) or (Value.Len > 0) then
+          FDx := 0.0;
+{$else}
+        AValue.TryToFloat(FDx);
+{$ifend}
+      end;
 
     attrDy:
-      AValue.TryToFloat(FDy);
+      begin
+{$if defined(SVG32_STRICT)}
+        Value := AValue;
+        if (not Value.TryToFloat(FDy, True)) or (Value.Len > 0) then
+          FDy := 0.0;
+{$else}
+        AValue.TryToFloat(FDy);
+{$ifend}
+      end;
 
     attrStdDeviation:
       begin
