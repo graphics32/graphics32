@@ -1922,7 +1922,7 @@ begin
       end else
         DashScale := MatScale;
 
-      DashArray := APathNode.Stroke.ResolveDashArray(APathNode.GetFontSizePx);
+      DashArray := APathNode.Stroke.ResolveDashArray(APathNode.GetFontSizePx, FViewportRect);
       SetLength(ScaledDashArray, Length(DashArray));
       for i := 0 to High(DashArray) do
         ScaledDashArray[i] := DashArray[i] * DashScale;
@@ -4676,7 +4676,7 @@ begin
 
           ScaledDashArray := nil;
           ScaledOffset := 0;
-          DashArray := ANode.Stroke.ResolveDashArray(ANode.GetFontSizePx);
+          DashArray := ANode.Stroke.ResolveDashArray(ANode.GetFontSizePx, FViewportRect);
           if Length(DashArray) > 0 then
           begin
             SetLength(ScaledDashArray, Length(DashArray));

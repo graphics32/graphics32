@@ -231,7 +231,7 @@ type
     procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgStroke);
-    function ResolveDashArray(AFontSize: Single): TArrayOfFloat;
+    function ResolveDashArray(AFontSize: Single; const AViewport: TFloatRect): TArrayOfFloat;
 
     property Color: TSvgColor read FColor write SetColor;
     property Width: TSvgLength read FWidth write SetWidth;
@@ -2872,19 +2872,30 @@ begin
   Result := (spContextStroke in FSpecified);
 end;
 
-function TSvgStroke.ResolveDashArray(AFontSize: Single): TArrayOfFloat;
+function TSvgStroke.ResolveDashArray(AFontSize: Single; const AViewport: TFloatRect): TArrayOfFloat;
 var
   i: integer;
   Pixels: Single;
+  RMS: Single;
+const
+  SqrtHalf: Single = 0.7071067811865; // Sqrt(0.5);
 begin
   if ((FResolvedDashArray = nil) or (FResolvedFontSize <> AFontSize)) and (FDashArray <> nil) then
   begin
+    RMS := NaN; // NaN = Not yet calculated
     SetLength(FResolvedDashArray, Length(FDashArray));
     for i := 0 to High(FDashArray) do
     begin
-      Pixels := FDashArray[i].ToPixels(16, AFontSize);
+      // https://www.w3.org/TR/SVG11/painting.html#StrokeDasharrayProperty
+      // A percentage represents a distance as a percentage of the current viewport.
+      if (FDashArray[i].UnitType = suPercent) and IsNaN(RMS) then
+        RMS := GR32_Math.Hypot(AViewport.Width, AViewport.Height) * SqrtHalf;
+
+      Pixels := FDashArray[i].ToPixels(RMS, AFontSize);
+
       if (Pixels < 0.0) then
         Pixels := 0.0;
+
       FResolvedDashArray[i] := Pixels;
     end;
     FResolvedFontSize := AFontSize;
