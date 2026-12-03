@@ -60,6 +60,9 @@ type
 
 implementation
 
+uses
+  GR32.SVG.Utf8;
+
 { TTestSvgCss }
 
 procedure TTestSvgCss.TestCssSelectorParsingAndMatching;
