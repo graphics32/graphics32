@@ -143,6 +143,21 @@ function CreateEllipsePath(Cx, Cy, Rx, Ry: Single; ATransformation: TAffineTrans
 function CreateLinePath(X1, Y1, X2, Y2: Single): TArrayOfArrayOfFloatPoint;
 
 
+type
+  TTransformedArcProps = record
+    AxisA: TFloatPoint;
+    RadiusX: Single;
+    RadiusY: Single;
+    AngleRad: Single;
+    Sweep: TArcDirection;
+  end;
+
+// Transform elliptical arc radii (rx, ry) and rotation (phi) under matrix M
+// into equivalent orthogonal ellipse parameters (Rx, Ry, PhiWorld) using 2D
+// conjugate diameter decomposition.
+function TransformArcProps(RadiusX, RadiusY, AngleRad: Single; Sweep: TArcDirection;
+  const AMatrix: TFloatMatrix): TTransformedArcProps;
+
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
@@ -200,15 +215,6 @@ end;
 //      Elliptical Arc Transmogrififier
 //
 //------------------------------------------------------------------------------
-type
-  TTransformedArcProps = record
-    AxisA: TFloatPoint;
-    RadiusX: Single;
-    RadiusY: Single;
-    AngleRad: Single;
-    Sweep: TArcDirection;
-  end;
-
 // Transform elliptical arc radii (rx, ry) and rotation (phi) under matrix M
 // into equivalent orthogonal ellipse parameters (Rx, Ry, PhiWorld) using 2D
 // conjugate diameter decomposition.

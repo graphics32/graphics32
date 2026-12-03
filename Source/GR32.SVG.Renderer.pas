@@ -454,6 +454,7 @@ uses
   GR32.Blend.Modes.PhotoShop,
   GR32.SVG.Utf8,
   GR32.SVG.Path,
+  GR32.SVG.Stroke,
   // The following units need to be referenced so they can register their renderers
   GR32.SVG.Renderer.Filters,
   GR32.SVG.Renderer.PaintServers;
