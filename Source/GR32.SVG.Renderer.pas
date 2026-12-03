@@ -205,6 +205,9 @@ type
 
   TSvgRenderer = class(TObject)
   private const
+    // Temporary TSvgJoinStyle->TJoinStyle map
+    SvgJoinStyleMap: array[TSvgJoinStyle] of TJoinStyle = (jsMiter, jsBevel, jsRound, jsMiter);
+  private const
     cMaxFilterDimension = 1024;
     cBitmapMaxOversize = 512*1024;
     cBitmapPoolMaxSize = 256*1024*1024;
@@ -1937,9 +1940,11 @@ begin
       begin
         Points := BuildDashedLine(TransformedPoints[i], ScaledDashArray, ScaledOffset, Closed);
         for j := 0 to High(Points) do
-          StrokePoints := StrokePoints + BuildPolyPolyLine([Points[j]], False, StrokeWidth, APathNode.Stroke.JoinStyle, APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
+          StrokePoints := StrokePoints + BuildPolyPolyLine([Points[j]], False, StrokeWidth, SvgJoinStyleMap[APathNode.Stroke.JoinStyle],
+            APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
       end else
-        StrokePoints := StrokePoints + BuildPolyPolyLine([TransformedPoints[i]], Closed, StrokeWidth, APathNode.Stroke.JoinStyle, APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
+        StrokePoints := StrokePoints + BuildPolyPolyLine([TransformedPoints[i]], Closed, StrokeWidth, SvgJoinStyleMap[APathNode.Stroke.JoinStyle],
+          APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
     end;
   end;
 
@@ -1948,7 +1953,7 @@ begin
   **    poly-polygons produced and rendered by the polygon node
   *)
   FloatRoi := PolyPolygonBounds(TransformedPoints);
-  if HasStroke then
+  if HasStroke then // TODO : Check for (APathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) ?
   begin
     MaxStrokeExtent := (StrokeWidth * 0.5) * Max(1.0, APathNode.Stroke.MiterLimit);
     GR32.InflateRect(FloatRoi, MaxStrokeExtent, MaxStrokeExtent);
@@ -3249,9 +3254,9 @@ begin
         if (HasStroke) then
         begin
           // Calculate how far beyond the polygon bounding box the stroke will potentially extend
-          StrokeWidth := StrokeWidth * FilterContext.Scale / 2;
+          StrokeWidth := StrokeWidth * FilterContext.Scale * 0.5;
 
-          if (PathNode.Stroke.JoinStyle = jsMiter) then
+          if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
             StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
 
           GR32.InflateRect(SourceBounds, StrokeWidth, StrokeWidth);
@@ -4711,9 +4716,11 @@ begin
             begin
               DashedPts := BuildDashedLine(TransformedPts[i], ScaledDashArray, ScaledOffset, True);
               for j := 0 to High(DashedPts) do
-                StrokePts := StrokePts + BuildPolyPolyLine([DashedPts[j]], False, StrokeWidth, ANode.Stroke.JoinStyle, ANode.Stroke.EndStyle, ANode.Stroke.MiterLimit);
+                StrokePts := StrokePts + BuildPolyPolyLine([DashedPts[j]], False, StrokeWidth, SvgJoinStyleMap[ANode.Stroke.JoinStyle],
+                  ANode.Stroke.EndStyle, ANode.Stroke.MiterLimit);
             end else
-              StrokePts := StrokePts + BuildPolyPolyLine([TransformedPts[i]], True, StrokeWidth, ANode.Stroke.JoinStyle, ANode.Stroke.EndStyle, ANode.Stroke.MiterLimit);
+              StrokePts := StrokePts + BuildPolyPolyLine([TransformedPts[i]], True, StrokeWidth, SvgJoinStyleMap[ANode.Stroke.JoinStyle],
+                ANode.Stroke.EndStyle, ANode.Stroke.MiterLimit);
           end;
 
           if (StrokePts <> nil) then
