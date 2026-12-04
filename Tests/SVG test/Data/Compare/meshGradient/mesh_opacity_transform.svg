@@ -1,0 +1,15 @@
+<svg width="250" height="250" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <meshgradient id="meshTransformed" x="20" y="20" type="bilinear" transform="rotate(15 100 100)">
+      <meshrow>
+        <meshpatch>
+          <stop path="l 160,0" stop-color="#FF0000" stop-opacity="0.8"/>
+          <stop path="l 0,160" stop-color="#0000FF" stop-opacity="0.8"/>
+          <stop path="l -160,0" stop-color="#00FF00" stop-opacity="0.5"/>
+          <stop path="l 0,-160" stop-color="#FF8000" stop-opacity="0.9"/>
+        </meshpatch>
+      </meshrow>
+    </meshgradient>
+  </defs>
+  <path d="M 10 10 H 190 V 190 H 10 Z" fill="url(#meshTransformed)" stroke="#333" stroke-width="2"/>
+</svg>

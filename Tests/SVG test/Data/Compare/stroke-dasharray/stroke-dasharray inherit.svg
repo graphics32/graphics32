@@ -1,0 +1,43 @@
+<svg width="360" height="320" viewBox="0 0 360 320" xmlns="http://www.w3.org/2000/svg" version="1.1" >
+  <!-- Background styling -->
+  <rect width="100%" height="100%" fill="#f9f9f9" />
+
+  <!-- Reusable circle definitions for Row 3 -->
+  <defs>
+    <!-- Even if <defs> has a dasharray, <use> ignores it! -->
+    <g stroke-dasharray="2, 2">
+      <circle id="circle-none" r="35" stroke-dasharray="none" />
+      <circle id="circle-inherit" r="35" stroke-dasharray="inherit" />
+      <circle id="circle-implicit" r="35" />
+    </g>
+  </defs>
+
+  <!-- 1. Direct children inside a <g> with stroke-dasharray -->
+  <g stroke-width="4" fill="none" stroke-dasharray="10, 5">
+    <!-- Red: solid line -->
+    <circle cx="70" cy="60" r="35" stroke="red" stroke-dasharray="none" />
+    <!-- Green: explicit inherit ("10, 5") -->
+    <circle cx="180" cy="60" r="35" stroke="green" stroke-dasharray="inherit" />
+    <!-- Blue: implicit inherit ("10, 5") -->
+    <circle cx="290" cy="60" r="35" stroke="blue" />
+  </g>
+
+  <!-- 2. Nested <g> inside an outer <g> with stroke-dasharray -->
+  <g stroke-width="4" fill="none" stroke-dasharray="10, 5">
+    <g>
+      <circle cx="70" cy="160" r="35" stroke="red" stroke-dasharray="none" />
+      <circle cx="180" cy="160" r="35" stroke="green" stroke-dasharray="inherit" />
+      <circle cx="290" cy="160" r="35" stroke="blue" />
+    </g>
+  </g>
+
+  <!-- 3. <use> elements inheriting from their <use> parent, NOT <defs> -->
+  <g stroke-width="4" fill="none" stroke-dasharray="10, 5">
+    <!-- Red: keeps its own "none" from <defs>, stays solid -->
+    <use href="#circle-none" x="70" y="260" stroke="red" />
+    <!-- Green: "inherit" pulls "10, 5" from THIS <g>, ignoring the "2, 2" in <defs> -->
+    <use href="#circle-inherit" x="180" y="260" stroke="green" />
+    <!-- Blue: implicitly pulls "10, 5" from THIS <g>, ignoring the "2, 2" in <defs> -->
+    <use href="#circle-implicit" x="290" y="260" stroke="blue" />
+  </g>
+</svg>

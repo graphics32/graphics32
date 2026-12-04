@@ -1,0 +1,15 @@
+<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <meshgradient id="meshBicubic" x="20" y="20" type="bicubic">
+      <meshrow>
+        <meshpatch>
+          <stop path="c 40,-20 120,-20 160,0" stop-color="#FF0080"/>
+          <stop path="c 20,40 20,120 0,160" stop-color="#00FFFF"/>
+          <stop path="c -40,20 -120,20 -160,0" stop-color="#8000FF"/>
+          <stop path="c -20,-40 -20,-120 0,-160" stop-color="#FFD700"/>
+        </meshpatch>
+      </meshrow>
+    </meshgradient>
+  </defs>
+  <circle cx="100" cy="100" r="90" fill="url(#meshBicubic)"/>
+</svg>

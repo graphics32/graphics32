@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="300" height="150">
+<g  
+   stroke-linecap="round" 
+   stroke="red" 
+   stroke-width="8">
+   
+   <path d="M20,50 L200, 50" stroke-dasharray="0 10"/>
+   <path d="M20,70 L200, 70" stroke-dasharray="10 0"/>	
+   <path d="M20,90 L200, 90" stroke-dasharray="10 0 10"/>   
+		 
+</g>
+</svg>

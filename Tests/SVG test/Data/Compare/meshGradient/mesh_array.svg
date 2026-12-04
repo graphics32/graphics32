@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   version="1.1"
+   width="300"
+   height="300">
+  <defs>
+    <meshGradient
+       x="30"
+       y="30"
+       id="meshGradient1"
+       gradientUnits="userSpaceOnUse">
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c   10,-10   30, 10   40,  0"  stop-color="red"    />
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"  stop-color="yellow" />
+	  <stop stop-path="c  -10, 10  -30,-10  -40,  0"  stop-color="yellow" />
+	  <stop stop-path="c  -10,-10   10,-30"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10,-10   30, 10   40,  0"                      />
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"  stop-color="red "   />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10,-10   30, 10   40,  0"                      />
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"  stop-color="yellow" />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10,-10   30, 10   40,  0"                      />
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"  stop-color="red"    />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"   />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10,-10   30, 10   40,  0"                      />
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"  stop-color="yellow" />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10,-10   30, 10   40,  0"                      />
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"  stop-color="red"    />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+       </meshRow>
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10  -40,  0"  stop-color="yellow" />
+	  <stop stop-path="c  -10,-10   10,-30"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+       </meshRow>
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10  -40,  0"  stop-color="yellow" />
+	  <stop stop-path="c  -10,-10   10,-30"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+       </meshRow>
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10  -40,  0"  stop-color="yellow" />
+	  <stop stop-path="c  -10,-10   10,-30"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+       </meshRow>
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10  -40,  0"  stop-color="yellow" />
+	  <stop stop-path="c  -10,-10   10,-30"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+       </meshRow>
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10  -40,  0"  stop-color="yellow" />
+	  <stop stop-path="c  -10,-10   10,-30"           stop-color="red"    />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="yellow" />
+	</meshPatch>
+	<meshPatch>
+	  <stop stop-path="c   10, 10  -10, 30    0, 40"                      />
+	  <stop stop-path="c  -10, 10  -30,-10"           stop-color="red"    />
+	</meshPatch>
+       </meshRow>
+     </meshGradient>
+  </defs>
+  <g>
+    <rect
+       width="220"
+       height="220"
+       x="40"
+       y="40"
+       style="fill:url(#meshGradient1); stroke:red" />
+  </g>
+</svg>

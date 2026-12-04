@@ -1,0 +1,21 @@
+<svg width="300" height="150" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <meshgradient id="meshGrid" x="10" y="10" type="bilinear">
+      <meshrow>
+        <meshpatch>
+          <stop path="l 130,0" stop-color="#FF0000"/>
+          <stop path="l 0,130" stop-color="#00FF00"/>
+          <stop path="l -130,0" stop-color="#0000FF"/>
+          <stop path="l 0,-130" stop-color="#FFFF00"/>
+        </meshpatch>
+        <meshpatch>
+          <stop path="l 150,0" stop-color="#00FF00"/>
+          <stop path="l 0,130" stop-color="#00FFFF"/>
+          <stop path="l -150,0" stop-color="#FF00FF"/>
+          <stop path="l 0,-130" stop-color="#0000FF"/>
+        </meshpatch>
+      </meshrow>
+    </meshgradient>
+  </defs>
+  <rect x="0" y="0" width="300" height="150" fill="url(#meshGrid)"/>
+</svg>

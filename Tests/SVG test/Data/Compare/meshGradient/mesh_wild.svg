@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   version="1.1"
+   width="300"
+   height="300">
+  <defs>
+    <meshGradient
+       x="50"
+       y="130"
+       id="meshGradient1"
+       gradientUnits="userSpaceOnUse">
+      <meshRow>
+	<meshPatch>
+	  <stop stop-path="c  150,  0   300,-100   120,-100"  stop-color="red"    />
+	  <stop stop-path="c    0,100    40, 200    40, 220"  stop-color="yellow" />
+	  <stop stop-path="c  -250,-100  50,  60  -160,   0"  stop-color="orange" />
+	  <stop stop-path="c  -20,-80    20, -40"             stop-color="green " />
+	</meshPatch>
+       </meshRow>
+     </meshGradient>
+  </defs>
+  <g>
+    <rect
+       width="280"
+       height="280"
+       x="10"
+       y="10"
+       style="fill:url(#meshGradient1); stroke:red" />
+  </g>
+</svg>

@@ -1,0 +1,15 @@
+<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <meshgradient id="meshBilinear" x="10" y="10" type="bilinear">
+      <meshrow>
+        <meshpatch>
+          <stop path="l 180,0" stop-color="#FF0000"/>
+          <stop path="l 0,180" stop-color="#00FF00"/>
+          <stop path="l -180,0" stop-color="#0000FF"/>
+          <stop path="l 0,-180" stop-color="#FFFF00"/>
+        </meshpatch>
+      </meshrow>
+    </meshgradient>
+  </defs>
+  <rect x="0" y="0" width="200" height="200" fill="url(#meshBilinear)"/>
+</svg>

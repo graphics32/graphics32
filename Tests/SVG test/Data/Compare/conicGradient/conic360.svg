@@ -1,0 +1,12 @@
+<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <conicGradient id="conic1" cx="50%" cy="50%" angle="0deg">
+      <stop offset="0.0" stop-color="#FF0000" />
+      <stop offset="0.33" stop-color="#00FF00" />
+      <stop offset="0.67" stop-color="#0000FF" />
+      <stop offset="1.0" stop-color="#FF0000" />
+    </conicGradient>
+  </defs>
+  
+  <circle cx="100" cy="100" r="90" fill="url(#conic1)" stroke="#333333" stroke-width="2"/>
+</svg>

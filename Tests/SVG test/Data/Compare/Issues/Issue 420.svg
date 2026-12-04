@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+   width="800" height="600"
+   viewBox="0 0 800 600">
+
+  <rect
+    fill="#dfc"
+    x="0" y="0"
+    width="800"
+    height="600"/>
+
+  <defs>
+    <symbol id="s1"
+	  viewBox="0 0 100 100"
+	  transform="rotate(45)">
+      <rect
+	     stroke="black"
+	     stroke-width="10"
+	     x="0" y="0"
+	     width="100%"
+	     height="100%" />
+    </symbol>
+
+	<symbol id="sClip"
+	  viewBox="0 0 100 100"
+	  transform="rotate(45)">
+      <polygon
+	     stroke="black"
+	     stroke-width="10"
+	     points="0,0 100,50 0,100 -100,50"/>
+    </symbol>
+
+    <symbol id="full"
+	  viewBox="0 0 100 100"
+	  preserveAspectRatio="none">
+      <rect
+	     stroke="black"
+	     stroke-width="10"
+	     x="0" y="0"
+	     width="100%"
+	     height="100%" />
+    </symbol>
+  </defs>
+
+  <use href="#s1"
+       fill="green"
+       x="400" y="10"
+       width="200"
+       height="200" />
+
+  <use href="#sClip"
+       fill="yellow"
+       x="150" y="100"
+       width="100"
+       height="100" />
+
+  <g fill="red" >
+	  <use href="#full"
+		   x="0"   y="400"
+		   width="50%"
+		   height="100" />
+
+	  <use href="#full"
+		   x="50%"   y="400"
+		   width="50%"
+		   height="100" />
+  </g>
+</svg>

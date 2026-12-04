@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800" fill="none"
+ stroke-linecap="round" stroke-linejoin="round">
+ <g stroke-width="8">
+    <rect 
+      stroke="red"
+      x="215" y="-20"  
+      width="70" 
+      height="40"
+      style="transform:rotate(45deg);" />
+
+    <rect 
+      stroke="blue"
+      x="210" y="-40"  
+      width="80" 
+      height="80"
+      style="transform:rotate(0.7853rad);" />   
+
+    <rect 
+      stroke="black"
+      x="205" y="-60"  
+      width="90" 
+      height="120"
+      style="transform:rotate(50grad);" /> 
+ 
+    <rect 
+      stroke="fuchsia"
+      x="200" y="-80"  
+      width="100" 
+      height="160" 
+      style="transform:rotate(0.125turn);" /> 
+ </g>
+</svg>

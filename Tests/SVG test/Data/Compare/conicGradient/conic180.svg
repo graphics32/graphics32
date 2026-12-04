@@ -1,0 +1,10 @@
+<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <sweepGradient id="sweepHalf" cx="50%" cy="50%" start-angle="0deg" end-angle="180deg" spreadMethod="pad">
+      <stop offset="0" stop-color="#9C27B0"/>
+      <stop offset="1" stop-color="#E91E63"/>
+    </sweepGradient>
+  </defs>
+
+  <circle cx="100" cy="100" r="80" fill="url(#sweepHalf)"/>
+</svg>

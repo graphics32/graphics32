@@ -1,0 +1,11 @@
+<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <conicalGradient id="conicRotated" cx="100" cy="100" angle="45deg" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF5722"/>
+      <stop offset="0.5" stop-color="#FFEB3B"/>
+      <stop offset="1" stop-color="#00BCD4"/>
+    </conicalGradient>
+  </defs>
+
+  <rect x="20" y="20" width="160" height="160" rx="20" fill="url(#conicRotated)"/>
+</svg>
