@@ -383,7 +383,7 @@ begin
 
   ux := dpx / rx;
   uy := dpy / ry;
-  uLength := GR32_Math.FastSqrt(ux * ux + uy * uy);
+  uLength := GR32_Math.Hypot(ux, uy);
   if (uLength > 1.0) then
   begin
     rx := rx * uLength;
@@ -880,10 +880,10 @@ begin
   Fx := LineEdge.Origin.X - CircleEdge.Center.X;
   Fy := LineEdge.Origin.Y - CircleEdge.Center.Y;
   B := Fx * LineEdge.Direction.X + Fy * LineEdge.Direction.Y;
-  C0 := Fx * Fx + Fy * Fy - Double(CircleEdge.Radius) * Double(CircleEdge.Radius);
+  C0 := Fx * Fx + Fy * Fy - CircleEdge.Radius * CircleEdge.Radius;
   Disc := B * B - C0;
 
-  if (Disc < -1e-4 * Max(1.0, Double(CircleEdge.Radius))) then
+  if (Disc < -1e-4 * Max(1.0, CircleEdge.Radius)) then
     Exit(False);
 
   if (Disc <= 0.0) then
@@ -934,9 +934,9 @@ begin
   APosAngle1 := 0.0;
   APosAngle2 := 0.0;
 
-  Dx := Double(AEdge2.Center.X) - Double(AEdge1.Center.X);
-  Dy := Double(AEdge2.Center.Y) - Double(AEdge1.Center.Y);
-  Dist := Sqrt(Dx * Dx + Dy * Dy);
+  Dx := AEdge2.Center.X - AEdge1.Center.X;
+  Dy := AEdge2.Center.Y - AEdge1.Center.Y;
+  Dist := GR32_Math.Hypot(Dx, Dy);
 
   R1 := AEdge1.Radius;
   R2 := AEdge2.Radius;
@@ -954,8 +954,8 @@ begin
 
   Ex := Dx / Dist;
   Ey := Dy / Dist;
-  Pmx := Double(AEdge1.Center.X) + A * Ex;
-  Pmy := Double(AEdge1.Center.Y) + A * Ey;
+  Pmx := AEdge1.Center.X + A * Ex;
+  Pmy := AEdge1.Center.Y + A * Ey;
 
   if Hc <= 1e-7 then
   begin
@@ -1020,12 +1020,12 @@ begin
   if (not AEdge1.IsCurved) or (not AEdge2.IsCurved) or AEdge1.IsInverted or AEdge2.IsInverted then
     Exit(False);
 
-  Ax := Double(AEdge2.Origin.X) - Double(AEdge1.Origin.X);
-  Ay := Double(AEdge2.Origin.Y) - Double(AEdge1.Origin.Y);
-  Bx := Double(AEdge2.SignedRadius) * AEdge2.OuterNormal.X -
-        Double(AEdge1.SignedRadius) * AEdge1.OuterNormal.X;
-  By := Double(AEdge2.SignedRadius) * AEdge2.OuterNormal.Y -
-        Double(AEdge1.SignedRadius) * AEdge1.OuterNormal.Y;
+  Ax := AEdge2.Origin.X - AEdge1.Origin.X;
+  Ay := AEdge2.Origin.Y - AEdge1.Origin.Y;
+  Bx := AEdge2.SignedRadius * AEdge2.OuterNormal.X -
+        AEdge1.SignedRadius * AEdge1.OuterNormal.X;
+  By := AEdge2.SignedRadius * AEdge2.OuterNormal.Y -
+        AEdge1.SignedRadius * AEdge1.OuterNormal.Y;
 
   A := Ax * Ax + Ay * Ay;
   OneOver2A := 1 / (2.0 * A);
@@ -1039,9 +1039,9 @@ begin
   for TargetIdx := 0 to 1 do
   begin
     if (TargetIdx = 0) then
-      CTarget := Double(AEdge1.Radius) + Double(AEdge2.Radius)
+      CTarget := AEdge1.Radius + AEdge2.Radius
     else
-      CTarget := Abs(Double(AEdge1.Radius) - Double(AEdge2.Radius));
+      CTarget := Abs(AEdge1.Radius - AEdge2.Radius);
 
     C := BSq - CTarget * CTarget;
     RootCount := 0;
@@ -1070,8 +1070,8 @@ begin
       if (S <= 1e-4) or (S >= 1.0 - 1e-7) then
         continue;
 
-      R1 := Double(AEdge1.SignedRadius) / S;
-      R2 := Double(AEdge2.SignedRadius) / S;
+      R1 := AEdge1.SignedRadius / S;
+      R2 := AEdge2.SignedRadius / S;
       if (Abs(R1) > cMaxOffsetRadius) or (Abs(R2) > cMaxOffsetRadius) then
         continue;
 
@@ -1089,26 +1089,24 @@ begin
       CandE2.Center.Y := CandE2.Origin.Y + R2 * CandE2.OuterNormal.Y;
       CandE2.SweepSign := ComputeSweepSign(CandE2.Center, CandE2.Origin, CandE2.Direction);
 
-      Dx := Double(CandE2.Center.X) - Double(CandE1.Center.X);
-      Dy := Double(CandE2.Center.Y) - Double(CandE1.Center.Y);
-      Dist := Sqrt(Dx * Dx + Dy * Dy);
+      Dx := CandE2.Center.X - CandE1.Center.X;
+      Dy := CandE2.Center.Y - CandE1.Center.Y;
+      Dist := GR32_Math.Hypot(Dx, Dy);
       if (Dist <= 1e-7) then
         continue;
 
       Ux := Dx / Dist;
       Uy := Dy / Dist;
 
-      PPlus.X := Double(CandE1.Center.X) + Double(CandE1.Radius) * Ux;
-      PPlus.Y := Double(CandE1.Center.Y) + Double(CandE1.Radius) * Uy;
-      PMinus.X := Double(CandE1.Center.X) - Double(CandE1.Radius) * Ux;
-      PMinus.Y := Double(CandE1.Center.Y) - Double(CandE1.Radius) * Uy;
+      PPlus.X := CandE1.Center.X + CandE1.Radius * Ux;
+      PPlus.Y := CandE1.Center.Y + CandE1.Radius * Uy;
+      PMinus.X := CandE1.Center.X - CandE1.Radius * Ux;
+      PMinus.Y := CandE1.Center.Y - CandE1.Radius * Uy;
 
-      ErrPlus := Abs(Sqrt(Sqr(Double(PPlus.X) - CandE2.Center.X) +
-                          Sqr(Double(PPlus.Y) - CandE2.Center.Y)) - CandE2.Radius);
-      ErrMinus := Abs(Sqrt(Sqr(Double(PMinus.X) - CandE2.Center.X) +
-                           Sqr(Double(PMinus.Y) - CandE2.Center.Y)) - CandE2.Radius);
+      ErrPlus := Abs(GR32_Math.Hypot(PPlus.X - CandE2.Center.X, PPlus.Y - CandE2.Center.Y) - CandE2.Radius);
+      ErrMinus := Abs(GR32_Math.Hypot(PMinus.X - CandE2.Center.X, PMinus.Y - CandE2.Center.Y) - CandE2.Radius);
 
-      MaxErr := Max(1e-2, 1e-3 * Max(Double(CandE1.Radius), Double(CandE2.Radius)));
+      MaxErr := Max(1e-2, 1e-3 * Max(CandE1.Radius, CandE2.Radius));
       if (ErrPlus <= ErrMinus) then
       begin
         if (ErrPlus > MaxErr) then
@@ -1180,8 +1178,8 @@ begin
     Exit(False);
 
   Rf := FixedEdge.Radius;
-  Vx := Double(AdjEdge.Origin.X) - Double(FixedEdge.Center.X);
-  Vy := Double(AdjEdge.Origin.Y) - Double(FixedEdge.Center.Y);
+  Vx := AdjEdge.Origin.X - FixedEdge.Center.X;
+  Vy := AdjEdge.Origin.Y - FixedEdge.Center.Y;
   VSq := Vx * Vx + Vy * Vy;
   VN := Vx * AdjEdge.OuterNormal.X + Vy * AdjEdge.OuterNormal.Y;
   Numerator := Rf * Rf - VSq;
@@ -1211,9 +1209,9 @@ begin
     CandAdjEdge.Center.Y := CandAdjEdge.Origin.Y + R * CandAdjEdge.OuterNormal.Y;
     CandAdjEdge.SweepSign := ComputeSweepSign(CandAdjEdge.Center, CandAdjEdge.Origin, CandAdjEdge.Direction);
 
-    Dx := Double(CandAdjEdge.Center.X) - Double(FixedEdge.Center.X);
-    Dy := Double(CandAdjEdge.Center.Y) - Double(FixedEdge.Center.Y);
-    Dist := Sqrt(Dx * Dx + Dy * Dy);
+    Dx := CandAdjEdge.Center.X - FixedEdge.Center.X;
+    Dy := CandAdjEdge.Center.Y - FixedEdge.Center.Y;
+    Dist := GR32_Math.Hypot(Dx, Dy);
     if (Dist <= 1e-7) then
       continue;
 
@@ -1221,17 +1219,15 @@ begin
     Uy := Dy / Dist;
 
     // Pick whichever point on the line of centers lies on both tangent circles
-    PPlus.X := Double(FixedEdge.Center.X) + Rf * Ux;
-    PPlus.Y := Double(FixedEdge.Center.Y) + Rf * Uy;
-    PMinus.X := Double(FixedEdge.Center.X) - Rf * Ux;
-    PMinus.Y := Double(FixedEdge.Center.Y) - Rf * Uy;
+    PPlus.X := FixedEdge.Center.X + Rf * Ux;
+    PPlus.Y := FixedEdge.Center.Y + Rf * Uy;
+    PMinus.X := FixedEdge.Center.X - Rf * Ux;
+    PMinus.Y := FixedEdge.Center.Y - Rf * Uy;
 
-    ErrPlus := Abs(Sqrt(Sqr(Double(PPlus.X) - CandAdjEdge.Center.X) +
-                        Sqr(Double(PPlus.Y) - CandAdjEdge.Center.Y)) - CandAdjEdge.Radius);
-    ErrMinus := Abs(Sqrt(Sqr(Double(PMinus.X) - CandAdjEdge.Center.X) +
-                         Sqr(Double(PMinus.Y) - CandAdjEdge.Center.Y)) - CandAdjEdge.Radius);
+    ErrPlus := Abs(GR32_Math.Hypot(PPlus.X - CandAdjEdge.Center.X, PPlus.Y - CandAdjEdge.Center.Y) - CandAdjEdge.Radius);
+    ErrMinus := Abs(GR32_Math.Hypot(PMinus.X - CandAdjEdge.Center.X, PMinus.Y - CandAdjEdge.Center.Y) - CandAdjEdge.Radius);
 
-    MaxErr := Max(1e-2, 1e-3 * Max(Rf, Double(CandAdjEdge.Radius)));
+    MaxErr := Max(1e-2, 1e-3 * Max(Rf, CandAdjEdge.Radius));
     if (ErrPlus <= ErrMinus) then
     begin
       if (ErrPlus > MaxErr) then
@@ -1258,7 +1254,7 @@ begin
     begin
       // Prefer the solution with the smallest curvature change from the original arc
       if AdjEdge.IsCurved and (not AdjEdge.IsInverted) and (Abs(AdjEdge.SignedRadius) > cEpsilon) then
-        Score := Abs((1.0 / R) - (1.0 / Double(AdjEdge.SignedRadius)))
+        Score := Abs((1.0 / R) - (1.0 / AdjEdge.SignedRadius)) // TODO : possible precision problem here. Consider promoting SignedRadius to Double
       else
         Score := TotalLen;
 
@@ -1314,10 +1310,10 @@ begin
     FixedEdge := AEdge1;
   end;
 
-  DotN := Double(AdjEdge.OuterNormal.X) * FixedEdge.OuterNormal.X +
-          Double(AdjEdge.OuterNormal.Y) * FixedEdge.OuterNormal.Y;
-  DistQ := (Double(AdjEdge.Origin.X) - FixedEdge.Origin.X) * FixedEdge.OuterNormal.X +
-           (Double(AdjEdge.Origin.Y) - FixedEdge.Origin.Y) * FixedEdge.OuterNormal.Y;
+  DotN := AdjEdge.OuterNormal.X * FixedEdge.OuterNormal.X +
+          AdjEdge.OuterNormal.Y * FixedEdge.OuterNormal.Y;
+  DistQ := (AdjEdge.Origin.X - FixedEdge.Origin.X) * FixedEdge.OuterNormal.X +
+           (AdjEdge.Origin.Y - FixedEdge.Origin.Y) * FixedEdge.OuterNormal.Y;
 
   BestScore := 1e30;
   for SignIdx := 0 to 1 do
@@ -1345,8 +1341,8 @@ begin
     CandAdjEdge.SweepSign := ComputeSweepSign(CandAdjEdge.Center, CandAdjEdge.Origin, CandAdjEdge.Direction);
 
     // Project circle center onto the fixed line to find the exact tangent point
-    Tf := (Double(CandAdjEdge.Center.X) - FixedEdge.Origin.X) * FixedEdge.Direction.X +
-          (Double(CandAdjEdge.Center.Y) - FixedEdge.Origin.Y) * FixedEdge.Direction.Y;
+    Tf := (CandAdjEdge.Center.X - FixedEdge.Origin.X) * FixedEdge.Direction.X +
+          (CandAdjEdge.Center.Y - FixedEdge.Origin.Y) * FixedEdge.Direction.Y;
     CandPt.X := FixedEdge.Origin.X + Tf * FixedEdge.Direction.X;
     CandPt.Y := FixedEdge.Origin.Y + Tf * FixedEdge.Direction.Y;
 
@@ -1363,7 +1359,7 @@ begin
     if EvaluateCandidate(TestE1, TestE2, ABevelNormal, AHalfWidth, CandPt, Ang1, Ang2, TotalLen) then
     begin
       if AdjEdge.IsCurved and (not AdjEdge.IsInverted) and (Abs(AdjEdge.SignedRadius) > cEpsilon) then
-        Score := Abs((1.0 / R) - (1.0 / Double(AdjEdge.SignedRadius)))
+        Score := Abs((1.0 / R) - (1.0 / AdjEdge.SignedRadius)) // TODO : Precision problem?
       else
         Score := TotalLen;
 
@@ -1401,14 +1397,14 @@ begin
 
   if not AEdge.IsCurved then
   begin
-    Denom := Double(AEdge.Direction.X) * AClipNormal.X +
-             Double(AEdge.Direction.Y) * AClipNormal.Y;
+    Denom := AEdge.Direction.X * AClipNormal.X +
+             AEdge.Direction.Y * AClipNormal.Y;
     if (Abs(Denom) <= 1e-9) then
       Exit(False);
 
     Numer := AClipDist -
-      ((Double(AEdge.Origin.X) - AVertex.X) * AClipNormal.X +
-       (Double(AEdge.Origin.Y) - AVertex.Y) * AClipNormal.Y);
+      ((AEdge.Origin.X - AVertex.X) * AClipNormal.X +
+       (AEdge.Origin.Y - AVertex.Y) * AClipNormal.Y);
     T := Numer / Denom;
     if (T < -cEpsilon) then
       Exit(False);
@@ -1422,14 +1418,14 @@ begin
 
   // Circular arc intersection with the clipping line
   Dc := AClipDist -
-    ((Double(AEdge.Center.X) - AVertex.X) * AClipNormal.X +
-     (Double(AEdge.Center.Y) - AVertex.Y) * AClipNormal.Y);
+    ((AEdge.Center.X - AVertex.X) * AClipNormal.X +
+     (AEdge.Center.Y - AVertex.Y) * AClipNormal.Y);
   R := AEdge.Radius;
   if (Abs(Dc) > R + 1e-4 * Max(1.0, R)) then
     Exit(False);
 
-  Mx := Double(AEdge.Center.X) + Dc * AClipNormal.X;
-  My := Double(AEdge.Center.Y) + Dc * AClipNormal.Y;
+  Mx := AEdge.Center.X + Dc * AClipNormal.X;
+  My := AEdge.Center.Y + Dc * AClipNormal.Y;
   S := Sqrt(Max(0.0, R * R - Dc * Dc));
   Lx := -AClipNormal.Y;
   Ly := AClipNormal.X;
@@ -1490,10 +1486,10 @@ begin
   HalfWidth := AStrokeWidth * 0.5;
   EffectiveMiterLimit := Max(1.0, AMiterLimit);
 
-  CrossVal := Double(AInEndpoint.Tangent.X) * AOutEndpoint.Tangent.Y -
-              Double(AInEndpoint.Tangent.Y) * AOutEndpoint.Tangent.X;
-  DotVal := Double(AInEndpoint.Tangent.X) * AOutEndpoint.Tangent.X +
-            Double(AInEndpoint.Tangent.Y) * AOutEndpoint.Tangent.Y;
+  CrossVal := AInEndpoint.Tangent.X * AOutEndpoint.Tangent.Y -
+              AInEndpoint.Tangent.Y * AOutEndpoint.Tangent.X;
+  DotVal := AInEndpoint.Tangent.X * AOutEndpoint.Tangent.X +
+            AInEndpoint.Tangent.Y * AOutEndpoint.Tangent.Y;
 
   if (Abs(CrossVal) <= cEpsilon) then
   begin
@@ -1875,8 +1871,7 @@ begin
   for k := 0 to TotalPts - 1 do
   begin
     n := (k + 1) mod TotalPts;
-    SignedArea := SignedArea +
-      (Double(Result[k].X) * Double(Result[n].Y) - Double(Result[k].Y) * Double(Result[n].X));
+    SignedArea := SignedArea + (Result[k].X * Result[n].Y - Result[k].Y * Result[n].X);
   end;
 
   if (SignedArea < 0.0) then

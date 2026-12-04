@@ -1754,7 +1754,7 @@ begin
       if AUseContextPaint and FPaintContext.Active then
       begin
         // 1. Compute context element's world bounds adjusted for any nested offscreen ROI shift
-        OffscreenOffset := FPaintContext.ContextOffscreenOffset - FOffscreenOffset;
+        OffscreenOffset := FloatPoint(FPaintContext.ContextOffscreenOffset - FOffscreenOffset);
         Bounds := FPaintContext.TransformedContextBounds;
         GR32.OffsetRect(Bounds, OffscreenOffset.X, OffscreenOffset.Y);
 
