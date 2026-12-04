@@ -205,7 +205,8 @@ type
 
   TSvgRenderer = class(TObject)
   private const
-    // Temporary TSvgJoinStyle->TJoinStyle map
+    // Maps TSvgJoinStyle to GR32 TJoinStyle for polyline-based stroking
+    // (sjsArcs on <path> elements is handled separately via BuildArcsStrokePolygons)
     SvgJoinStyleMap: array[TSvgJoinStyle] of TJoinStyle = (jsMiter, jsBevel, jsRound, jsMiter);
   private const
     cMaxFilterDimension = 1024;
@@ -1933,19 +1934,36 @@ begin
       ScaledOffset := -APathNode.GetSizePx(APathNode.Stroke.DashOffset, FViewportRect) * DashScale;
     end;
 
-    for i := 0 to High(TransformedPoints) do
+    if (APathNode.Stroke.JoinStyle = sjsArcs) and
+       (APathNode.ShapeKind = skPath) and
+       (APathNode.PathCommands.Count > 0) then
     begin
-      Closed := (PolyClosed <> nil) and (i <= High(PolyClosed)) and (PolyClosed[i]);
-
-      if (ScaledDashArray <> nil) then
+      StrokePoints := BuildArcsStrokePolygons(
+        APathNode.PathCommands,
+        FTransformation,
+        TransformedPoints,
+        PolyClosed,
+        StrokeWidth,
+        APathNode.Stroke.EndStyle,
+        APathNode.Stroke.MiterLimit,
+        ScaledDashArray,
+        ScaledOffset);
+    end else
+    begin
+      for i := 0 to High(TransformedPoints) do
       begin
-        Points := BuildDashedLine(TransformedPoints[i], ScaledDashArray, ScaledOffset, Closed);
-        for j := 0 to High(Points) do
-          StrokePoints := StrokePoints + BuildPolyPolyLine([Points[j]], False, StrokeWidth, SvgJoinStyleMap[APathNode.Stroke.JoinStyle],
+        Closed := (PolyClosed <> nil) and (i <= High(PolyClosed)) and (PolyClosed[i]);
+
+        if (ScaledDashArray <> nil) then
+        begin
+          Points := BuildDashedLine(TransformedPoints[i], ScaledDashArray, ScaledOffset, Closed);
+          for j := 0 to High(Points) do
+            StrokePoints := StrokePoints + BuildPolyPolyLine([Points[j]], False, StrokeWidth, SvgJoinStyleMap[APathNode.Stroke.JoinStyle],
+              APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
+        end else
+          StrokePoints := StrokePoints + BuildPolyPolyLine([TransformedPoints[i]], Closed, StrokeWidth, SvgJoinStyleMap[APathNode.Stroke.JoinStyle],
             APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
-      end else
-        StrokePoints := StrokePoints + BuildPolyPolyLine([TransformedPoints[i]], Closed, StrokeWidth, SvgJoinStyleMap[APathNode.Stroke.JoinStyle],
-          APathNode.Stroke.EndStyle, APathNode.Stroke.MiterLimit);
+      end;
     end;
   end;
 
