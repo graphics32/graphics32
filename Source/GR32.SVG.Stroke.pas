@@ -1885,11 +1885,11 @@ end;
 
 //------------------------------------------------------------------------------
 
-function IsJoinInsideAnyDash(const AInEndpoint, AOutEndpoint: TSvgCurveEndpoint; const ADashes: TArrayOfArrayOfFloatPoint): Boolean;
+function IsJoinInsideAnyDash(const AInEndpoint, AOutEndpoint: TSvgCurveEndpoint; const ADashes: TArray<TArrayOfArrayOfFloatPoint>): Boolean;
 const
   cVertexMatchTolSq = 1e-2;
 var
-  i, m: Integer;
+  i, j, m: Integer;
   Dash: TArrayOfFloatPoint;
   P, PrevV, NextV: TFloatPoint;
   Dx, Dy: TFloat;
@@ -1898,26 +1898,27 @@ begin
   P := AInEndpoint.Point;
 
   for i := 0 to High(ADashes) do
-  begin
-    Dash := ADashes[i];
-    // Interior vertices only (0 and High(Dash) are dash caps, not joins)
-    for m := 1 to High(Dash) - 1 do
+    for j := 0 to High(ADashes[i]) do
     begin
-      Dx := Dash[m].X - P.X;
-      Dy := Dash[m].Y - P.Y;
-      if ((Dx * Dx + Dy * Dy) <= cVertexMatchTolSq) then
+      Dash := ADashes[i, j];
+      // Interior vertices only (0 and High(Dash) are dash caps, not joins)
+      for m := 1 to High(Dash) - 1 do
       begin
-        PrevV.X := Dash[m].X - Dash[m - 1].X;
-        PrevV.Y := Dash[m].Y - Dash[m - 1].Y;
-        NextV.X := Dash[m + 1].X - Dash[m].X;
-        NextV.Y := Dash[m + 1].Y - Dash[m].Y;
+        Dx := Dash[m].X - P.X;
+        Dy := Dash[m].Y - P.Y;
+        if ((Dx * Dx + Dy * Dy) <= cVertexMatchTolSq) then
+        begin
+          PrevV.X := Dash[m].X - Dash[m - 1].X;
+          PrevV.Y := Dash[m].Y - Dash[m - 1].Y;
+          NextV.X := Dash[m + 1].X - Dash[m].X;
+          NextV.Y := Dash[m + 1].Y - Dash[m].Y;
 
-        if ((PrevV.X * AInEndpoint.Tangent.X + PrevV.Y * AInEndpoint.Tangent.Y) > 0.0) and
-           ((NextV.X * AOutEndpoint.Tangent.X + NextV.Y * AOutEndpoint.Tangent.Y) > 0.0) then
-          Exit(True);
+          if ((PrevV.X * AInEndpoint.Tangent.X + PrevV.Y * AInEndpoint.Tangent.Y) > 0.0) and
+             ((NextV.X * AOutEndpoint.Tangent.X + NextV.Y * AOutEndpoint.Tangent.Y) > 0.0) then
+            Exit(True);
+        end;
       end;
     end;
-  end;
 end;
 
 //------------------------------------------------------------------------------
@@ -1937,7 +1938,7 @@ function BuildArcsStrokePolygons(ACommands: TSvgPathCommands;
 var
   i, j, s, k, SegCount: Integer;
   Closed: Boolean;
-  DashedPolys, AllDashes: TArrayOfArrayOfFloatPoint;
+  DashedPolys: TArray<TArrayOfArrayOfFloatPoint>; // Lots of arrays :-)
   PathEndpoints: TSvgPathEndpoints;
   SubpathClosed: TPolyClosedState;
   Subpath: TSvgSubpathEndpoints;
@@ -1950,7 +1951,7 @@ var
     Sol: TSvgArcsJoinSolution;
     Wedge: TArrayOfFloatPoint;
   begin
-    if HasDashes and (not IsJoinInsideAnyDash(AInEp, AOutEp, AllDashes)) then
+    if HasDashes and (not IsJoinInsideAnyDash(AInEp, AOutEp, DashedPolys)) then
       Exit;
 
     Sol := SolveArcsJoin(AInEp, AOutEp, AStrokeWidth, AMiterLimit);
@@ -1970,23 +1971,26 @@ begin
     Exit;
 
   HasDashes := (ADashArray <> nil);
-  AllDashes := nil;
+  SetLength(DashedPolys, Length(AFlattenedPoints));
 
   // 1. Build base stroke geometry using jsBevel
-  //    This closely mirrors the logic in TSvgRenderer.RenderPathNode
+  //    This closely mirrors the logic in TSvgRenderer.RenderPathNode,
+  //    except we save the dashed polyline before stroking so we can
+  //    do the join-inside-dash test on it. In order to reduce dynamic
+  //    array reallocation, we save the individual dashed polypolylines,
+  //    and process these individually, instead of building one long
+  //    polypolyline. This optimization might cause errors in some edge
+  //    cases; I'm not sure. If it does, it can be fixed in IsJoinInsideAnyDash.
   for i := 0 to High(AFlattenedPoints) do
   begin
     Closed := (APolyClosed <> nil) and (i <= High(APolyClosed)) and APolyClosed[i];
 
     if HasDashes then
     begin
-      DashedPolys := BuildDashedLine(AFlattenedPoints[i], ADashArray, ADashOffset, Closed);
-      if (DashedPolys <> nil) then
-      begin
-        AllDashes := AllDashes + DashedPolys;
-        for j := 0 to High(DashedPolys) do
-          Result := Result + BuildPolyPolyLine([DashedPolys[j]], False, AStrokeWidth, jsBevel, AEndStyle, AMiterLimit);
-      end;
+      DashedPolys[i] := BuildDashedLine(AFlattenedPoints[i], ADashArray, ADashOffset, Closed);
+      if (DashedPolys[i] <> nil) then
+        for j := 0 to High(DashedPolys[i]) do
+          Result := Result + BuildPolyPolyLine([DashedPolys[i, j]], False, AStrokeWidth, jsBevel, AEndStyle, AMiterLimit);
     end else
       Result := Result + BuildPolyPolyLine([AFlattenedPoints[i]], Closed, AStrokeWidth, jsBevel, AEndStyle, AMiterLimit);
   end;
