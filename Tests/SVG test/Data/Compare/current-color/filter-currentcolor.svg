@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="240" viewBox="0 0 420 240" color="teal">
+  <defs>
+    <!-- 1. feFlood: <feFlood> declares its own 'color' attribute -->
+    <filter id="FloodOwnColor" x="0%" y="0%" width="100%" height="100%">
+      <feFlood color="crimson" flood-color="currentColor" flood-opacity="1"/>
+    </filter>
+
+    <!-- 2. feFlood: inherits 'color' from <filter> (forestgreen),
+            ignoring 'color="magenta"' on the filtered <rect> -->
+    <filter id="FloodFilterColor" color="forestgreen" x="0%" y="0%" width="100%" height="100%">
+      <feFlood flood-color="currentColor" flood-opacity="1"/>
+    </filter>
+
+    <!-- 3. feFlood: inherits 'color' from root <svg color="teal"> -->
+    <filter id="FloodRootColor" x="0%" y="0%" width="100%" height="100%">
+      <feFlood flood-color="currentColor" flood-opacity="1"/>
+    </filter>
+
+    <!-- 4. feDropShadow: <feDropShadow> declares 'color="dodgerblue"' -->
+    <filter id="DropShadowCurrentColor" x="-20%" y="-20%" width="150%" height="150%">
+      <feDropShadow dx="8" dy="8" stdDeviation="3" color="dodgerblue" flood-color="currentColor"/>
+    </filter>
+
+    <!-- 5. feDiffuseLighting: lighting-color="currentColor" inherited from <filter color="gold"> -->
+    <filter id="DiffuseLightingCurrentColor" color="gold" x="0%" y="0%" width="100%" height="100%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="4" result="blur"/>
+      <feDiffuseLighting in="blur" surfaceScale="5" diffuseConstant="1.2" lighting-color="currentColor">
+        <feDistantLight azimuth="45" elevation="55"/>
+      </feDiffuseLighting>
+      <feComposite in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- 6. feSpecularLighting: lighting-color="currentColor" declared directly on <feSpecularLighting> -->
+    <filter id="SpecularLightingCurrentColor" x="0%" y="0%" width="100%" height="100%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="blur"/>
+      <feSpecularLighting in="blur" surfaceScale="5" specularConstant="1.5" specularExponent="20"
+                          color="deeppink" lighting-color="currentColor">
+        <fePointLight x="330" y="135" z="60"/>
+      </feSpecularLighting>
+      <feComposite in2="SourceAlpha" operator="in"/>
+    </filter>
+  </defs>
+
+  <!-- Row 1: feFlood tests -->
+  <!-- Box 1: Solid crimson -->
+  <rect x="20" y="20" width="110" height="75" filter="url(#FloodOwnColor)"/>
+
+  <!-- Box 2: Solid forestgreen (must NOT be magenta) -->
+  <rect x="155" y="20" width="110" height="75" color="magenta" filter="url(#FloodFilterColor)"/>
+
+  <!-- Box 3: Solid teal (from root <svg>) -->
+  <rect x="290" y="20" width="110" height="75" filter="url(#FloodRootColor)"/>
+
+  <!-- Row 2: feDropShadow & Lighting tests -->
+  <!-- Box 4: Dark slate rect with a dodgerblue drop shadow -->
+  <rect x="20" y="125" width="100" height="70" fill="#333" filter="url(#DropShadowCurrentColor)"/>
+
+  <!-- Circle 5: Gold 3D-lit sphere (feDiffuseLighting) -->
+  <circle cx="210" cy="160" r="40" fill="black" filter="url(#DiffuseLightingCurrentColor)"/>
+
+  <!-- Circle 6: Deeppink specular highlight on dark sphere (feSpecularLighting) -->
+  <g>
+    <circle cx="345" cy="160" r="40" fill="#222"/>
+    <circle cx="345" cy="160" r="40" fill="black" filter="url(#SpecularLightingCurrentColor)"/>
+  </g>
+</svg>

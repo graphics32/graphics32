@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="320" viewBox="0 0 520 320">
+  <style type="text/css"><![CDATA[
+    .nss {
+      vector-effect: non-scaling-stroke;
+    }
+  ]]></style>
+
+  <!-- Outer reference frame (1px black border) -->
+  <rect x="1" y="1" width="518" height="318" fill="none" stroke="#ccc"/>
+
+  <!-- 1. Non-uniform scale(9, 1):
+       - Left (crimson): normal scaling stroke -> stretched into a 45px wide bar
+       - Middle (dodgerblue): vector-effect="non-scaling-stroke" -> stays crisp 5px wide
+       - Right (crimson): vector-effect="none" -> stretched into a 45px wide bar -->
+  <g transform="translate(20, 20) scale(9, 1)">
+    <line x1="4" y1="0" x2="4" y2="120" stroke="crimson" stroke-width="5"/>
+    <line x1="12" y1="0" x2="12" y2="120" stroke="dodgerblue" stroke-width="5"
+          vector-effect="non-scaling-stroke"/>
+    <line x1="20" y1="0" x2="20" y2="120" stroke="crimson" stroke-width="5"
+          vector-effect="none"/>
+  </g>
+
+  <!-- 2. Uniform scale(4) on shapes + non-inheritance check:
+       - Outer circle (forestgreen): vector-effect="non-scaling-stroke", stroke-width="4" -> 4px ring
+       - Inner rect (darkorange): vector-effect="none", stroke-width="4" -> thick 16px border
+       - Notice <g> has vector-effect="non-scaling-stroke", which MUST NOT inherit to children -->
+  <g transform="translate(270, 20) scale(4)" vector-effect="non-scaling-stroke">
+    <circle cx="15" cy="15" r="14" fill="none" stroke="forestgreen" stroke-width="4"
+            vector-effect="non-scaling-stroke"/>
+    <rect x="8" y="8" width="14" height="14" fill="none" stroke="darkorange" stroke-width="4"/>
+  </g>
+
+  <!-- 3. Skew + Scale + CSS class (.nss) + Dashed stroke:
+       - Top shape: normal scaling dashed stroke (thick distorted dashes)
+       - Bottom shape: .nss class -> uniform 3px stroke & uniform 8,4 dash pattern -->
+  <g transform="translate(30, 180) scale(3, 1.5) skewX(20)">
+    <rect x="0" y="0" width="50" height="25" fill="none" stroke="purple"
+          stroke-width="3" stroke-dasharray="8 4"/>
+    <rect x="0" y="42" width="50" height="25" fill="none" stroke="teal"
+          stroke-width="3" stroke-dasharray="8 4" class="nss"/>
+  </g>
+
+  <!-- 4. Zoomed-out tiny shape (scale(0.05)) with large non-scaling-stroke (stroke-width="12"):
+       Verifies CanCullNode does not falsely cull sub-pixel geometry with a wide screen stroke -->
+  <rect x="428" y="228" width="4" height="4" fill="none" stroke="red"/>
+  <g transform="translate(430, 230) scale(0.05)">
+    <circle cx="0" cy="0" r="10" fill="gold" stroke="navy" stroke-width="12"
+            vector-effect="non-scaling-stroke"/>
+  </g>
+</svg>

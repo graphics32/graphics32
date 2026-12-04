@@ -1,0 +1,14 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: degenerate cubic Bezier handle (C2 = P3 => B'(1) = 0) joining a curved concave-outer arc -->
+  <path
+    d="M1.0,4.8 C2.0,3.6 3.0,2.2 3.0,2.2 a2.8,2.8 0 0 0 2.0,2.6"
+    style="fill:none;stroke:black;stroke-width:0.65;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M1.0,4.8 C2.0,3.6 3.0,2.2 3.0,2.2 a2.8,2.8 0 0 0 2.0,2.6"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="1.0" cy="4.8" r="0.05" fill="pink" />
+    <circle cx="3.0" cy="2.2" r="0.05" fill="pink" />
+    <circle cx="5.0" cy="4.8" r="0.05" fill="pink" />
+  </g>
+</svg>

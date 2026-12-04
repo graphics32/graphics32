@@ -1,0 +1,14 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Non-edge case: sharp direct circle-circle intersection (two convex-outer arcs forming a curved pointed beak) -->
+  <path
+    d="M3.2,5.0 a3,3 0 0 1 -0.2,-3.0 a3,3 0 0 1 -0.2,3.0"
+    style="fill:none;stroke:black;stroke-width:0.65;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M3.2,5.0 a3,3 0 0 1 -0.2,-3.0 a3,3 0 0 1 -0.2,3.0"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="3.2" cy="5.0" r="0.05" fill="pink" />
+    <circle cx="3.0" cy="2.0" r="0.05" fill="pink" />
+    <circle cx="2.8" cy="5.0" r="0.05" fill="pink" />
+  </g>
+</svg>

@@ -1,0 +1,16 @@
+<svg width="360" height="360" viewBox="0 0 8 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: dashed stroke where some corners lie inside a dash (arcs join) and others in a gap (no join) -->
+  <path
+    d="M0.8,4.6 a2.2,2.2 0 0 1 1.6,-2.8 a2.2,2.2 0 0 1 1.6,2.8 a2.2,2.2 0 0 1 1.6,-2.8 a2.2,2.2 0 0 1 1.6,2.8"
+    style="fill:none;stroke:black;stroke-width:0.5;stroke-linejoin:arcs;stroke-dasharray:2.2 1.2;stroke-dashoffset:0.4" />
+  <g>
+    <path
+      d="M0.8,4.6 a2.2,2.2 0 0 1 1.6,-2.8 a2.2,2.2 0 0 1 1.6,2.8 a2.2,2.2 0 0 1 1.6,-2.8 a2.2,2.2 0 0 1 1.6,2.8"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="0.8" cy="4.6" r="0.05" fill="pink" />
+    <circle cx="2.4" cy="1.8" r="0.05" fill="pink" />
+    <circle cx="4.0" cy="4.6" r="0.05" fill="pink" />
+    <circle cx="5.6" cy="1.8" r="0.05" fill="pink" />
+    <circle cx="7.2" cy="4.6" r="0.05" fill="pink" />
+  </g>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300">
+  <defs>
+    <!-- Horizontal gradient across [0..1] of the context element's bounding box:
+         Left half = pure red, right half = pure blue -->
+    <linearGradient id="SplitGrad" gradientUnits="objectBoundingBox" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0.49" stop-color="red"/>
+      <stop offset="0.51" stop-color="blue"/>
+    </linearGradient>
+
+    <!-- Child shape placed at (150, 50) (right half of the 100..200 box -> MUST be BLUE),
+         with opacity="0.8" to force NeedsOffscreen = True in RenderPathNode -->
+    <g id="Box">
+      <rect x="150" y="50" width="50" height="50" fill="context-fill" opacity="0.8"/>
+<!--       <rect x="100" y="50" width="100" height="50" fill="none"/> -->
+    </g>
+  </defs>
+
+  <!-- Reference: same rect WITHOUT opacity="0.8" (renders directly, no OffscreenBmp) -> BLUE -->
+  <use href="#Box" fill="url(#SplitGrad)" opacity="1"/>
+
+  <!-- Test: shift down by 100px. Because child <rect> has opacity="0.8", RenderPathNode
+       allocates an OffscreenBmp at RoiRect = (150, 150, 200, 200) and translates
+       TransformedPoints by (-150, -150) into [0..50, 0..50].
+       If WorldPaintBounds stays at screen coordinates (100, 150, 200, 200) instead of
+       shifting by (-RoiRect.Left, -RoiRect.Top) = (-50, 0, 50, 50), the gradient's
+       50% split falls at X=150 while the rect is drawn at X=0..50 -> turns RED instead of BLUE! -->
+  <g transform="translate(0, 100)">
+    <use href="#Box" fill="url(#SplitGrad)"/>
+  </g>
+</svg>

@@ -97,6 +97,7 @@ implementation
 
 uses
   Types,
+  GR32.SVG.Utf8,
   GR32.SVG.Path;
 
 { TTestSvgTree }

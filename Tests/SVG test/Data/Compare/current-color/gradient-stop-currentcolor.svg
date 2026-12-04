@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="320" viewBox="0 0 400 320" color="teal">
+  <defs>
+    <!-- 1. <stop> declares its own 'color' attribute and inline 'style="color:..."' -->
+    <linearGradient id="StopOwnColor" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" color="crimson" stop-color="currentColor"/>
+      <stop offset="100%" style="color: gold; stop-color: currentColor"/>
+    </linearGradient>
+
+    <!-- 2. <stop> inherits 'color' from parent <linearGradient> (green),
+            ignoring 'color="magenta"' on the referencing <rect> -->
+    <linearGradient id="GradParentColor" color="forestgreen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="currentColor"/>
+      <stop offset="100%" stop-color="white"/>
+    </linearGradient>
+
+    <!-- 3. Template gradient inheriting root <svg color="teal">, overridden via href -->
+    <linearGradient id="BaseGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="currentColor"/>
+      <stop offset="100%" stop-color="#222"/>
+    </linearGradient>
+    <linearGradient id="InheritedGrad" href="#BaseGrad" color="dodgerblue"/>
+
+    <!-- 4. Radial gradient inheriting root <svg color="teal"> -->
+    <radialGradient id="RadialRootColor" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="currentColor"/>
+      <stop offset="100%" stop-color="navy"/>
+    </radialGradient>
+
+    <!-- 5. Mesh gradient with currentColor on <stop> (own color, patch color, and root color) -->
+    <meshGradient id="MeshCurrentColor" x="210" y="170" gradientUnits="userSpaceOnUse">
+      <meshRow>
+        <meshPatch color="darkorange">
+          <stop path="l 160,0" color="deeppink" stop-color="currentColor"/>
+          <stop path="l 0,110" stop-color="currentColor"/>
+          <stop path="l -160,0" stop-color="lime"/>
+          <stop path="l 0,-110" stop-color="royalblue"/>
+        </meshPatch>
+      </meshRow>
+    </meshGradient>
+  </defs>
+
+  <!-- Box 1: Crimson (left) -> Gold (right) -->
+  <rect x="20" y="20" width="160" height="55" fill="url(#StopOwnColor)"/>
+
+  <!-- Box 2: ForestGreen (left) -> White (right); must NOT be magenta -->
+  <rect x="20" y="95" width="160" height="55" color="magenta" fill="url(#GradParentColor)" stroke="#ccc"/>
+
+  <!-- Box 3: DodgerBlue (left) -> Dark Gray #222 (right) via href template inheritance -->
+  <rect x="20" y="170" width="160" height="55" fill="url(#InheritedGrad)"/>
+
+  <!-- Box 4: Teal (left, from root <svg>) -> Dark Gray #222 (right) -->
+  <rect x="20" y="245" width="160" height="55" fill="url(#RadialRootColor)"/>
+
+  <!-- Circle 5: Radial gradient Teal center -> Navy edge -->
+  <circle cx="290" cy="85" r="65" fill="url(#RadialRootColor)"/>
+
+  <!-- Box 6: Mesh patch (top-left=deeppink, top-right=darkorange, bottom-right=lime, bottom-left=royalblue) -->
+  <rect x="210" y="170" width="160" height="110" fill="url(#MeshCurrentColor)"/>
+</svg>

@@ -1720,7 +1720,7 @@ end;
 
 procedure TTestSvgRenderer.TestFeImageFilterRendering;
 var
-  xmlElementRef, xmlDataUri, xmlDataUriTransformed, xmlSubregion, xmlXYSpecified: UTF8String;
+  xmlElementRef, xmlDataUri, xmlDataUriTransformed, xmlXYSpecified: UTF8String;
   docNode: TSvgDocumentNode;
   renderer: TSvgRenderer;
   bmp: TBitmap32;

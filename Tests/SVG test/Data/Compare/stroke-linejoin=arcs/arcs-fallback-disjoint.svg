@@ -1,0 +1,14 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: non-intersecting disjoint offset circles (concave-outer arcs curving away from each other) -->
+  <path
+    d="M1,4.5 a1.6,1.6 0 0 0 2,-2.2 a1.6,1.6 0 0 0 2,2.2"
+    style="fill:none;stroke:black;stroke-width:0.8;stroke-linejoin:arcs;stroke-miterlimit:10" />
+  <g>
+    <path
+      d="M1,4.5 a1.6,1.6 0 0 0 2,-2.2 a1.6,1.6 0 0 0 2,2.2"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="1" cy="4.5" r="0.05" fill="pink" />
+    <circle cx="3" cy="2.3" r="0.05" fill="pink" />
+    <circle cx="5" cy="4.5" r="0.05" fill="pink" />
+  </g>
+</svg>

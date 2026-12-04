@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="320" viewBox="0 0 400 320">
+  <defs>
+    <!-- 1. Checkerboard pattern in userSpaceOnUse:
+         If marker rotation leaks into Pattern.CreateFiller, the stripes/checks
+         inside the rotated arrowheads will tilt at 45° instead of staying horizontal/vertical. -->
+    <pattern id="CheckerPattern" patternUnits="userSpaceOnUse" width="8" height="8">
+      <rect x="0" y="0" width="4" height="4" fill="#1e88e5"/>
+      <rect x="4" y="0" width="4" height="4" fill="#fdd835"/>
+      <rect x="0" y="4" width="4" height="4" fill="#fdd835"/>
+      <rect x="4" y="4" width="4" height="4" fill="#1e88e5"/>
+    </pattern>
+
+    <!-- 2. Split objectBoundingBox gradient (left=red, right=lime) -->
+    <linearGradient id="SplitGrad" gradientUnits="objectBoundingBox" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0.49" stop-color="#e53935"/>
+      <stop offset="0.51" stop-color="#43a047"/>
+    </linearGradient>
+
+    <!-- Rotated auto-orient marker using context-stroke -->
+    <marker id="Arrow" viewBox="0 0 10 10" refX="2" refY="5"
+            markerUnits="strokeWidth" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/>
+    </marker>
+
+    <!-- Symbol/group for <use> with offscreen ROI shift (opacity="0.8" on right-half rect) -->
+    <g id="UseTarget">
+      <!-- Invisible spacer sets ContextBounds X=[50..150] (midpoint X=100) -->
+      <rect x="50" y="180" width="100" height="60" fill="none"/>
+      <!-- Right-half rect X=[100..150] MUST sample the LIME half of SplitGrad -->
+      <rect x="100" y="180" width="50" height="60" fill="context-fill" opacity="0.8"/>
+    </g>
+  </defs>
+
+  <!-- Test A: Diagonal path with pattern stroke + rotated marker using context-stroke.
+       Expected: Both the diagonal stroke and the 45°-rotated arrowhead share a continuous,
+       unrotated horizontal/vertical blue-and-yellow checkerboard grid. -->
+  <path d="M 40,40 L 160,120" stroke="url(#CheckerPattern)" stroke-width="12"
+        fill="none" marker-end="url(#Arrow)"/>
+
+  <!-- Test B: Horizontal line with objectBoundingBox gradient + crimson fallback.
+       Because line height = 0, ShouldApply returns False -> both line and arrowhead
+       must fall back to solid crimson. -->
+  <line x1="210" y1="70" x2="340" y2="70"
+        stroke="url(#SplitGrad) crimson" stroke-width="10" marker-end="url(#Arrow)"/>
+
+  <!-- Test C: <use> translated by (30, 20) with opacity="0.8" forcing an offscreen ROI
+       on the inner rect.
+       Expected: The semi-transparent rectangle at (130..180, 200..260) is LIME green
+       (right half of SplitGrad), NOT red. -->
+  <g transform="translate(30, 20)">
+    <use href="#UseTarget" fill="url(#SplitGrad)"/>
+  </g>
+</svg>

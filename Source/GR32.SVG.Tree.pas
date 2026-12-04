@@ -213,7 +213,7 @@ type
     FColor: TSvgColor;
     FWidth: TSvgLength;
     FOpacity: Single;
-    FJoinStyle: TJoinStyle;
+    FJoinStyle: TSvgJoinStyle;
     FEndStyle: TEndStyle;
     FMiterLimit: Single;
     FDashArray: TArrayOfSvgLength;
@@ -227,7 +227,7 @@ type
     procedure SetDashArray(const Value: TArrayOfSvgLength);
     procedure SetDashOffset(const Value: TSvgLength);
     procedure SetEndStyle(const Value: TEndStyle);
-    procedure SetJoinStyle(const Value: TJoinStyle);
+    procedure SetJoinStyle(const Value: TSvgJoinStyle);
     procedure SetMiterLimit(const Value: Single);
     procedure SetOpacity(const Value: Single);
     procedure SetUrl(const Value: UTF8String);
@@ -243,7 +243,7 @@ type
     property Color: TSvgColor read FColor write SetColor;
     property Width: TSvgLength read FWidth write SetWidth;
     property Opacity: Single read FOpacity write SetOpacity;
-    property JoinStyle: TJoinStyle read FJoinStyle write SetJoinStyle;
+    property JoinStyle: TSvgJoinStyle read FJoinStyle write SetJoinStyle;
     property EndStyle: TEndStyle read FEndStyle write SetEndStyle;
     property MiterLimit: Single read FMiterLimit write SetMiterLimit;
     property DashArray: TArrayOfSvgLength read FDashArray write SetDashArray;
@@ -2870,7 +2870,7 @@ begin
   Result.FColor := TSvgColor.None;
   Result.FWidth := TSvgLength.Create(1.0, suPx);
   Result.FOpacity := 1.0;
-  Result.FJoinStyle := jsMiter;
+  Result.FJoinStyle := sjsMiter;
   Result.FEndStyle := esButt;
   Result.FMiterLimit := 4.0;
   Result.FDashArray := nil;
@@ -2969,7 +2969,7 @@ begin
   Include(FSpecified, spEndStyle);
 end;
 
-procedure TSvgStroke.SetJoinStyle(const Value: TJoinStyle);
+procedure TSvgStroke.SetJoinStyle(const Value: TSvgJoinStyle);
 begin
   FJoinStyle := Value;
   Include(FSpecified, spJoinStyle);
@@ -3284,7 +3284,7 @@ begin
       if ((not FStroke.Color.IsNone) or FStroke.ContextFill or FStroke.ContextStroke) and (FStroke.Width.Value > 0) then
       begin
         HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
-        if (FStroke.JoinStyle = jsMiter) then
+        if (FStroke.JoinStyle in [sjsMiter, sjsArcs]) then
           HalfStroke := HalfStroke * Max(1.0, FStroke.MiterLimit);
         GR32.InflateRect(Result, HalfStroke, HalfStroke);
       end;
@@ -3903,12 +3903,15 @@ begin
     attrStrokeLineJoin:
       begin
         if AValue.CompareText('round') then
-          FStroke.JoinStyle := jsRound
+          FStroke.JoinStyle := sjsRound
         else
         if AValue.CompareText('bevel') then
-          FStroke.JoinStyle := jsBevel
+          FStroke.JoinStyle := sjsBevel
         else
-          FStroke.JoinStyle := jsMiter;
+        if AValue.CompareText('arcs') then
+          FStroke.JoinStyle := sjsArcs
+        else
+          FStroke.JoinStyle := sjsMiter;
       end;
 
     attrStrokeMiterLimit:
@@ -4344,7 +4347,7 @@ begin
     if (not FStroke.Color.IsNone) and (FStroke.Width.Value > 0) then
     begin
       HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
-      if FStroke.JoinStyle = jsMiter then
+      if (FStroke.JoinStyle in [sjsMiter, sjsArcs]) then
         HalfStroke := HalfStroke * Max(1.0, FStroke.MiterLimit);
       GR32.InflateRect(Result, HalfStroke, HalfStroke);
     end;
@@ -4592,7 +4595,7 @@ begin
     if (not FStroke.Color.IsNone) and (FStroke.Width.Value > 0) then
     begin
       HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
-      if FStroke.JoinStyle = jsMiter then
+      if (FStroke.JoinStyle in [sjsMiter, sjsArcs]) then
         HalfStroke := HalfStroke * Max(1.0, FStroke.MiterLimit);
       GR32.InflateRect(Result, HalfStroke, HalfStroke);
     end;

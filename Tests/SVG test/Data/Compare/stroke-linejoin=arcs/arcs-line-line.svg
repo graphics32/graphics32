@@ -1,0 +1,15 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Non-edge case: line-line intersections (CW and CCW corners) -->
+  <path
+    d="M0.8,4.8 L2.2,1.6 L3.6,4.6 L5.2,1.8"
+    style="fill:none;stroke:black;stroke-width:0.6;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M0.8,4.8 L2.2,1.6 L3.6,4.6 L5.2,1.8"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="0.8" cy="4.8" r="0.05" fill="pink" />
+    <circle cx="2.2" cy="1.6" r="0.05" fill="pink" />
+    <circle cx="3.6" cy="4.6" r="0.05" fill="pink" />
+    <circle cx="5.2" cy="1.8" r="0.05" fill="pink" />
+  </g>
+</svg>
