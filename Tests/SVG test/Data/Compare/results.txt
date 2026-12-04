@@ -1725,4 +1725,5 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\stroke-linejoin_arcs\arcs-non-uniform-transform.svg=pass
 ..\..\Data\Compare\stroke-linejoin_arcs\arcs-quadratic-bezier.svg=pass
 ..\..\Data\Compare\stroke-linejoin_arcs\stroke-linejoin_arcs.svg=pass
+..\..\Data\Compare\mask\juanmontoya-lingerie.svg=pass
 
