@@ -1,0 +1,27 @@
+<svg width="360" height="360" viewBox="0 0 12 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: stroke-miterlimit clipping progression (1.5, 3.5, 10) on identical acute concave-outer joins -->
+  <!-- Left: stroke-miterlimit="1.5" (heavily clipped) -->
+  <g transform="translate(0,0)">
+    <path d="M0.8,5.2 a5,5 0 0 0 1.2,-2.6 a5,5 0 0 0 1.2,2.6"
+      style="fill:none;stroke:black;stroke-width:0.5;stroke-linejoin:arcs;stroke-miterlimit:1.5" />
+    <path d="M0.8,5.2 a5,5 0 0 0 1.2,-2.6 a5,5 0 0 0 1.2,2.6"
+      style="fill:none;stroke:pink;stroke-width:0.03" />
+    <circle cx="2" cy="2.6" r="0.06" fill="pink" />
+  </g>
+  <!-- Middle: stroke-miterlimit="3.5" (moderately clipped) -->
+  <g transform="translate(4,0)">
+    <path d="M0.8,5.2 a5,5 0 0 0 1.2,-2.6 a5,5 0 0 0 1.2,2.6"
+      style="fill:none;stroke:black;stroke-width:0.5;stroke-linejoin:arcs;stroke-miterlimit:3.5" />
+    <path d="M0.8,5.2 a5,5 0 0 0 1.2,-2.6 a5,5 0 0 0 1.2,2.6"
+      style="fill:none;stroke:pink;stroke-width:0.03" />
+    <circle cx="2" cy="2.6" r="0.06" fill="pink" />
+  </g>
+  <!-- Right: stroke-miterlimit="10" (unclipped full arcs join) -->
+  <g transform="translate(8,0)">
+    <path d="M0.8,5.2 a5,5 0 0 0 1.2,-2.6 a5,5 0 0 0 1.2,2.6"
+      style="fill:none;stroke:black;stroke-width:0.5;stroke-linejoin:arcs;stroke-miterlimit:10" />
+    <path d="M0.8,5.2 a5,5 0 0 0 1.2,-2.6 a5,5 0 0 0 1.2,2.6"
+      style="fill:none;stroke:pink;stroke-width:0.03" />
+    <circle cx="2" cy="2.6" r="0.06" fill="pink" />
+  </g>
+</svg>

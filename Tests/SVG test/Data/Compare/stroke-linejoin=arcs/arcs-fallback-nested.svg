@@ -1,0 +1,14 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: non-intersecting nested offset circles (Tavmjong Bah Option 2 fallback, unclipped) -->
+  <path
+    d="M1,5 a2,2 0,0,0 2,-3 a3,3 0 0 1 2,3"
+    style="fill:none;stroke:black;stroke-width:1;stroke-linejoin:arcs;stroke-miterlimit:10" />
+  <g>
+    <path
+      d="M1,5 a2,2 0,0,0 2,-3 a3,3 0 0 1 2,3"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="1" cy="5" r="0.05" fill="pink" />
+    <circle cx="3" cy="2" r="0.05" fill="pink" />
+    <circle cx="5" cy="5" r="0.05" fill="pink" />
+  </g>
+</svg>

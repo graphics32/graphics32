@@ -1,0 +1,25 @@
+<svg width="360" height="360" viewBox="0 0 8 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: closed subpaths (left: CW with concave arcs + closing line Z; right: CCW concave 4-point star) -->
+  <!-- Left (CW): two concave-outer arcs closed by an explicit straight line via Z -->
+  <path
+    d="M1.0,4.2 a3,3 0 0 0 1.4,-2.4 a3,3 0 0 0 1.4,2.4 Z"
+    style="fill:none;stroke:black;stroke-width:0.4;stroke-linejoin:arcs" />
+  <path
+    d="M1.0,4.2 a3,3 0 0 0 1.4,-2.4 a3,3 0 0 0 1.4,2.4 Z"
+    style="fill:none;stroke:pink;stroke-width:0.025" />
+  <circle cx="1.0" cy="4.2" r="0.05" fill="pink" />
+  <circle cx="2.4" cy="1.8" r="0.05" fill="pink" />
+  <circle cx="3.8" cy="4.2" r="0.05" fill="pink" />
+
+  <!-- Right (CCW): 4-arc concave astroid/star closing directly on start point -->
+  <path
+    d="M5.8,1.2 a2.6,2.6 0 0 1 -1.6,1.8 a2.6,2.6 0 0 1 1.6,1.8 a2.6,2.6 0 0 1 1.6,-1.8 a2.6,2.6 0 0 1 -1.6,-1.8 Z"
+    style="fill:none;stroke:black;stroke-width:0.35;stroke-linejoin:arcs" />
+  <path
+    d="M5.8,1.2 a2.6,2.6 0 0 1 -1.6,1.8 a2.6,2.6 0 0 1 1.6,1.8 a2.6,2.6 0 0 1 1.6,-1.8 a2.6,2.6 0 0 1 -1.6,-1.8 Z"
+    style="fill:none;stroke:pink;stroke-width:0.025" />
+  <circle cx="5.8" cy="1.2" r="0.05" fill="pink" />
+  <circle cx="4.2" cy="3.0" r="0.05" fill="pink" />
+  <circle cx="5.8" cy="4.8" r="0.05" fill="pink" />
+  <circle cx="7.4" cy="3.0" r="0.05" fill="pink" />
+</svg>

@@ -1,0 +1,16 @@
+<svg width="360" height="360" viewBox="0 0 360 360" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: vector-effect="non-scaling-stroke" under scale(60, 60) with mixed concave+convex arcs -->
+  <g transform="scale(60, 60)">
+    <path
+      d="M1,5 a2,2 0 0 0 2,-3 a3,3 0 0 1 2,3"
+      vector-effect="non-scaling-stroke"
+      style="fill:none;stroke:black;stroke-width:60;stroke-linejoin:arcs" />
+    <path
+      d="M1,5 a2,2 0 0 0 2,-3 a3,3 0 0 1 2,3"
+      vector-effect="non-scaling-stroke"
+      style="fill:none;stroke:pink;stroke-width:1.5" />
+    <circle cx="1" cy="5" r="0.05" fill="pink" />
+    <circle cx="3" cy="2" r="0.05" fill="pink" />
+    <circle cx="5" cy="5" r="0.05" fill="pink" />
+  </g>
+</svg>

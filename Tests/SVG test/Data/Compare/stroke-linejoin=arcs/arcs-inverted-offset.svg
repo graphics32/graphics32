@@ -1,0 +1,14 @@
+<svg width="360" height="360" viewBox="-1 0 7 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: tight concave-outer arc where radius (0.7) <= half-stroke-width (0.75) => inverted offset circle -->
+  <path
+    d="M1.6,4.2 a0.7,0.7 0 0 0 1.4,-1.8 a3,3 0 0 1 2,2.4"
+    style="fill:none;stroke:black;stroke-width:1.5;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M1.6,4.2 a0.7,0.7 0 0 0 1.4,-1.8 a3,3 0 0 1 2,2.4"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="1.6" cy="4.2" r="0.05" fill="pink" />
+    <circle cx="3.0" cy="2.4" r="0.05" fill="pink" />
+    <circle cx="5.0" cy="4.8" r="0.05" fill="pink" />
+  </g>
+</svg>

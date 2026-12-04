@@ -1,0 +1,20 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: 0-degree smooth continuation (top, no join wedge) and 180-degree curved reversal (bottom, bevel fallback) -->
+  <!-- Top: 0-degree smooth tangent join between two opposite-curvature arcs (S-curve, no wedge) -->
+  <path
+    d="M0.8,2.0 a1.1,1.1 0 0 1 2.2,0 a1.1,1.1 0 0 0 2.2,0"
+    style="fill:none;stroke:black;stroke-width:0.45;stroke-linejoin:arcs" />
+  <path
+    d="M0.8,2.0 a1.1,1.1 0 0 1 2.2,0 a1.1,1.1 0 0 0 2.2,0"
+    style="fill:none;stroke:pink;stroke-width:0.025" />
+  <circle cx="3.0" cy="2.0" r="0.05" fill="pink" />
+
+  <!-- Bottom: 180-degree curved hairpin reversal at (4.4, 4.8) (must fall back cleanly to bevel) -->
+  <path
+    d="M1.2,4.8 a1.6,1.6 0 0 1 3.2,0 a1.1,1.1 0 0 0 -2.2,0"
+    style="fill:none;stroke:black;stroke-width:0.45;stroke-linejoin:arcs" />
+  <path
+    d="M1.2,4.8 a1.6,1.6 0 0 1 3.2,0 a1.1,1.1 0 0 0 -2.2,0"
+    style="fill:none;stroke:pink;stroke-width:0.025" />
+  <circle cx="4.4" cy="4.8" r="0.05" fill="pink" />
+</svg>

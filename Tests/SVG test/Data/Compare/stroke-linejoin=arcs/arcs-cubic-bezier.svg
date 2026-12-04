@@ -1,0 +1,15 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Non-edge case: cubic Bezier curves with concave-outer, mixed, and convex-outer corners -->
+  <path
+    d="M0.8,4.8 C2.0,4.6 2.2,3.4 2.5,2.0 C2.8,3.4 3.2,4.2 3.8,4.4 C4.0,3.2 4.6,2.2 5.2,1.6"
+    style="fill:none;stroke:black;stroke-width:0.5;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M0.8,4.8 C2.0,4.6 2.2,3.4 2.5,2.0 C2.8,3.4 3.2,4.2 3.8,4.4 C4.0,3.2 4.6,2.2 5.2,1.6"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="0.8" cy="4.8" r="0.05" fill="pink" />
+    <circle cx="2.5" cy="2.0" r="0.05" fill="pink" />
+    <circle cx="3.8" cy="4.4" r="0.05" fill="pink" />
+    <circle cx="5.2" cy="1.6" r="0.05" fill="pink" />
+  </g>
+</svg>

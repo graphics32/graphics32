@@ -1,0 +1,14 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Edge case: non-uniform scale + skew transform on mixed concave+convex elliptical arcs (exercises TransformArcProps) -->
+  <g transform="translate(0.9, 1.0) scale(0.95, 0.72) skewX(-12)">
+    <path
+      d="M1,5 a2.2,2.2 0 0 0 2,-3 a3,3 0 0 1 2,3"
+      style="fill:none;stroke:black;stroke-width:0.85;stroke-linejoin:arcs" />
+    <path
+      d="M1,5 a2.2,2.2 0 0 0 2,-3 a3,3 0 0 1 2,3"
+      style="fill:none;stroke:pink;stroke-width:0.03" />
+    <circle cx="1" cy="5" r="0.06" fill="pink" />
+    <circle cx="3" cy="2" r="0.06" fill="pink" />
+    <circle cx="5" cy="5" r="0.06" fill="pink" />
+  </g>
+</svg>

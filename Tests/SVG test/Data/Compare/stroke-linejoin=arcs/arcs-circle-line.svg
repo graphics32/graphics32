@@ -1,0 +1,30 @@
+<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">
+  <!-- Non-edge case: circle-line intersections (top: line + concave-outer arc; bottom: line + convex-outer arc) -->
+  <!-- Top: concave-outer arc meeting straight lines -->
+  <path
+    d="M0.8,2.6 L2.1,1.3 a2.4,2.4 0 0 0 1.8,0 L5.2,2.6"
+    style="fill:none;stroke:black;stroke-width:0.45;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M0.8,2.6 L2.1,1.3 a2.4,2.4 0 0 0 1.8,0 L5.2,2.6"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="0.8" cy="2.6" r="0.05" fill="pink" />
+    <circle cx="2.1" cy="1.3" r="0.05" fill="pink" />
+    <circle cx="3.9" cy="1.3" r="0.05" fill="pink" />
+    <circle cx="5.2" cy="2.6" r="0.05" fill="pink" />
+  </g>
+
+  <!-- Bottom: convex-outer arc meeting straight lines -->
+  <path
+    d="M0.8,5.2 L2.1,3.7 a2.4,2.4 0 0 1 1.8,0 L5.2,5.2"
+    style="fill:none;stroke:black;stroke-width:0.45;stroke-linejoin:arcs" />
+  <g>
+    <path
+      d="M0.8,5.2 L2.1,3.7 a2.4,2.4 0 0 1 1.8,0 L5.2,5.2"
+      style="fill:none;stroke:pink;stroke-width:0.025" />
+    <circle cx="0.8" cy="5.2" r="0.05" fill="pink" />
+    <circle cx="2.1" cy="3.7" r="0.05" fill="pink" />
+    <circle cx="3.9" cy="3.7" r="0.05" fill="pink" />
+    <circle cx="5.2" cy="5.2" r="0.05" fill="pink" />
+  </g>
+</svg>
