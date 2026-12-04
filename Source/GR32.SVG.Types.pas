@@ -307,6 +307,23 @@ const
 
 //------------------------------------------------------------------------------
 //
+//      TSvgColorInterpolation
+//
+//------------------------------------------------------------------------------
+// W3C SVG 1.1 Specification §11.7.1 / §11.7.2 ('color-interpolation' and
+// 'color-interpolation-filters' properties) and W3C Filter Effects Module
+// Level 1 §2.2.
+//------------------------------------------------------------------------------
+type
+  TSvgColorInterpolation = (
+    ciAuto,
+    ciSRGB,
+    ciLinearRGB
+  );
+
+
+//------------------------------------------------------------------------------
+//
 //      TSvgVectorEffect
 //
 //------------------------------------------------------------------------------
@@ -355,6 +372,8 @@ function ParseSvgPaintOrder(const AValue: TValuePUtf8Char): TSvgPaintOrder; over
 function ParseSvgPaintOrder(const AValue: UTF8String): TSvgPaintOrder; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 function ParseSvgTextDecoration(const AValue: TValuePUtf8Char): TSvgTextDecorations; overload;
 function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
+function TryParseSvgColorInterpolation(const AName: TValuePUtf8Char; out AValue: TSvgColorInterpolation): Boolean;
+function ParseSvgColorInterpolation(const AName: TValuePUtf8Char; ADefault: TSvgColorInterpolation = ciLinearRGB): TSvgColorInterpolation;
 function ParseSvgVectorEffect(const AName: TValuePUtf8Char): TSvgVectorEffect;
 
 //------------------------------------------------------------------------------
@@ -377,6 +396,7 @@ function SvgLengthAdjustToString(ALengthAdjust: TSvgLengthAdjust): string;
 function SvgMeshTypeToString(AMeshType: TSvgMeshType): string;
 function SvgPaintOrderToString(const AOrder: TSvgPaintOrder): string;
 function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
+function SvgColorInterpolationToString(AValue: TSvgColorInterpolation): string;
 function SvgVectorEffectToString(AEffect: TSvgVectorEffect): string;
 
 
@@ -1166,6 +1186,57 @@ begin
       Result := 'line-through'
     else
       Result := Result + ' line-through';
+  end;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TSvgColorInterpolation
+//
+//------------------------------------------------------------------------------
+function TryParseSvgColorInterpolation(const AName: TValuePUtf8Char; out AValue: TSvgColorInterpolation): Boolean;
+var
+  Val: TValuePUtf8Char;
+begin
+  Val := AName;
+  Val.Trim;
+  Val.TrimEnd;
+  if Val.CompareText('auto') then
+  begin
+    AValue := ciAuto;
+    Result := True;
+  end else
+  if Val.CompareText('srgb') then
+  begin
+    AValue := ciSRGB;
+    Result := True;
+  end else
+  if Val.CompareText('linearrgb') then
+  begin
+    AValue := ciLinearRGB;
+    Result := True;
+  end else
+    Result := False;
+end;
+
+function ParseSvgColorInterpolation(const AName: TValuePUtf8Char; ADefault: TSvgColorInterpolation): TSvgColorInterpolation;
+begin
+  if not TryParseSvgColorInterpolation(AName, Result) then
+    Result := ADefault;
+end;
+
+function SvgColorInterpolationToString(AValue: TSvgColorInterpolation): string;
+begin
+  case AValue of
+    ciAuto:
+      Result := 'auto';
+    ciSRGB:
+      Result := 'sRGB';
+    ciLinearRGB:
+      Result := 'linearRGB';
+  else
+    Result := 'linearRGB';
   end;
 end;
 

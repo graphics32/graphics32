@@ -5609,7 +5609,7 @@ begin
     Exit;
 
   SaveCombineMode := ATarget.CombineMode;
-  ANode.IsRendering := True;
+  ANode.BeginRender;
   Inc(FRecursionDepth);
   try
     // Ensure that we use Merge when drawing directly onto the target bitmap -
@@ -5736,7 +5736,7 @@ begin
 
   finally
     Dec(FRecursionDepth);
-    ANode.IsRendering := False;
+    ANode.EndRender;
     ATarget.CombineMode := SaveCombineMode;
   end;
 end;

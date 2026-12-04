@@ -418,7 +418,8 @@ type
     attrLimitingConeAngle,
     attrPath,
     attrPathLength,
-    attrVectorEffect
+    attrVectorEffect,
+    attrColorInterpolationFilters
   );
 
 //------------------------------------------------------------------------------
@@ -434,7 +435,11 @@ type
   TSvgMaskNode = class;
 
   TSvgNode = class abstract(TObject)
+  private type
+    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters);
+    TSvgNodeState = set of (nsResolving, nsRendering);
   private
+    FSpecified: TSvgNodeProperties;
     FID: UTF8String;
     FCssClassName: UTF8String;
     FStyleAttr: UTF8String; // Stores raw inline style="..." string for deferred cascade evaluation
@@ -463,13 +468,12 @@ type
     FResolvedMarkerMid: TSvgMarkerNode;
     FResolvedMarkerEnd: TSvgMarkerNode;
     FPaintOrder: TSvgPaintOrder;
-    FResolving: Boolean;
+    FState: TSvgNodeState;
     FRequiredFeatures: UTF8String;
     FRequiredExtensions: UTF8String;
     FSystemLanguage: UTF8String;
     FFontFamily: UTF8String;
     FFontSize: TSvgLength;
-    FHasFontSize: Boolean;
     FFontWeight: TSvgFontWeight;
     FFontStyle: UTF8String;
     FTextAnchor: TSvgTextAnchor;
@@ -477,9 +481,12 @@ type
     FTextDecoration: TSvgTextDecorations;
     FLetterSpacing: TSvgLength;
     FVectorEffect: TSvgVectorEffect;
-    FIsRendering: boolean;
+    FColorInterpolationFilters: TSvgColorInterpolation;
     function GetFontSize: TSvgLength;
     procedure SetFontSize(const Value: TSvgLength);
+    function GetColorInterpolationFilters: TSvgColorInterpolation;
+    procedure SetColorInterpolationFilters(const Value: TSvgColorInterpolation);
+    function GetIsRendering: boolean;
   protected
     function GetIsDisplayNone: Boolean;
     function GetIsRenderable: Boolean; virtual;
@@ -536,8 +543,11 @@ type
     function PassesConditionalProcessing: Boolean; virtual;
     function Dump(Indent: Integer = 0): string;
 
+    procedure BeginRender; // TODO : This breaks the node immutability after parse and prevents multithreaded rendering
+    procedure EndRender;
+
     // IsRendering: Recursion prevention
-    property IsRendering: boolean read FIsRendering write FIsRendering;
+    property IsRendering: boolean read GetIsRendering;
 
     property ID: UTF8String read FID write SetID;
     property CssClassName: UTF8String read FCssClassName write FCssClassName;
@@ -581,6 +591,7 @@ type
     property TextDecoration: TSvgTextDecorations read FTextDecoration write FTextDecoration;
     property LetterSpacing: TSvgLength read FLetterSpacing write FLetterSpacing;
     property VectorEffect: TSvgVectorEffect read FVectorEffect write FVectorEffect;
+    property ColorInterpolationFilters: TSvgColorInterpolation read GetColorInterpolationFilters write SetColorInterpolationFilters;
     property IsRenderable: Boolean read GetIsRenderable;
     property ElementTag: UTF8String read GetElementTag;
   end;
@@ -2661,7 +2672,8 @@ const
     'limitingConeAngle',
     'path',
     'pathLength',
-    'vector-effect'
+    'vector-effect',
+    'color-interpolation-filters'
   );
 
 var
@@ -3017,9 +3029,11 @@ constructor TSvgNode.Create(AParent: TSvgNode);
 begin
   inherited Create;
   FParent := AParent;
+  FState := [];
+  FSpecified := [];
   FTransform := IdentityMatrix;
   FDisplay := dsInline;
-  if FParent <> nil then
+  if (FParent <> nil) then
     FVisible := FParent.FVisible
   else
     FVisible := True;
@@ -3031,11 +3045,10 @@ begin
   FMixBlendMode := bmNormal;
   FIsolation := isoAuto;
   FCssClassName := '';
-  FResolving := False;
   FColor := TSvgColor.Unset;
-  FHasFontSize := False;
   FVectorEffect := veNone;
-  if FParent <> nil then
+  FColorInterpolationFilters := ciLinearRGB;
+  if (FParent <> nil) then
   begin
     FFill := FParent.Fill;
     FStroke := FParent.Stroke;
@@ -3064,7 +3077,7 @@ begin
     FPaintOrder := cDefaultPaintOrder;
     FFontFamily := 'sans-serif';
     FFontSize := TSvgLength.Create(16.0, suPx);
-    FHasFontSize := True;
+    Include(FSpecified, npFontSize); // TODO : It's a bit strange to set this when the property hasn't been set yet
     FFontWeight := TSvgFontWeight.Default;
     FFontStyle := 'normal';
     FTextAnchor := taStart;
@@ -3109,12 +3122,14 @@ end;
 function TSvgNode.DumpNode(Indent: Integer): string;
 begin
   Result := StringOfChar(' ', Indent * 2) + ClassName;
-  if FID <> '' then
+  if (FID <> '') then
     Result := Result + Format(' (id="%s")', [FID]);
-  if FMixBlendMode <> bmNormal then
+  if (FMixBlendMode <> bmNormal) then
     Result := Result + Format(' (mix-blend-mode=%s)', [SvgBlendModeToString(FMixBlendMode)]);
-  if FIsolation <> isoAuto then
+  if (FIsolation <> isoAuto) then
     Result := Result + Format(' (isolation=%s)', [SvgIsolationToString(FIsolation)]);
+  if (npColorInterpolationFilters in FSpecified) then
+    Result := Result + Format(' (color-interpolation-filters=%s)', [SvgColorInterpolationToString(FColorInterpolationFilters)]);
 end;
 
 function TSvgNode.Dump(Indent: Integer): string;
@@ -3133,11 +3148,27 @@ begin
   Result := True;
 end;
 
+function TSvgNode.GetIsRendering: boolean;
+begin
+  Result := (nsRendering in FState);
+end;
+
+procedure TSvgNode.BeginRender;
+begin
+  Include(FState, nsRendering);
+end;
+
+procedure TSvgNode.EndRender;
+begin
+  Exclude(FState, nsRendering);
+end;
+
 function TSvgNode.GetFontSize: TSvgLength;
 begin
-  if FHasFontSize then
+  if (npFontSize in FSpecified) then
     Result := FFontSize
-  else if FParent <> nil then
+  else
+  if (FParent <> nil) then
     Result := FParent.FontSize
   else
     Result := TSvgLength.Create(16.0, suPx);
@@ -3146,12 +3177,32 @@ end;
 procedure TSvgNode.SetFontSize(const Value: TSvgLength);
 begin
   FFontSize := Value;
-  FHasFontSize := True;
+  Include(FSpecified, npFontSize);
+end;
+
+function TSvgNode.GetColorInterpolationFilters: TSvgColorInterpolation;
+begin
+  if (npColorInterpolationFilters in FSpecified) then
+    Result := FColorInterpolationFilters
+  else
+  if (FParent <> nil) then
+    Result := FParent.ColorInterpolationFilters
+  else
+    // W3C SVG 1.1 §11.7.2 / Filter Effects Module Level 1 §2.2:
+    // Initial value of 'color-interpolation-filters' is 'linearRGB'.
+    Result := ciLinearRGB;
+end;
+
+procedure TSvgNode.SetColorInterpolationFilters(const Value: TSvgColorInterpolation);
+begin
+  FColorInterpolationFilters := Value;
+  Include(FSpecified, npColorInterpolationFilters);
 end;
 
 function TSvgNode.Clone(AParent: TSvgNode): TSvgNode;
 begin
   Result := TSvgNodeClass(ClassType).Create(AParent);
+  Result.FSpecified := FSpecified;
   Result.FCssClassName := FCssClassName;
   Result.FStyleAttr := FStyleAttr;
   Result.FTransform := FTransform;
@@ -3167,13 +3218,11 @@ begin
   Result.FEnableBackground := FEnableBackground;
   Result.FFilterID := FFilterID;
   Result.FResolvedFilter := FResolvedFilter;
-  Result.FResolving := False;
   Result.FColor := FColor;
   Result.FRequiredFeatures := FRequiredFeatures;
   Result.FRequiredExtensions := FRequiredExtensions;
   Result.FSystemLanguage := FSystemLanguage;
   Result.FFontFamily := FFontFamily;
-  Result.FHasFontSize := FHasFontSize;
   Result.FFontSize := FFontSize;
   Result.FFontWeight := FFontWeight;
   Result.FFontStyle := FFontStyle;
@@ -3189,6 +3238,7 @@ begin
   Result.FMarkerEnd := FMarkerEnd;
   Result.FPaintOrder := FPaintOrder;
   Result.FVectorEffect := FVectorEffect;
+  Result.FColorInterpolationFilters := FColorInterpolationFilters;
 end;
 
 function TSvgNode.GetColor: TSvgColor;
@@ -3481,7 +3531,7 @@ function TSvgNode.GetFontSizePx: Single;
   end;
 
 begin
-  if not FHasFontSize then
+  if not (npFontSize in FSpecified) then
     Exit(BaseFontSizePx);
 
   case FFontSize.UnitType of
@@ -3692,7 +3742,7 @@ procedure TSvgNode.ParseFontProperty(const AValue: TValuePUtf8Char);
       FFontSize := TSvgLength.Create(AbsoluteSize, suPx)
     else
       FFontSize := TSvgLength.Parse(SizeToken);
-    FHasFontSize := True;
+    Include(FSpecified, npFontSize);
 
     Result := True;
   end;
@@ -3714,7 +3764,7 @@ begin
   FFontStyle := 'normal';
   FFontWeight := TSvgFontWeight.Default;
   FFontSize := TSvgLength.Create(12.0, suPx);
-  FHasFontSize := True;
+  Include(FSpecified, npFontSize);
   FFontFamily := 'sans-serif';
 
   NeedProps := [fpWeight, fpStyle, fpSize];
@@ -3805,6 +3855,7 @@ var
   ValueFloat: Single;
   Color: TSvgColor;
   s: UTF8String;
+  Val: TValuePUtf8Char;
 begin
   case AKeyword of
     attrId:
@@ -4005,7 +4056,7 @@ begin
     attrFontSize:
       begin
         FFontSize := TSvgLength.Parse(AValue);
-        FHasFontSize := True;
+        Include(FSpecified, npFontSize);
       end;
 
     attrFontWeight:
@@ -4055,6 +4106,18 @@ begin
 
     attrVectorEffect:
       FVectorEffect := ParseSvgVectorEffect(AValue);
+
+    attrColorInterpolationFilters:
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+          Exclude(FSpecified, npColorInterpolationFilters)
+        else
+        if TryParseSvgColorInterpolation(Val, FColorInterpolationFilters) then
+          Include(FSpecified, npColorInterpolationFilters)
+      end;
   end;
 end;
 
@@ -7772,11 +7835,11 @@ const
     ID: TValuePUtf8Char;
   begin
     // Abort if node is nil, already being resolved (cycle detected), or max depth reached
-    if (ANode = nil) or ANode.FResolving or (ADepth > MaxUseDepth) then
+    if (ANode = nil) or (nsResolving in ANode.FState) or (ADepth > MaxUseDepth) then
       Exit;
 
     // Mark current node as active in the resolution call stack
-    ANode.FResolving := True;
+    Include(ANode.FState, nsResolving);
     try
       if (ANode is TSvgUseNode) then
       begin
@@ -7791,10 +7854,10 @@ const
           TargetNode := UseNode.FindNodeById(ID);
           // W3C SVG Circular Reference Prevention:
           // Only clone target if TargetNode exists and is not currently being resolved (O(1), zero-allocation)
-          if (TargetNode <> nil) and not TargetNode.FResolving then
+          if (TargetNode <> nil) and (not(nsResolving in TargetNode.FState)) then
           begin
             // Keep TargetNode.FResolving = True active while cloning AND resolving the cloned subtree
-            TargetNode.FResolving := True;
+            Include(TargetNode.FState, nsResolving);
             try
               ClonedNode := TargetNode.Clone(UseNode);
               UseNode.AddChild(ClonedNode);
@@ -7802,7 +7865,7 @@ const
               // Recursively resolve cloned subtree while TargetNode remains marked as resolving
               ProcessNode(ClonedNode, ADepth + 1);
             finally
-              TargetNode.FResolving := False;
+              Exclude(TargetNode.FState, nsResolving);
             end;
           end;
         end;
@@ -7816,7 +7879,7 @@ const
       end;
     finally
       // Reset resolving flag upon exiting node resolution traversal
-      ANode.FResolving := False;
+      Exclude(ANode.FState, nsResolving);
     end;
   end;
 
@@ -7837,10 +7900,10 @@ procedure TSvgDocumentNode.ResolveGradients;
     TargetGradientNode: TSvgGradientNode;
     ID: TValuePUtf8Char;
   begin
-    if (AGradientNode = nil) or AGradientNode.FResolving or (AGradientNode.Href = '') then
+    if (AGradientNode = nil) or (nsResolving in AGradientNode.FState) or (AGradientNode.Href = '') then
       Exit;
 
-    AGradientNode.FResolving := True;
+    Include(AGradientNode.FState, nsResolving);
     try
       ID := ExtractUrlID(AGradientNode.Href);
       ParentTarget := AGradientNode.FindNodeByID(ID);
@@ -7853,7 +7916,7 @@ procedure TSvgDocumentNode.ResolveGradients;
         AGradientNode.InheritFrom(TargetGradientNode);
       end;
     finally
-      AGradientNode.FResolving := False;
+      Exclude(AGradientNode.FState, nsResolving);
     end;
   end;
 
@@ -7953,10 +8016,10 @@ const
     HrefVal, FragVal: TValuePUtf8Char;
     TargetNode, ClonedTarget: TSvgNode;
   begin
-    if (ANode = nil) or ANode.FResolving or (ADepth > MaxImageDepth) then
+    if (ANode = nil) or (nsResolving in ANode.FState) or (ADepth > MaxImageDepth) then
       Exit;
 
-    ANode.FResolving := True;
+    Include(ANode.FState, nsResolving);
     try
       if ANode is TSvgImageNode then
       begin
@@ -7970,9 +8033,9 @@ const
           ImageNode.FragmentId := FragVal.ToUtf8;
           TargetNode := ImageNode.FindNodeByID(FragVal);
 
-          if (TargetNode <> nil) and (not TargetNode.FResolving) then
+          if (TargetNode <> nil) and (not (nsResolving in TargetNode.FState)) then
           begin
-            TargetNode.FResolving := True;
+            Include(TargetNode.FState, nsResolving);
             try
               ClonedTarget := TargetNode.Clone(ImageNode);
               ImageNode.ResolvedTargetNode := ClonedTarget;
@@ -7996,7 +8059,7 @@ const
 
               ProcessNode(ClonedTarget, ADepth + 1);
             finally
-              TargetNode.FResolving := False;
+              Exclude(TargetNode.FState, nsResolving);
             end;
           end;
         end;
@@ -8008,7 +8071,7 @@ const
           ProcessNode(Group.Children[i], ADepth + 1);
       end;
     finally
-      ANode.FResolving := False;
+      Exclude(ANode.FState, nsResolving);
     end;
   end;
 
@@ -8277,10 +8340,10 @@ procedure TSvgDocumentNode.ResolvePatterns;
     TargetPatternNode: TSvgPatternNode;
     ID: TValuePUtf8Char;
   begin
-    if (APat = nil) or APat.FResolving or (APat.Href = '') then
+    if (APat = nil) or (nsResolving in APat.FState) or (APat.Href = '') then
       Exit;
 
-    APat.FResolving := True;
+    Include(APat.FState, nsResolving);
     try
       ID := ExtractUrlID(APat.Href);
       ParentTarget := APat.FindNodeByID(ID);
@@ -8292,7 +8355,7 @@ procedure TSvgDocumentNode.ResolvePatterns;
         APat.InheritFrom(TargetPatternNode);
       end;
     finally
-      APat.FResolving := False;
+      Exclude(APat.FState, nsResolving);
     end;
   end;
 
