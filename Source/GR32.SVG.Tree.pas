@@ -152,6 +152,13 @@ type
     class function Create(AOffset: Single; AColor: TSvgColor; AOpacity: Single = 1.0): TSvgGradientStop; static;
   end;
 
+// Gradient stop lookup; Needs to be public because css uses the lookup.
+type
+  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath,
+    stopTagColor, stopTagId, stopTagClass, stopTagClassName);
+
+function SvgStopTagLookup(const AKeyword: TValuePUtf8Char; var AValue: TSvgStopTagKeyword): boolean;
+
 
 //------------------------------------------------------------------------------
 //
@@ -2490,16 +2497,17 @@ var
 //      SvgStopTagDictionary
 //
 //------------------------------------------------------------------------------
-type
-  TSvgStopTagKeyword = (stopTagNone, stopTagOffset, stopTagStopColor, stopTagStopOpacity, stopTagStyle, stopTagPath,
-    stopTagColor, stopTagId, stopTagClass, stopTagClassName);
-
 const
   sSvgStopTagKeywords: array[TSvgStopTagKeyword] of UTF8String = ('', 'offset', 'stop-color', 'stop-opacity', 'style', 'path',
     'color', 'id', 'class', 'classname');
 
 var
   SvgStopTagDictionary: TSvgKeywordDictionary<TSvgStopTagKeyword>;
+
+function SvgStopTagLookup(const AKeyword: TValuePUtf8Char; var AValue: TSvgStopTagKeyword): boolean;
+begin
+  Result := SvgStopTagDictionary.Lookup(AKeyword, AValue);
+end;
 
 //------------------------------------------------------------------------------
 //
@@ -10889,7 +10897,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-function ParseStrokeDashArray(Values: TValuePUtf8Char): TArray<TSvglength>;
+function ParseStrokeDashArray(Values: TValuePUtf8Char): TArrayOfSvgLength;
 var
   Count: Integer;
   LengthValue: TSvgLength;
@@ -11294,7 +11302,6 @@ var
     PointsUtf8: RawUtf8;
     Value: TValuePUtf8Char;
     Points: TValuePUtf8Char;
-    stopVal: TSvgGradientStop;
     stopPath: TValuePUtf8Char;
     stopStyleUtf8: RawUtf8;
     stopClass: RawUtf8;
@@ -11422,25 +11429,7 @@ var
 
               // 2. Apply matching CSS stylesheet rules (medium cascade priority)
               if (cssStyleSheet <> nil) and (not cssStyleSheet.IsEmpty) then
-                cssStyleSheet.ApplyToStop(AParent, stopClass, stopId,
-                  procedure(const AName, AValue: TValuePUtf8Char)
-                  var
-                    CssStopTag: TSvgStopTagKeyword;
-                    CssN: Single;
-                  begin
-                    if SvgStopTagDictionary.Lookup(AName, CssStopTag) then
-                      case CssStopTag of
-                        stopTagStopColor:
-                          Color := TSvgColor.Parse(AValue);
-
-                        stopTagStopOpacity:
-                          if AValue.TryToPercent(CssN) then
-                            stopOpacity := EnsureRange(CssN, 0.0, 1.0);
-
-                        stopTagColor:
-                          ElementColor := TSvgColor.Parse(AValue);
-                      end;
-                  end);
+                cssStyleSheet.ApplyToStop(AParent, stopClass, stopId, Color, StopOpacity, ElementColor);
 
               // 3. Apply inline style="..." (highest cascade priority)
               if (stopStyleUtf8 <> '') then

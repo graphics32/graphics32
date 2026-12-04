@@ -37,7 +37,8 @@ interface
 uses
   SysUtils, Classes, Generics.Collections,
   GR32.SVG.Utf8,
-  GR32.SVG.Tree;
+  GR32.SVG.Tree,
+  GR32.SVG.Types;
 
 //------------------------------------------------------------------------------
 //
@@ -156,8 +157,6 @@ type
 //------------------------------------------------------------------------------
 type
   TSvgCssStyleSheet = class(TObject)
-  public type
-    TSvgCssApplyPropertyDelegate = reference to procedure(const AName, AValue: TValuePUtf8Char);
   private type
     TSvgCssRuleList = TList<TSvgCssRule>;
   private
@@ -173,7 +172,7 @@ type
     procedure ParseCss(const ACssText: UTF8String);
     procedure ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''); overload;
     procedure ApplyToNode(ANode: TSvgNode; const ATargetId: UTF8String = ''); overload;
-    procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; ACallback: TSvgCssApplyPropertyDelegate; const ATargetId: UTF8String = '');
+    procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; var StopColor: TSvgColor; var StopOpacity: Single; var ElementColor: TSvgColor);
 
     // Note: Rules might be nil if there are no rules
     property Rules: TSvgCssRuleList read FRules;
@@ -188,6 +187,8 @@ type
 
 implementation
 
+uses
+  Math;
 
 //------------------------------------------------------------------------------
 //
@@ -904,13 +905,33 @@ end;
 //------------------------------------------------------------------------------
 
 procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String;
-  ACallback: TSvgCssApplyPropertyDelegate; const ATargetId: UTF8String);
+  var StopColor: TSvgColor; var StopOpacity: Single; var ElementColor: TSvgColor);
+
+  procedure Apply(const AName, AValue: TValuePUtf8Char);
+  var
+    CssStopTag: TSvgStopTagKeyword;
+    CssN: Single;
+  begin
+    if SvgStopTagLookup(AName, CssStopTag) then
+      case CssStopTag of
+        stopTagStopColor:
+          StopColor := TSvgColor.Parse(AValue);
+
+        stopTagStopOpacity:
+          if AValue.TryToPercent(CssN) then
+            StopOpacity := EnsureRange(CssN, 0.0, 1.0);
+
+        stopTagColor:
+          ElementColor := TSvgColor.Parse(AValue);
+      end;
+  end;
+
 var
   i, j: Integer;
   Rule: TSvgCssRule;
   StopTag: TValuePUtf8Char;
 begin
-  if (AParentNode = nil) or (IsEmpty) or (not Assigned(ACallback)) then
+  if (AParentNode = nil) or (IsEmpty) then
     Exit;
 
   if (FMatchingRules <> nil) then
@@ -919,7 +940,7 @@ begin
   StopTag := TValuePUtf8Char.FromString('stop');
 
   for Rule in FRules do
-    if Rule.Selector.MatchesChild(AParentNode, StopTag, AClassName, AElementId, ATargetId) then
+    if Rule.Selector.MatchesChild(AParentNode, StopTag, AClassName, AElementId) then
     begin
       if (FMatchingRules = nil) then
         FMatchingRules := TSvgCssRuleList.Create;
@@ -944,7 +965,7 @@ begin
 
   for Rule in FMatchingRules do
     for j := 0 to High(Rule.Properties) do
-      ACallback(TValuePUtf8Char.FromString(Rule.Properties[j].Name), TValuePUtf8Char.FromString(Rule.Properties[j].Value));
+      Apply(TValuePUtf8Char.FromString(Rule.Properties[j].Name), TValuePUtf8Char.FromString(Rule.Properties[j].Value));
 
   if (FMatchingRules <> nil) then
     FMatchingRules.Clear;
