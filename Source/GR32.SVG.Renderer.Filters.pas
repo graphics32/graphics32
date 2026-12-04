@@ -41,6 +41,7 @@ interface
 // We can enable this on a filter-by-filter basis since it isn't really
 // that important, and most renderers ignore the problem anyway
 {-$define SVG32_FEDISPLACEMENTMAP_GAMMA}
+{$define SVG32_FECOMPONENTTRANSFER_GAMMA}
 
 
 uses
@@ -335,7 +336,7 @@ type
 type
   TFilterRendererComponentTransfer = class(TFilterRenderer)
   private
-    class procedure BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8);
+    class procedure BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8; IsColorChannel: boolean);
   public
     class procedure Render(Renderer: TSvgRenderer; Node: TSvgFilterPrimitiveNode; var FilterContext: TFilterContext); override;
   end;
@@ -1877,7 +1878,62 @@ end;
 //
 //------------------------------------------------------------------------------
 
-class procedure TFilterRendererComponentTransfer.BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8);
+class procedure TFilterRendererComponentTransfer.BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8; IsColorChannel: boolean);
+{$if defined(SVG32_FECOMPONENTTRANSFER_GAMMA)}
+  function sRGB2Linear(Value: Single): Single; inline;
+  begin
+    if (Value >= 0.04045) then
+      Result := Power((Value + 0.055) * (1 / 1.055), 2.4)
+    else
+      Result := Value * (1 / 12.92);
+  end;
+
+  function Linear2sRGB(Value: Single): Single; inline;
+  begin
+    if (Value >= 0.0031308) then
+      Result := 1.055 * Power(Value, 1 / 2.4) - 0.055
+    else
+      Result := Value * 12.92;
+  end;
+
+  function FromByte(Value: Integer): Single;
+  begin
+    Result := Value * OneOver255;
+    if (IsColorChannel) then
+      Result := sRGB2Linear(Result);
+  end;
+
+  function ToByte(Value: Single): Byte;
+  begin
+    if (Value <= 0.0) then
+      Result := 0
+    else
+    if (Value >= 1.0) then
+      Result := 255
+    else
+    begin
+      if (IsColorChannel) then
+        Value := Linear2sRGB(Value);
+      Result := Round(Value * 255.0);
+    end;
+  end;
+{$else}
+  function FromByte(Value: Integer): Single;
+  begin
+    Result := Value * OneOver255;
+  end;
+
+  function ToByte(Value: Single): Byte;
+  begin
+    if (Value <= 0.0) then
+      Result := 0
+    else
+    if (Value >= 1.0) then
+      Result := 255
+    else
+      Result := Round(Value * 255.0);
+  end;
+{$ifend}
 var
   i, n, k: Integer;
   c, val, t, fIndex: Single;
@@ -1902,13 +1958,14 @@ begin
 
         if (n = 1) then
         begin
-          for i := 0 to 255 do
-            LUT[i] := Clamp(Round(FuncNode.TableValues[0] * 255.0));
+          LUT[0] := ToByte(FuncNode.TableValues[0]);
+          for i := 1 to 255 do
+            LUT[i] := LUT[0];
         end else
         begin
           for i := 0 to 255 do
           begin
-            c := i * OneOver255;
+            c := FromByte(i);
             fIndex := c * (n - 1);
             k := Trunc(fIndex);
             if (k >= n - 1) then
@@ -1920,7 +1977,7 @@ begin
               v2 := FuncNode.TableValues[k + 1];
               val := v1 + t * (v2 - v1);
             end;
-            LUT[i] := Clamp(Round(val * 255.0));
+            LUT[i] := ToByte(val);
           end;
         end;
       end;
@@ -1933,11 +1990,11 @@ begin
 
         for i := 0 to 255 do
         begin
-          c := i * OneOver255;
+          c := FromByte(i);
           k := Trunc(c * n);
           if (k >= n) then
             k := n - 1;
-          LUT[i] := Clamp(Round(FuncNode.TableValues[k] * 255.0));
+          LUT[i] := ToByte(FuncNode.TableValues[k]);
         end;
       end;
 
@@ -1945,9 +2002,9 @@ begin
       begin
         for i := 0 to 255 do
         begin
-          c := i * OneOver255;
+          c := FromByte(i);
           val := FuncNode.Slope * c + FuncNode.Intercept;
-          LUT[i] := Clamp(Round(val * 255.0));
+          LUT[i] := ToByte(val);
         end;
       end;
 
@@ -1965,15 +2022,18 @@ begin
           else
             val := 0.0;
         end else
+        if (FuncNode.Exponent = 0.0) then
+          val := FuncNode.Amplitude + FuncNode.Offset
+        else
           val := FuncNode.Offset;
 
-        LUT[0] := Clamp(Round(val * 255.0));
+        LUT[0] := ToByte(val);
 
         for i := 1 to 255 do
         begin
-          c := i * OneOver255;
+          c := FromByte(i);
           val := FuncNode.Amplitude * Math.Power(c, FuncNode.Exponent) + FuncNode.Offset;
-          LUT[i] := Clamp(Round(val * 255.0));
+          LUT[i] := ToByte(val);
         end;
       end;
   end;
@@ -2023,10 +2083,10 @@ begin
       FuncA := TSvgFeFuncANode(ChildNode);
   end;
 
-  BuildLUT(FuncR, LutR);
-  BuildLUT(FuncG, LutG);
-  BuildLUT(FuncB, LutB);
-  BuildLUT(FuncA, LutA);
+  BuildLUT(FuncR, LutR, True);
+  BuildLUT(FuncG, LutG, True);
+  BuildLUT(FuncB, LutB, True);
+  BuildLUT(FuncA, LutA, False);
 
   Count := FilterContext.CurrentSurface.Bitmap.PixelCount;
   pSource := PColor32Entry(FilterContext.CurrentSurface.Bitmap.Bits);
