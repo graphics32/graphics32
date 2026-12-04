@@ -352,7 +352,7 @@ end;
 
 function SamePoint(const A, B: TFloatPoint; SqrDist: Double): Boolean;
 begin
-  Result := SqrDistance(A, B) < SqrDist;
+  Result := (SqrDistance(A, B) < SqrDist);
 end;
 
 
@@ -377,7 +377,7 @@ end;
 function Distance(const V1, V2: TFixedPoint): TFixed;
 begin
   Result :=
-    Fixed(Hypot((V2.X - V1.X) * FixedToFloat, (V2.Y - V1.Y) * FixedToFloat));
+    GR32_Math.FixedHypot(V2.X - V1.X, V2.Y - V1.Y);
 end;
 
 function SqrDistance(const V1, V2: TFixedPoint): TFixed;
@@ -606,14 +606,12 @@ end;
 
 function PerpendicularDistance(const P, P1, P2: TFixedPoint): TFixed;
 begin
-  Result := Fixed(Abs((P.x - P2.x) * (P1.y - P2.y) - (P.y - P2.y) *
-    (P1.x - P2.x)) * FixedToFloat / Hypot((P1.x - P2.x) * FixedToFloat,
-    (P1.y - P2.y) * FixedToFloat));
+  Result := Fixed(Abs((P.x - P2.x) * (P1.y - P2.y) - (P.y - P2.y) * (P1.x - P2.x)) / GR32_Math.FixedHypot(P1.x - P2.x, P1.y - P2.y));
 end;
 
 function SamePoint(const A, B: TFixedPoint; SqrDist: TFixed): Boolean; overload;
 begin
-  Result := SqrDistance(A, B) < SqrDist;
+  Result := (SqrDistance(A, B) < SqrDist);
 end;
 
 
@@ -659,13 +657,12 @@ end;
 
 function PerpendicularDistance(const P, P1, P2: TPoint): TFloat;
 begin
-  Result := Abs((P.x - P2.x) * (P1.y - P2.y) - (P.y - P2.y) * (P1.x - P2.x)) /
-    Math.Hypot(P1.x - P2.x, P1.y - P2.y);
+  Result := Abs((P.x - P2.x) * (P1.y - P2.y) - (P.y - P2.y) * (P1.x - P2.x)) / Math.Hypot(P1.x - P2.x, P1.y - P2.y);
 end;
 
 function SamePoint(const A, B: TPoint; SqrDist: integer): Boolean; overload;
 begin
-  Result := SqrDistance(A, B) < SqrDist;
+  Result := (SqrDistance(A, B) < SqrDist);
 end;
 
 end.

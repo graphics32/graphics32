@@ -626,7 +626,7 @@ var
 
   function Hypot(const A: TFloatPoint): TFloat; inline;
   begin
-    Result := FastSqrt(A.X * A.X + A.Y * A.Y);
+    Result := FastSqrt(A.X * A.X + A.Y * A.Y); // TODO : Is this really faster than GR32_Math.Hypot?
   end;
 
   function CubicEval(const A, B, C, D: TFloatPoint; const U: TFloat): TFloatPoint; inline;

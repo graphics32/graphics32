@@ -5277,7 +5277,7 @@ begin
     nx := X2 - X1; ny := Y2 - Y1;
     Inc(X1, 127); Inc(Y1, 127); Inc(X2, 127); Inc(Y2, 127);
 
-    hyp := Hypot(nx, ny);
+    hyp := GR32_Math.Hypot(nx, ny);
     if hyp = 0 then
       Exit;
 
@@ -5407,7 +5407,7 @@ begin
     nx := X2 - X1; ny := Y2 - Y1;
     Inc(X1, 127); Inc(Y1, 127); Inc(X2, 127); Inc(Y2, 127);
 
-    hyp := Hypot(nx, ny);
+    hyp := GR32_Math.Hypot(nx, ny);
     if hyp = 0 then
       Exit;
 
@@ -5455,7 +5455,7 @@ begin
     nx := X2 - X1; ny := Y2 - Y1;
     Inc(X1, 127); Inc(Y1, 127); Inc(X2, 127); Inc(Y2, 127);
 
-    hyp := Hypot(nx, ny);
+    hyp := GR32_Math.Hypot(nx, ny);
     if hyp = 0 then
       Exit;
 

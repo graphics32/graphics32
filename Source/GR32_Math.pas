@@ -59,6 +59,7 @@ function FixedRound(A: TFixed): Integer; {$IFDEF PUREPASCAL} inline; {$ENDIF}
 function FixedSqr(Value: TFixed): TFixed;
 function FixedSqrtLP(Value: TFixed): TFixed;      // 8-bit precision
 function FixedSqrtHP(Value: TFixed): TFixed;      // 16-bit precision
+function FixedHypot(const X, Y: TFixed): TFixed;  // 80 or 64-bit precision
 // Fixed point interpolation
 function FixedCombine(W, X, Y: TFixed): TFixed;
 
@@ -72,6 +73,7 @@ procedure SinCos(const Theta: TFloat; out Sin, Cos: TFloat); overload;
 procedure SinCos(const Theta, Radius: Single; out Sin, Cos: Single); overload;
 procedure SinCos(const Theta, ScaleX, ScaleY: TFloat; out Sin, Cos: Single); overload;
 function Hypot(const X, Y: TFloat): TFloat; overload;
+function Hypot(const X, Y: Double): Double; overload;
 function Hypot(const X, Y: Integer): Integer; overload;
 // Fast*: Fast approximations
 function FastSqrt(const Value: TFloat): TFloat; {$IFDEF PUREPASCAL} inline; {$ENDIF}
@@ -857,6 +859,11 @@ begin
   Result := Sqrt(Sqr(X) + Sqr(Y));
 end;
 
+function Hypot(const X, Y: Double): Double;
+begin
+  Result := Sqrt(Sqr(X) + Sqr(Y));
+end;
+
 {$ELSE}
 
 function Hypot(const X, Y: TFloat): TFloat; {$IFDEF FPC} assembler; {$IFDEF TARGET_X64} nostackframe; {$ENDIF}{$ENDIF}
@@ -883,27 +890,9 @@ asm
 {$ifend}
 end;
 
-{$ENDIF}
-
-//------------------------------------------------------------------------------
-
-{$if defined(PUREPASCAL) or (True)}
-
-function Hypot(const X, Y: Integer): Integer;
-begin
-  Result := Round({$ifndef FPC}System.{$endif}Math.Hypot(X, Y));
-end;
-
-{$else}
-
-// TODO : Disabled for some reason. Document why!
-function Hypot(const X, Y: Integer): Integer; {$IFDEF FPC} assembler; {$IFDEF TARGET_X64}nostackframe;{$ENDIF} {$ENDIF}
+function Hypot(const X, Y: Double): Double; {$IFDEF FPC} assembler; {$IFDEF TARGET_X64} nostackframe; {$ENDIF}{$ENDIF}
 asm
 {$if defined(TARGET_x86)}
-
-        IMUL    RAX, RCX, RDX
-
-{$elseif defined(TARGET_x64)}
 
         FLD     X
         FMUL    ST,ST
@@ -911,9 +900,104 @@ asm
         FMUL    ST,ST
         FADDP   ST(1),ST
         FSQRT
-        FISTP   [ESP - 4]
-        MOV     EAX, [ESP - 4]
         FWAIT
+
+{$elseif defined(TARGET_x64)}
+
+        MULSD   XMM0, XMM0
+        MULSD   XMM1, XMM1
+        ADDSD   XMM0, XMM1
+        SQRTSD  XMM0, XMM0
+
+{$else}
+{$error 'Missing target'}
+{$ifend}
+end;
+
+{$ENDIF}
+
+//------------------------------------------------------------------------------
+
+{$if defined(PUREPASCAL)}
+
+function Hypot(const X, Y: Integer): Integer;
+begin
+  Result := Round({$ifndef FPC}System.{$endif}Math.Hypot(X, Y));
+end;
+
+function Hypot(const X, Y: TFixed): TFixed;
+{$if defined(FPC)}
+const
+  ToDouble: Double = 1.0;
+{$ifend}
+begin
+{$if (not defined(FPC))}
+  Result := Round(Sqrt(Sqr(Double(X)) + Sqr(Double(Y))));
+{$else}
+  Result := Round(Sqrt(Sqr(ToDouble * X)) + Sqr(ToDouble * Y)));
+{$ifend}
+end;
+
+{$else}
+
+// Note that Hypot(integer) FixedHypot(TFixed) are identical. Keep them that way.
+function Hypot(const X, Y: integer): integer; {$IFDEF FPC} assembler; {$IFDEF TARGET_X64} nostackframe; {$ENDIF}{$ENDIF}
+asm
+{$if defined(TARGET_x86)}
+
+        PUSH    EAX
+        FILD    DWORD PTR [ESP]
+        FMUL    ST,ST
+        MOV     [ESP], EDX
+        FILD    DWORD PTR [ESP]
+        FMUL    ST,ST
+        FADDP   ST(1),ST
+        FSQRT
+        FISTP   DWORD PTR [ESP]
+        POP     EAX
+        FWAIT
+
+{$elseif defined(TARGET_x64)}
+
+        CVTSI2SD XMM0, ECX
+        CVTSI2SD XMM1, EDX
+        MULSD    XMM0, XMM0
+        MULSD    XMM1, XMM1
+        ADDSD    XMM0, XMM1
+        SQRTSD   XMM0, XMM0
+        CVTSD2SI EAX, XMM0
+
+{$else}
+{$error 'Missing target'}
+{$ifend}
+end;
+
+function FixedHypot(const X, Y: TFixed): TFixed; {$IFDEF FPC} assembler; {$IFDEF TARGET_X64} nostackframe; {$ENDIF}{$ENDIF}
+asm
+{$if defined(TARGET_x86)}
+
+        PUSH    EAX
+        FILD    DWORD PTR [ESP]
+        FMUL    ST,ST
+        MOV     [ESP], EDX
+        FILD    DWORD PTR [ESP]
+        FMUL    ST,ST
+        FADDP   ST(1),ST
+        FSQRT
+        FISTP   DWORD PTR [ESP]
+        POP     EAX
+        FWAIT
+
+{$elseif defined(TARGET_x64)}
+
+        CVTSI2SD XMM0, ECX
+        CVTSI2SD XMM1, EDX
+        MULSD    XMM0, XMM0
+        MULSD    XMM1, XMM1
+        ADDSD    XMM0, XMM1
+        SQRTSD   XMM0, XMM0
+        CVTSD2SI EAX, XMM0
+
 {$else}
 {$error 'Missing target'}
 {$ifend}
