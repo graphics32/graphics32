@@ -226,6 +226,7 @@ uses
   Img32.SVG.Path,
   Img32.SVG.Core,
 {$ifend}
+  GR32.ImageFormats.PNG32,
   GR32.Platform,
   GR32.SVG.Types;
 
@@ -886,13 +887,15 @@ end;
 procedure TFormSVGviewer.ActionSaveExecute(Sender: TObject);
 var
   Filename: string;
+  Path: string;
   Bitmap: TBitmap32;
 begin
   if (FFilename = '') then
     exit;
   Filename := TPath.ChangeExtension(FFilename, '.png');
+  Path := TPath.GetDirectoryName(FFilename);
 
-  if (not PromptForFileName(Filename)) then
+  if (not PromptForFileName(Filename, 'png files (*.png)|*.png', '.png', 'Save to PNG', Path, True)) then
     exit;
 
   Bitmap := TBitmap32.Create;
