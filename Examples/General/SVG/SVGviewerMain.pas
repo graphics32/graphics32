@@ -807,7 +807,7 @@ begin
     TMemoryStream(Stream).LoadFromFile(ExternalFilename)
   else
   begin
-    FileStream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
+    FileStream := TFileStream.Create(ExternalFilename, fmOpenRead or fmShareDenyWrite);
     try
       Stream.CopyFrom(FileStream, FileStream.Size);
     finally

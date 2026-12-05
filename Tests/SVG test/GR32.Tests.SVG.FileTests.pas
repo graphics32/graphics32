@@ -79,6 +79,7 @@ type
   protected
   public
     class function HandlesFiles(const AFilename: string): Boolean; override;
+    procedure ResolveExternalFileHandler(Sender: TObject; const AFilename: string; Stream: TStream; var Allow: boolean);
   published
     procedure TestCompareSvgToPng;
   end;
@@ -94,6 +95,7 @@ type
 implementation
 
 uses
+  GR32.SVG.Renderer,
   GR32_Blend,
   GR32_PortableNetworkGraphic;
 
@@ -225,6 +227,34 @@ begin
   Result := SameText(TPath.GetExtension(AFilename), '.svg');
 end;
 
+procedure TSvgCompareFileTest.ResolveExternalFileHandler(Sender: TObject; const AFilename: string; Stream: TStream;
+  var Allow: boolean);
+var
+  DocumentFolder: string;
+  ExternalFilename: string;
+  FileStream: TFileStream;
+begin
+  DocumentFolder := TPath.GetDirectoryName(TestFilename);
+  DocumentFolder := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), DocumentFolder);
+  ExternalFilename := TPath.Combine(DocumentFolder, AFilename, False);
+
+  if (not TFile.Exists(ExternalFilename)) then
+    exit;
+
+  if (Stream is TMemoryStream) then
+    TMemoryStream(Stream).LoadFromFile(ExternalFilename)
+  else
+  begin
+    FileStream := TFileStream.Create(ExternalFilename, fmOpenRead or fmShareDenyWrite);
+    try
+      Stream.CopyFrom(FileStream, FileStream.Size);
+    finally
+      FileStream.Free;
+    end;
+  end;
+  Allow := True;
+end;
+
 procedure TSvgCompareFileTest.TestCompareSvgToPng;
 var
   PngFileName: string;
@@ -280,6 +310,9 @@ begin
           SvgDoc.LoadFromFile(TestFileName);
           Check(SvgDoc.Root <> nil,
             Format('Failed to parse SVG document: "%s"', [TestFileName]));
+
+          SvgDoc.Renderer.ProcessingMode := pmStatic; // Allow external files
+          SvgDoc.Renderer.OnResolveExternalFile := ResolveExternalFileHandler;
 
           // Render even though the result might be UB so we also verify that we don't crash on render
           SvgDoc.Draw(ActualBmp);
@@ -366,7 +399,17 @@ type
   TCompareFolderTestSuite = class(TFolderTestSuite)
   protected
     procedure RunTest(testResult: TTestResult); override;
+    procedure ProcessFolder(Suite: ITestSuite; TestClass: TFileTestCaseClass; const NameOfMethod, Path, FileMask: string;
+        Recursive: Boolean); override;
   end;
+
+procedure TCompareFolderTestSuite.ProcessFolder(Suite: ITestSuite; TestClass: TFileTestCaseClass; const NameOfMethod, Path,
+  FileMask: string; Recursive: Boolean);
+begin
+  if TFile.Exists(TPath.Combine(Path, '.ignore')) then
+    exit;
+  inherited;
+end;
 
 procedure TCompareFolderTestSuite.RunTest(testResult: TTestResult);
 begin
