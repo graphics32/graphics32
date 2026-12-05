@@ -36,15 +36,20 @@ interface
 
 uses
   SysUtils, Classes,
-  GR32, GR32.SVG.Types, GR32.SVG.Tree, GR32.SVG.Renderer, GR32.SVG.Renderer.Filters;
+  GR32,
+  GR32.SVG.Types,
+  GR32.SVG.Tree,
+  GR32.SVG.Renderer;
 
 type
   TSvgDocument = class(TPersistent)
   private
     FRoot: TSvgDocumentNode;
+    FRenderer: TSvgRenderer;
     function GetWidth: TSvgLength;
     function GetHeight: TSvgLength;
     function GetViewBox: TSvgViewBox;
+    function GetRenderer: TSvgRenderer;
   public
     constructor Create; virtual;
     destructor Destroy; override;
@@ -62,6 +67,8 @@ type
     property Width: TSvgLength read GetWidth;
     property Height: TSvgLength read GetHeight;
     property ViewBox: TSvgViewBox read GetViewBox;
+
+    property Renderer: TSvgRenderer read GetRenderer;
   end;
 
 implementation
@@ -80,6 +87,7 @@ end;
 destructor TSvgDocument.Destroy;
 begin
   Clear;
+  FRenderer.Free;
   inherited Destroy;
 end;
 
@@ -93,7 +101,7 @@ var
   utf8Text: UTF8String;
 begin
   Clear;
-  if AStream = nil then
+  if (AStream = nil) then
     exit;
 
   SetLength(utf8Text, AStream.Size - AStream.Position);
@@ -119,13 +127,13 @@ end;
 procedure TSvgDocument.LoadFromText(const AXmlText: string);
 begin
   Clear;
-  if AXmlText <> '' then
+  if (AXmlText <> '') then
     FRoot := ParseSvgXml(UTF8String(AXmlText));
 end;
 
 function TSvgDocument.GetWidth: TSvgLength;
 begin
-  if FRoot <> nil then
+  if (FRoot <> nil) then
     Result := FRoot.Width
   else
     Result := TSvgLength.Create(0, suPx);
@@ -133,10 +141,17 @@ end;
 
 function TSvgDocument.GetHeight: TSvgLength;
 begin
-  if FRoot <> nil then
+  if (FRoot <> nil) then
     Result := FRoot.Height
   else
     Result := TSvgLength.Create(0, suPx);
+end;
+
+function TSvgDocument.GetRenderer: TSvgRenderer;
+begin
+  if (FRenderer = nil) then
+    FRenderer := TSvgRenderer.Create;
+  Result := FRenderer;
 end;
 
 function TSvgDocument.GetViewBox: TSvgViewBox;
@@ -155,7 +170,7 @@ end;
 
 procedure TSvgDocument.Draw(ATarget: TCustomBitmap32);
 begin
-  if ATarget <> nil then
+  if (ATarget <> nil) then
     Draw(ATarget, ATarget.BoundsRect);
 end;
 
@@ -165,20 +180,11 @@ begin
 end;
 
 procedure TSvgDocument.Draw(ATarget: TCustomBitmap32; const ARect: TFloatRect);
-var
-  Renderer: TSvgRenderer;
 begin
   if (FRoot = nil) or (ATarget = nil) then
     Exit;
 
-  Renderer := TSvgRenderer.Create;
-  try
-
-    Renderer.RenderDocument(ATarget, FRoot, ARect);
-
-  finally
-    Renderer.Free;
-  end;
+  Renderer.RenderDocument(ATarget, FRoot, ARect);
 end;
 
 end.
