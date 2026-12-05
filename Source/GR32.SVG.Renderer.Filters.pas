@@ -40,7 +40,7 @@ interface
 // assume the input is sRGB and do the conversion to linear.
 // We can enable this on a filter-by-filter basis since it isn't really
 // that important, and most renderers ignore the problem anyway
-{-$define SVG32_FEDISPLACEMENTMAP_GAMMA}
+{$define SVG32_FEDISPLACEMENTMAP_GAMMA}
 {$define SVG32_FECOMPONENTTRANSFER_GAMMA}
 
 
@@ -336,7 +336,7 @@ type
 type
   TFilterRendererComponentTransfer = class(TFilterRenderer)
   private
-    class procedure BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8; IsColorChannel: boolean);
+    class procedure BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8; LinearRGB: boolean);
   public
     class procedure Render(Renderer: TSvgRenderer; Node: TSvgFilterPrimitiveNode; var FilterContext: TFilterContext); override;
   end;
@@ -390,12 +390,11 @@ type
 type
   TFilterRendererDisplacementMap = class(TFilterRenderer)
   private class var
-{$if defined(SVG32_FEDISPLACEMENTMAP_GAMMA)}
     FInvGammaTable: TGammaTable8Bit;
-{$ifend}
   private
     class constructor Create;
-    class function GetChannelValue(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte; static;
+    class function GetChannelValueLinear(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte; static;
+    class function GetChannelValueSRGB(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte; static;
   public
     class procedure AdjustOutputRect(Node: TSvgFilterPrimitiveNode; const FilterContext: TFilterContext; var AOutputRect: TFloatRect); override;
     class procedure AdjustInputRect(Node: TSvgFilterPrimitiveNode; const FilterContext: TFilterContext; var AInputRect: TFloatRect); override;
@@ -1878,8 +1877,9 @@ end;
 //
 //------------------------------------------------------------------------------
 
-class procedure TFilterRendererComponentTransfer.BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8; IsColorChannel: boolean);
+class procedure TFilterRendererComponentTransfer.BuildLUT(FuncNode: TSvgFeFuncNode; var LUT: TLUT8; LinearRGB: boolean);
 {$if defined(SVG32_FECOMPONENTTRANSFER_GAMMA)}
+
   function sRGB2Linear(Value: Single): Single; inline;
   begin
     if (Value >= 0.04045) then
@@ -1899,7 +1899,7 @@ class procedure TFilterRendererComponentTransfer.BuildLUT(FuncNode: TSvgFeFuncNo
   function FromByte(Value: Integer): Single;
   begin
     Result := Value * OneOver255;
-    if (IsColorChannel) then
+    if (LinearRGB) then
       Result := sRGB2Linear(Result);
   end;
 
@@ -1912,7 +1912,7 @@ class procedure TFilterRendererComponentTransfer.BuildLUT(FuncNode: TSvgFeFuncNo
       Result := 255
     else
     begin
-      if (IsColorChannel) then
+      if (LinearRGB) then
         Value := Linear2sRGB(Value);
       Result := Round(Value * 255.0);
     end;
@@ -2047,6 +2047,7 @@ var
   LutR, LutG, LutB, LutA: TLUT8;
   i, Count: Integer;
   pSource, pDest: PColor32Entry;
+  LinearRGB: boolean;
 begin
   Input := ResolveSurface(Node.ResolvedIn1, FilterContext);
   if (Input.Bitmap <> FilterContext.UnnamedSurface) then
@@ -2083,9 +2084,15 @@ begin
       FuncA := TSvgFeFuncANode(ChildNode);
   end;
 
-  BuildLUT(FuncR, LutR, True);
-  BuildLUT(FuncG, LutG, True);
-  BuildLUT(FuncB, LutB, True);
+{$if defined(SVG32_FECOMPONENTTRANSFER_GAMMA)}
+  LinearRGB := (Node.ColorInterpolationFilters = ciLinearRGB);
+{$else}
+  LinearRGB := False;
+{$ifend}
+
+  BuildLUT(FuncR, LutR, LinearRGB);
+  BuildLUT(FuncG, LutG, LinearRGB);
+  BuildLUT(FuncB, LutB, LinearRGB);
   BuildLUT(FuncA, LutA, False);
 
   Count := FilterContext.CurrentSurface.Bitmap.PixelCount;
@@ -2433,9 +2440,7 @@ end;
 
 class constructor TFilterRendererDisplacementMap.Create;
 begin
-{$if defined(SVG32_FEDISPLACEMENTMAP_GAMMA)}
   SetInv_sRGB(FInvGammaTable);
-{$ifend}
 end;
 
 class procedure TFilterRendererDisplacementMap.AdjustOutputRect(Node: TSvgFilterPrimitiveNode; const FilterContext: TFilterContext; var AOutputRect: TFloatRect);
@@ -2470,18 +2475,24 @@ begin
   GR32.InflateRect(AInputRect, MaxDisp, MaxDisp);
 end;
 
-class function TFilterRendererDisplacementMap.GetChannelValue(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte;
+class function TFilterRendererDisplacementMap.GetChannelValueLinear(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte;
 begin
   case Channel of
-{$if defined(SVG32_FEDISPLACEMENTMAP_GAMMA)}
     csR: Result := FInvGammaTable[Color.R];
     csG: Result := FInvGammaTable[Color.G];
     csB: Result := FInvGammaTable[Color.B];
-{$else}
+    csA: Result := Color.A;
+  else
+    Result := Color.A;
+  end;
+end;
+
+class function TFilterRendererDisplacementMap.GetChannelValueSRGB(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte;
+begin
+  case Channel of
     csR: Result := Color.R;
     csG: Result := Color.G;
     csB: Result := Color.B;
-{$ifend}
     csA: Result := Color.A;
   else
     Result := Color.A;
@@ -2489,6 +2500,8 @@ begin
 end;
 
 class procedure TFilterRendererDisplacementMap.Render(Renderer: TSvgRenderer; Node: TSvgFilterPrimitiveNode; var FilterContext: TFilterContext);
+type
+  TGetChannelValue = function(const Color: TColor32Entry; Channel: TSvgChannelSelector): Byte;
 var
   DispNode: TSvgFeDisplacementMapNode;
   Input1, Input2: TSurface;
@@ -2503,6 +2516,8 @@ var
   XNext: Integer;
   V00X, V10X, V01X, V11X: Byte;
   V00Y, V10Y, V01Y, V11Y: Byte;
+var
+  GetChannelValue: TGetChannelValue;
 begin
   DispNode := TSvgFeDisplacementMapNode(Node);
   Input1 := ResolveSurface(DispNode.ResolvedIn1, FilterContext);
@@ -2543,6 +2558,13 @@ begin
       Input1.Bitmap.CopyMapTo(FilterContext.CurrentSurface.Bitmap);
       Exit;
     end;
+
+{$if defined(SVG32_FEDISPLACEMENTMAP_GAMMA)}
+    if (Node.ColorInterpolationFilters = ciLinearRGB) then
+      GetChannelValue := GetChannelValueLinear
+    else
+{$ifend}
+      GetChannelValue := GetChannelValueSRGB;
 
     RemapTransform := TRemapTransformation.Create;
     try
