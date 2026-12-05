@@ -4803,7 +4803,7 @@ begin
     if CanRasterizeText(ATarget) then
       BitmapWithFont := ATarget
     else
-    if CanRasterizeText(FTarget) then
+    if (FTarget <> nil) and CanRasterizeText(FTarget) then
       BitmapWithFont := FTarget
     else
     begin
@@ -5516,7 +5516,7 @@ begin
     if CanRasterizeText(ATarget) then
       BitmapWithFont := ATarget
     else
-    if CanRasterizeText(FTarget) then
+    if (FTarget <> nil) and CanRasterizeText(FTarget) then
       BitmapWithFont := FTarget
     else
     begin
@@ -5590,6 +5590,7 @@ var
   i: Integer;
   NeedsOffscreen: Boolean;
   SaveCombineMode, CombineMode: TCombineMode;
+  SaveTarget: TCustomBitmap32;
 begin
   if (ATarget = nil) then
     exit;
@@ -5607,6 +5608,14 @@ begin
   // Guard against self-referencing clip-path, clip-mask etc.
   if (FRecursionDepth > cMaxRecursions) then
     Exit;
+
+  // Ensure that we have a FTarget in case RenderNode is being called directly
+  // (e.g. in the case of a nested svg document). We do this so we can get
+  // access to the target bitmap's backend in case we need it for its
+  // associated font.
+  SaveTarget := FTarget;
+  if (FTarget = nil) then
+    FTarget := ATarget;
 
   SaveCombineMode := ATarget.CombineMode;
   ANode.BeginRender;
@@ -5738,6 +5747,7 @@ begin
     Dec(FRecursionDepth);
     ANode.EndRender;
     ATarget.CombineMode := SaveCombineMode;
+    FTarget := SaveTarget;
   end;
 end;
 
