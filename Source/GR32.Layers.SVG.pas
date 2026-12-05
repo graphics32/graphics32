@@ -54,6 +54,7 @@ type
   private
     FRenderer: TSvgRenderer;
     FSvgNode: TSvgDocumentNode;
+    FCachedLocation: TFloatRect;
     FCachedAdjustedLocation: TFloatRect;
     FCachedUpdateRect: TRect;
     procedure SetSvgNode(Value: TSvgDocumentNode);
@@ -111,6 +112,7 @@ begin
   if Value = FSvgNode then
     exit;
 
+  FCachedLocation := Default(TFloatRect);
   FCachedAdjustedLocation := Default(TFloatRect);
 
   Changing;
@@ -142,12 +144,16 @@ begin
   if (FSvgNode <> nil) then
   begin
     UpdateRect := GetAdjustedLocation;
-    
-    if (FCachedAdjustedLocation <>  UpdateRect) then
+
+    // We check Location in the rare case where Location and the viewport
+    // scale change simultaneously in opposite directions, which could leave
+    // FCachedAdjustedLocation=UpdateRect but FCachedUpdateRect stale.
+    if (FCachedAdjustedLocation <> UpdateRect) or (FCachedLocation <> Location) then
     begin
+      FCachedLocation := Location;
       FCachedAdjustedLocation := UpdateRect;
-      
-      RenderedBounds := FRenderer.GetDocumentBounds(FSvgNode, UpdateRect);
+
+      RenderedBounds := FRenderer.GetDocumentBounds(FSvgNode, UpdateRect, Location.Width, Location.Height);
 {$if defined(FPC)}
        GR32.UnionRect(UpdateRect, UpdateRect, RenderedBounds);
 {$else}
@@ -159,7 +165,7 @@ begin
       // Inflate by 1 pixel to ensure anti-aliased edge pixels on polygon borders
       // are completely encompassed when invalidating layer update rects.
       GR32.InflateRect(Result, 1, 1);
-    
+
       FCachedUpdateRect := Result;
     end else
       Result := FCachedUpdateRect;
@@ -176,7 +182,7 @@ begin
 
   TargetRect := GetAdjustedLocation;
 
-  FRenderer.RenderDocument(Buffer, FSvgNode, TargetRect);
+  FRenderer.RenderDocument(Buffer, FSvgNode, TargetRect, Location.Width, Location.Height);
 end;
 
 end.

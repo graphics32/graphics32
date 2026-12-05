@@ -315,6 +315,7 @@ type
     function GetPathBounds(const APoints: TArrayOfArrayOfFloatPoint): TFloatRect;
     function GetEffectiveColor(ANode: TSvgNode; AColor: TSvgColor; AThemeColor: TThemeColor = tcFill): TSvgColor; // protected to be accesible by TFilterContext
     function GetEffectiveFontWeight(ANode: TSvgNode): Integer;
+    function ResolveDocumentViewBox(ADoc: TSvgDocumentNode; AViewportWidth, AViewportHeight: Single): TSvgViewBox;
     procedure VerticalBlur32(ASource, ADest: TCustomBitmap32; ARadius: TFloat);
     procedure ResolveFont(ANode: TSvgNode; ASize: integer; var AFontInfo: TFontInfo); overload;
     procedure ResolveFont(const AFontFamily, AWeightStr, AStyleStr: UTF8String; ASize: integer; var AFontInfo: TFontInfo); overload;
@@ -345,11 +346,13 @@ type
     procedure ApplyMatrix(const AMatrix: TFloatMatrix);
     procedure ClearThemeColors;
 
+    procedure RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; AViewportWidth, AViewportHeight: Single); overload;
     procedure RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect); overload;
     procedure RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode); overload;
     procedure RenderNode(ATarget: TCustomBitmap32; ANode: TSvgNode);
 
-    function GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; ATarget: TCustomBitmap32 = nil): TFloatRect;
+    function GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect): TFloatRect; overload;
+    function GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; AViewportWidth, AViewportHeight: Single): TFloatRect; overload;
 
     property Transformation: TAffineTransformation read GetTransformation;
     property ViewportRect: TFloatRect read FViewportRect write FViewportRect;
@@ -5751,11 +5754,28 @@ begin
   end;
 end;
 
-function TSvgRenderer.GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; ATarget: TCustomBitmap32): TFloatRect;
+function TSvgRenderer.ResolveDocumentViewBox(ADoc: TSvgDocumentNode; AViewportWidth, AViewportHeight: Single): TSvgViewBox;
+var
+  Width, Height: Single;
+begin
+  Result := ADoc.ViewBox;
+
+  if not Result.IsValid then
+  begin
+    Width := ADoc.GetSizePx(ADoc.Width, AViewportWidth);
+    Height := ADoc.GetSizePx(ADoc.Height, AViewportHeight);
+
+    if (Width > 0) and (Height > 0) then
+      Result := TSvgViewBox.Create(0, 0, Width, Height)
+    else
+      Result := TSvgViewBox.Create(0, 0, AViewportWidth, AViewportHeight);
+  end;
+end;
+
+function TSvgRenderer.GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; AViewportWidth, AViewportHeight: Single): TFloatRect;
 var
   vpMat: TFloatMatrix;
   viewBox: TSvgViewBox;
-  docW, docH: Single;
   Aspect: TSvgPreserveAspectRatio;
   UserVisualBounds, RenderedBounds, ClippedRenderedBounds: TFloatRect;
 begin
@@ -5767,28 +5787,7 @@ begin
   else
     Aspect := ADoc.PreserveAspectRatio;
 
-  viewBox := ADoc.ViewBox;
-  if not viewBox.IsValid then
-  begin
-    docW := ADoc.Width.ToPixels(ATargetRect.Width);
-    docH := ADoc.Height.ToPixels(ATargetRect.Height);
-
-    if (ADoc.Width.UnitType = suPercent) and (ADoc.Height.UnitType = suPercent) and
-       (ATarget <> nil) and (ATarget.Width > 0) and (ATarget.Height > 0) and
-       ((ATargetRect.Width <> ATarget.Width) or (ATargetRect.Height <> ATarget.Height)) then
-    begin
-      docW := ADoc.Width.ToPixels(ATarget.Width);
-      docH := ADoc.Height.ToPixels(ATarget.Height);
-    end;
-
-    if (docW > 0) and (docH > 0) then
-      viewBox := TSvgViewBox.Create(0, 0, docW, docH)
-    else
-    if (ATarget <> nil) then
-      viewBox := TSvgViewBox.Create(0, 0, ATarget.Width, ATarget.Height)
-    else
-      viewBox := TSvgViewBox.Create(0, 0, ATargetRect.Width, ATargetRect.Height);
-  end;
+  viewBox := ResolveDocumentViewBox(ADoc, AViewportWidth, AViewportHeight);
 
   // 1. Calculate actual visual geometry bounds in user space
   UserVisualBounds := ADoc.GetVisualBoundingBox(FloatRect(viewBox.X, viewBox.Y, viewBox.X + viewBox.Width, viewBox.Y + viewBox.Height));
@@ -5817,11 +5816,15 @@ begin
   Result := RenderedBounds;
 end;
 
-procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect);
+function TSvgRenderer.GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect): TFloatRect;
+begin
+  Result := GetDocumentBounds(ADoc, ATargetRect, ATargetRect.Width, ATargetRect.Height);
+end;
+
+procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; AViewportWidth, AViewportHeight: Single);
 var
   vpMat: TFloatMatrix;
   viewBox: TSvgViewBox;
-  docW, docH: Single;
   Aspect: TSvgPreserveAspectRatio;
   SaveClip: TRect;
   DocClipRect: TRect;
@@ -5841,25 +5844,7 @@ begin
   else
     Aspect := ADoc.PreserveAspectRatio;
 
-  viewBox := ADoc.ViewBox;
-  if not viewBox.IsValid then
-  begin
-    docW := ADoc.Width.ToPixels(ATargetRect.Width);
-    docH := ADoc.Height.ToPixels(ATargetRect.Height);
-
-    if (ADoc.Width.UnitType = suPercent) and (ADoc.Height.UnitType = suPercent) and
-       (ATarget <> nil) and (ATarget.Width > 0) and (ATarget.Height > 0) and
-       ((ATargetRect.Width <> ATarget.Width) or (ATargetRect.Height <> ATarget.Height)) then
-    begin
-      docW := ADoc.Width.ToPixels(ATarget.Width);
-      docH := ADoc.Height.ToPixels(ATarget.Height);
-    end;
-
-    if (docW > 0) and (docH > 0) then
-      viewBox := TSvgViewBox.Create(0, 0, docW, docH)
-    else
-      viewBox := TSvgViewBox.Create(0, 0, ATarget.Width, ATarget.Height);
-  end;
+  viewBox := ResolveDocumentViewBox(ADoc, AViewportWidth, AViewportHeight);
 
   FViewportRect := FloatRect(viewBox.X, viewBox.Y, viewBox.X + viewBox.Width, viewBox.Y + viewBox.Height);
 
@@ -5903,10 +5888,16 @@ begin
   end;
 end;
 
+procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect);
+begin
+  if (ATarget <> nil) then
+    RenderDocument(ATarget, ADoc, ATargetRect, ATargetRect.Width, ATargetRect.Height);
+end;
+
 procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode);
 begin
   if (ATarget <> nil) then
-    RenderDocument(ATarget, ADoc, FloatRect(0, 0, ATarget.Width, ATarget.Height));
+    RenderDocument(ATarget, ADoc, FloatRect(0, 0, ATarget.Width, ATarget.Height), ATarget.Width, ATarget.Height);
 end;
 
 { TSvgRenderer.TSvgPaintContext }
