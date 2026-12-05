@@ -105,6 +105,10 @@ function ExtractPathSegmentEndpoints(ACommands: TSvgPathCommands; ATransformatio
 //
 //------------------------------------------------------------------------------
 type
+  TSvgDoublePoint = record
+    X, Y: Double;
+  end;
+
   // Represents one side of an outer stroke offset edge at a join vertex:
   // either a straight ray (IsCurved = False) or a circular arc (IsCurved = True).
   TSvgOffsetEdge = record
@@ -112,10 +116,10 @@ type
     Direction: TFloatPoint;   // Unit extension direction (+T1 for incoming, -T2 for outgoing)
     OuterNormal: TFloatPoint; // Unit normal pointing toward the outer side of the join
     IsCurved: Boolean;
-    Center: TFloatPoint;      // Osculating circle center (when IsCurved)
-    Radius: TFloat;           // Offset circle radius > 0 (when IsCurved)
-    SignedRadius: TFloat;     // Signed offset radius along OuterNormal (when IsCurved)
-    SweepSign: TFloat;        // +1 if advancing along Direction increases angle around Center, -1 otherwise
+    Center: TSvgDoublePoint;  // Osculating circle center (when IsCurved); Double to avoid precision loss at large radii
+    Radius: Double;           // Offset circle radius > 0 (when IsCurved)
+    SignedRadius: Double;     // Signed offset radius along OuterNormal (when IsCurved)
+    SweepSign: Double;        // +1 if advancing along Direction increases angle around Center, -1 otherwise
     IsInverted: Boolean;      // True if concave radius <= half-stroke-width (degenerate offset circle)
   end;
 
@@ -187,14 +191,24 @@ const
   cCloseEpsilon = 1e-3;
   cMinCurvature = 1e-7;
 
+// Workaround for FreePascal 'Error: Illegal type conversion: "Single" to "Double"' when
+// doing a Double() type cast. I'm sooo tired of that sh*t.
+// This is used in places where we *need* double precision to avoid errors.
+// See issue #424.
+function ToDouble(Value: Single): Double; inline;
+begin
+  Result := Value;
+end;
+
 function MakeEndpointFromDerivatives(const APoint, AD1, AD2: TFloatPoint;
   out AEndpoint: TSvgCurveEndpoint): Boolean;
 var
-  Len1: TFloat;
-  InvLen1: TFloat;
-  Kappa: TFloat;
+  Len1: Double;
+  InvLen1: Double;
+  Cross: Double;
+  Kappa: Double;
 begin
-  Len1 := GR32_Math.Hypot(AD1.X, AD1.Y);
+  Len1 := GR32_Math.Hypot(ToDouble(AD1.X), ToDouble(AD1.Y));
   if (Len1 <= cEpsilon) then
   begin
     AEndpoint := Default(TSvgCurveEndpoint);
@@ -206,7 +220,8 @@ begin
   AEndpoint.Tangent.X := AD1.X * InvLen1;
   AEndpoint.Tangent.Y := AD1.Y * InvLen1;
 
-  Kappa := CrossProduct(AD1, AD2) * (InvLen1 * InvLen1 * InvLen1);
+  Cross := ToDouble(AD1.X) * ToDouble(AD2.Y) - ToDouble(AD1.Y) * ToDouble(AD2.X);
+  Kappa := Cross * (InvLen1 * InvLen1 * InvLen1);
   if (Abs(Kappa) < cMinCurvature) then
     Kappa := 0.0;
   AEndpoint.Curvature := Kappa;
@@ -399,7 +414,8 @@ begin
     s := -1.0;
 
   if uLength > 0.0 then
-    Factor := s * GR32_Math.FastSqrt(Max(0.0, 1.0 - uLength * uLength)) / uLength
+    // Don't use FastSqrt here; We need the full Single precision
+    Factor := s * Sqrt(Max(0.0, 1.0 - uLength * uLength)) / uLength
   else
     Factor := 0.0;
   wx := Factor * uy;
@@ -617,7 +633,7 @@ const
 
 //------------------------------------------------------------------------------
 
-function ComputeSweepSign(const ACenter, AOrigin, ADirection: TFloatPoint): TFloat;
+function ComputeSweepSign(const ACenter: TSvgDoublePoint; const AOrigin, ADirection: TFloatPoint): Double;
 var
   Ux, Uy, Vx, Vy: Double;
 begin
@@ -737,19 +753,23 @@ end;
 
 function PositiveSweepAngle(const AEdge: TSvgOffsetEdge; const APoint: TFloatPoint): Double;
 var
-  StartAngle, EndAngle, Delta: Double;
+  StartAngle, EndAngle, Delta, AngleTol: Double;
 begin
-  StartAngle := ArcTan2(AEdge.Origin.Y - AEdge.Center.Y, AEdge.Origin.X - AEdge.Center.X);
-  EndAngle := ArcTan2(APoint.Y - AEdge.Center.Y, APoint.X - AEdge.Center.X);
+  StartAngle := ArcTan2(ToDouble(AEdge.Origin.Y) - AEdge.Center.Y, ToDouble(AEdge.Origin.X) - AEdge.Center.X);
+  EndAngle := ArcTan2(ToDouble(APoint.Y) - AEdge.Center.Y, ToDouble(APoint.X) - AEdge.Center.X);
 
   if (AEdge.SweepSign >= 0.0) then
     Delta := EndAngle - StartAngle
   else
     Delta := StartAngle - EndAngle;
 
-  while (Delta < -cAngleEps) do
+  // Scale the angular tolerance inversely with radius so a point slightly behind
+  // Origin on a very large circle is not falsely snapped to 0.
+  AngleTol := Min(cAngleEps, 1e-4 / Max(1.0, AEdge.Radius));
+
+  while (Delta < -AngleTol) do
     Delta := Delta + 2.0 * Pi;
-  while (Delta >= 2.0 * Pi - cAngleEps) do
+  while (Delta >= 2.0 * Pi - AngleTol) do
     Delta := Delta - 2.0 * Pi;
   if (Delta < 0.0) then
     Delta := 0.0;
@@ -856,7 +876,7 @@ function TryIntersectCircleLine(const AEdge1, AEdge2: TSvgOffsetEdge;
   out AIntersection: TFloatPoint; out APosAngle1, APosAngle2: Double): Boolean;
 var
   CircleEdge, LineEdge: TSvgOffsetEdge;
-  Fx, Fy, B, C0, Disc, SqrtDisc: Double;
+  Dx, Dy, Fx, Fy, B, C0, Disc, SqrtDisc, Q: Double;
   Roots: array[0..1] of Double;
   RootCount, k: Integer;
   Cand: TFloatPoint;
@@ -877,10 +897,15 @@ begin
     LineEdge := AEdge1;
   end;
 
-  Fx := LineEdge.Origin.X - CircleEdge.Center.X;
-  Fy := LineEdge.Origin.Y - CircleEdge.Center.Y;
-  B := Fx * LineEdge.Direction.X + Fy * LineEdge.Direction.Y;
-  C0 := Fx * Fx + Fy * Fy - CircleEdge.Radius * CircleEdge.Radius;
+  Dx := ToDouble(LineEdge.Origin.X) - ToDouble(CircleEdge.Origin.X);
+  Dy := ToDouble(LineEdge.Origin.Y) - ToDouble(CircleEdge.Origin.Y);
+  // Express F = LineEdge.Origin - CircleEdge.Center as D - SignedRadius * OuterNormal
+  // so the R^2 terms cancel analytically and avoid catastrophic cancellation for large radii.
+  Fx := Dx - CircleEdge.SignedRadius * ToDouble(CircleEdge.OuterNormal.X);
+  Fy := Dy - CircleEdge.SignedRadius * ToDouble(CircleEdge.OuterNormal.Y);
+  B := Fx * ToDouble(LineEdge.Direction.X) + Fy * ToDouble(LineEdge.Direction.Y);
+  C0 := (Dx * Dx + Dy * Dy) - 2.0 * CircleEdge.SignedRadius *
+        (Dx * ToDouble(CircleEdge.OuterNormal.X) + Dy * ToDouble(CircleEdge.OuterNormal.Y));
   Disc := B * B - C0;
 
   if (Disc < -1e-4 * Max(1.0, CircleEdge.Radius)) then
@@ -892,9 +917,18 @@ begin
     RootCount := 1;
   end else
   begin
-    SqrtDisc := GR32_Math.FastSqrt(Disc); // TODO : Not sure if it's safe to use FastSqrt here
-    Roots[0] := -B - SqrtDisc;
-    Roots[1] := -B + SqrtDisc;
+    // Don't use FastSqrt here; We need Double precision
+    SqrtDisc := Sqrt(Disc);
+    // Numerically stable Citardauq quadratic formula to avoid cancellation when |B| >> |C0|
+    if (B >= 0.0) then
+      Q := -B - SqrtDisc
+    else
+      Q := -B + SqrtDisc;
+    Roots[0] := Q;
+    if (Abs(Q) > 1e-12) then
+      Roots[1] := C0 / Q
+    else
+      Roots[1] := 0.0;
     RootCount := 2;
   end;
 
@@ -1028,9 +1062,7 @@ begin
         AEdge1.SignedRadius * AEdge1.OuterNormal.Y;
 
   A := Ax * Ax + Ay * Ay;
-  OneOver2A := 1 / (2.0 * A);
   B := 2.0 * (Ax * Bx + Ay * By);
-  OneOverB := 1.0 / B;
   BSq := Bx * Bx + By * By;
 
   BestS := -1.0;
@@ -1048,6 +1080,7 @@ begin
 
     if (A > 1e-12) then
     begin
+      OneOver2A := 1.0 / (2.0 * A); // Static inside loop, but it's only twio iterations
       Disc := B * B - 4.0 * A * C;
       if (Disc >= 0.0) then
       begin
@@ -1059,6 +1092,7 @@ begin
     end else
     if Abs(B) > 1e-12 then
     begin
+      OneOverB := 1.0 / B; // Static inside loop, but it's only twio iterations
       Roots[0] := -C * OneOverB;
       RootCount := 1;
     end;
@@ -1254,7 +1288,7 @@ begin
     begin
       // Prefer the solution with the smallest curvature change from the original arc
       if AdjEdge.IsCurved and (not AdjEdge.IsInverted) and (Abs(AdjEdge.SignedRadius) > cEpsilon) then
-        Score := Abs((1.0 / R) - (1.0 / AdjEdge.SignedRadius)) // TODO : possible precision problem here. Consider promoting SignedRadius to Double
+        Score := Abs((1.0 / R) - (1.0 / AdjEdge.SignedRadius))
       else
         Score := TotalLen;
 
@@ -1359,7 +1393,7 @@ begin
     if EvaluateCandidate(TestE1, TestE2, ABevelNormal, AHalfWidth, CandPt, Ang1, Ang2, TotalLen) then
     begin
       if AdjEdge.IsCurved and (not AdjEdge.IsInverted) and (Abs(AdjEdge.SignedRadius) > cEpsilon) then
-        Score := Abs((1.0 / R) - (1.0 / AdjEdge.SignedRadius)) // TODO : Precision problem?
+        Score := Abs((1.0 / R) - (1.0 / AdjEdge.SignedRadius))
       else
         Score := TotalLen;
 
@@ -1693,7 +1727,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-function ComputeArcSteps(ARadius, AAbsDeltaAngle, ATolerance: TFloat): Integer;
+function ComputeArcSteps(ARadius, AAbsDeltaAngle: Double; ATolerance: TFloat): Integer;
 var
   EffTol, Alpha: Double;
 begin
@@ -1719,10 +1753,10 @@ end;
 //------------------------------------------------------------------------------
 
 function ComputeCurvedOverlapPoint(const AOrigEdge: TSvgOffsetEdge;
-  ATolerance: TFloat; out AOverlapPt: TFloatPoint): Boolean;
+  AHalfWidth, ATolerance: TFloat; out AOverlapPt: TFloatPoint): Boolean;
 var
-  EffTol, Alpha, OverlapAngle, BaseAngle, TargetAngle: Double;
-  SinT, CosT: TFloat;
+  EffTol, R, OverlapArcLen, OverlapAngle: Double;
+  HalfSin, SinTheta, OneMinusCos, ToCenterSign: Double;
 begin
   Result := False;
   AOverlapPt := AOrigEdge.Origin;
@@ -1732,17 +1766,37 @@ begin
   // Step slightly into the body of the original curve along its exact osculating
   // circle (opposite to the join extension direction) to seal the tiny V-notch
   // between the flattened polyline's chord normal and the analytical normal.
+  // The chord-to-tangent angle error is at most phi ~= Sqrt(2 * tol / R), so the
+  // outer-edge gap is h * phi ~= HalfWidth * Sqrt(2 * tol / R), which shrinks to 0
+  // as R -> infinity (nearly straight curves).
   EffTol := Max(1e-3, ATolerance);
-  Alpha := 2.0 * ArcCos(Max(-1.0, Min(1.0, 1.0 - EffTol / Max(AOrigEdge.Radius, EffTol))));
-  OverlapAngle := Min(0.12, Max(0.01, 0.75 * Alpha));
+  R := AOrigEdge.Radius;
+  OverlapArcLen := 1.5 * AHalfWidth * Sqrt(2.0 * EffTol / R);
 
-  BaseAngle := ArcTan2(AOrigEdge.Origin.Y - AOrigEdge.Center.Y,
-                       AOrigEdge.Origin.X - AOrigEdge.Center.X);
-  TargetAngle := BaseAngle - AOrigEdge.SweepSign * OverlapAngle;
-  GR32_Math.SinCos(TargetAngle, SinT, CosT);
+  // Skip overlap point when the V-notch is negligible (e.g. near-straight curves
+  // with huge osculating radius).
+  if (OverlapArcLen < 0.05) then
+    Exit;
 
-  AOverlapPt.X := AOrigEdge.Center.X + AOrigEdge.Radius * CosT;
-  AOverlapPt.Y := AOrigEdge.Center.Y + AOrigEdge.Radius * SinT;
+  // Cap the step so tight curves never sweep past a small angle or half-width
+  OverlapArcLen := Min(OverlapArcLen, Min(ToDouble(AHalfWidth), 0.12 * R));
+  OverlapAngle := OverlapArcLen / R;
+
+  // Compute P(theta) relative to Origin using:
+  //   P(theta) = Origin - R * sin(theta) * Direction + R * (1 - cos(theta)) * ToCenter
+  // where 1 - cos(theta) = 2 * sin^2(theta / 2) avoids catastrophic cancellation.
+  SinTheta := Sin(OverlapAngle);
+  HalfSin := Sin(0.5 * OverlapAngle);
+  OneMinusCos := 2.0 * HalfSin * HalfSin;
+  if (AOrigEdge.SignedRadius >= 0.0) then
+    ToCenterSign := 1.0
+  else
+    ToCenterSign := -1.0;
+
+  AOverlapPt.X := ToDouble(AOrigEdge.Origin.X) - R * SinTheta * ToDouble(AOrigEdge.Direction.X) +
+                  R * OneMinusCos * ToCenterSign * ToDouble(AOrigEdge.OuterNormal.X);
+  AOverlapPt.Y := ToDouble(AOrigEdge.Origin.Y) - R * SinTheta * ToDouble(AOrigEdge.Direction.Y) +
+                  R * OneMinusCos * ToCenterSign * ToDouble(AOrigEdge.OuterNormal.Y);
   Result := True;
 end;
 
@@ -1751,14 +1805,14 @@ end;
 //      BuildArcsJoinWedge
 //
 //------------------------------------------------------------------------------
-function BuildArcsJoinWedge(const ASolution: TSvgArcsJoinSolution;
-  AArcTolerance: TFloat): TArrayOfFloatPoint;
+function BuildArcsJoinWedge(const ASolution: TSvgArcsJoinSolution; AArcTolerance: TFloat): TArrayOfFloatPoint;
 var
   Steps1, Steps2, TotalPts, Idx, k: Integer;
   HasOv1, HasOv2: Boolean;
+  HalfWidth: TFloat;
   OvPt1, OvPt2: TFloatPoint;
-  StartAngle, StepAngle: TFloat;
-  SinStep, CosStep, SinA, CosA, NewCosA: TFloat;
+  StartAngle, StepAngle: Double;
+  SinStep, CosStep, SinA, CosA, NewCosA: Double;
   SignedArea: Double;
   n: Integer;
 begin
@@ -1776,8 +1830,10 @@ begin
   else
     Steps2 := 1;
 
-  HasOv1 := ComputeCurvedOverlapPoint(ASolution.OrigEdge1, AArcTolerance, OvPt1);
-  HasOv2 := ComputeCurvedOverlapPoint(ASolution.OrigEdge2, AArcTolerance, OvPt2);
+  HalfWidth := GR32_Math.Hypot(ToDouble(ASolution.OuterStart.X - ASolution.Vertex.X),
+                               ToDouble(ASolution.OuterStart.Y - ASolution.Vertex.Y));
+  HasOv1 := ComputeCurvedOverlapPoint(ASolution.OrigEdge1, HalfWidth, AArcTolerance, OvPt1);
+  HasOv2 := ComputeCurvedOverlapPoint(ASolution.OrigEdge2, HalfWidth, AArcTolerance, OvPt2);
 
   // Polygon vertices:
   //   Unclipped: Vertex -> [Ov1] -> OuterStart -> (Steps1-1 arc1 pts) -> Intersection -> (Steps2-1 arc2 pts) -> OuterEnd -> [Ov2]
@@ -1806,11 +1862,11 @@ begin
 
   if ASolution.Edge1.IsCurved and (Steps1 > 1) then
   begin
-    StartAngle := ArcTan2(ASolution.OuterStart.Y - ASolution.Edge1.Center.Y,
-                          ASolution.OuterStart.X - ASolution.Edge1.Center.X);
+    StartAngle := ArcTan2(ToDouble(ASolution.OuterStart.Y) - ASolution.Edge1.Center.Y,
+                          ToDouble(ASolution.OuterStart.X) - ASolution.Edge1.Center.X);
     StepAngle := ASolution.DeltaAngle1 / Steps1;
-    GR32_Math.SinCos(StepAngle, SinStep, CosStep);
-    GR32_Math.SinCos(StartAngle, SinA, CosA);
+    Math.SinCos(StepAngle, SinStep, CosStep);
+    Math.SinCos(StartAngle, SinA, CosA);
 
     for k := 1 to Steps1 - 1 do
     begin
@@ -1839,14 +1895,14 @@ begin
   if ASolution.Edge2.IsCurved and (Steps2 > 1) then
   begin
     if ASolution.IsClipped then
-      StartAngle := ArcTan2(ASolution.ClipPoint2.Y - ASolution.Edge2.Center.Y,
-                            ASolution.ClipPoint2.X - ASolution.Edge2.Center.X)
+      StartAngle := ArcTan2(ToDouble(ASolution.ClipPoint2.Y) - ASolution.Edge2.Center.Y,
+                            ToDouble(ASolution.ClipPoint2.X) - ASolution.Edge2.Center.X)
     else
-      StartAngle := ArcTan2(ASolution.Intersection.Y - ASolution.Edge2.Center.Y,
-                            ASolution.Intersection.X - ASolution.Edge2.Center.X);
+      StartAngle := ArcTan2(ToDouble(ASolution.Intersection.Y) - ASolution.Edge2.Center.Y,
+                            ToDouble(ASolution.Intersection.X) - ASolution.Edge2.Center.X);
     StepAngle := ASolution.DeltaAngle2 / Steps2;
-    GR32_Math.SinCos(StepAngle, SinStep, CosStep);
-    GR32_Math.SinCos(StartAngle, SinA, CosA);
+    Math.SinCos(StepAngle, SinStep, CosStep);
+    Math.SinCos(StartAngle, SinA, CosA);
 
     for k := 1 to Steps2 - 1 do
     begin

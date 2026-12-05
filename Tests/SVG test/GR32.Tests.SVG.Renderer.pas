@@ -129,6 +129,7 @@ type
     procedure TestClipPathChildFillNone;
     procedure TestFeDiffuseLightingAndSpecularLighting;
     procedure TestW3CFiltersLight03;
+    procedure TestStrokeLinejoinArcsNearStraightCubicBeziers;
   end;
 
 implementation
@@ -3999,11 +4000,11 @@ var
   bmp: TBitmap32;
   pixel: TColor32;
 begin
-  // Test feComponentTransfer with linear and table functions
+  // Test feComponentTransfer with linear and table functions IN sRGB COLOR SPACE
   xml := '<svg width="10" height="10">' +
          '  <defs>' +
          '    <filter id="f_ct">' +
-         '      <feComponentTransfer>' +
+         '      <feComponentTransfer color-interpolation-filters="sRGB">' +
          '        <feFuncR type="linear" slope="0.5" intercept="0"/>' +
          '        <feFuncG type="table" tableValues="1 0"/>' +
          '        <feFuncB type="discrete" tableValues="0 1"/>' +
@@ -4714,6 +4715,89 @@ begin
         // All 3 circles should render identical specular lighting across primitiveUnits modes
         Check(Abs(Integer(BlueComponent(c1)) - Integer(BlueComponent(c2))) <= 5, 'Circle 1 and Circle 2 specular lighting should match');
         Check(Abs(Integer(BlueComponent(c2)) - Integer(BlueComponent(c3))) <= 5, 'Circle 2 and Circle 3 specular lighting should match');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestStrokeLinejoinArcsNearStraightCubicBeziers;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  x, y: Integer;
+  strayBottom, strayLeft, strayTop: Integer;
+begin
+  // Path with near-straight cubic Beziers (very large osculating radii) and elliptical arcs
+  // using stroke-linejoin:arcs. Verifies no stray spike lines are emitted.
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">' +
+    '  <path' +
+    '    style="fill:yellow; stroke:#000; stroke-width:10; stroke-linejoin:arcs; stroke-miterlimit:10"' +
+    '    d="' +
+    '      M107.5,280.712' +
+    '      C102.675,280.712 97.825,280.712 93,280.712' +
+    '      C83.3375,205.9 73.6625,131.088 64,56.275' +
+    '      C65.15,45.85 66.325,35.425 67.475,25' +
+    '      C71.6125,35.4875 75.75,45.9875 79.8875,56.475' +
+    '      C80.7,62.325 81.5375,68.175 82.35,74.025' +
+    '      C109.575,56.15 138.05,60.425 166,73' +
+    '      C228,100 213.112,174.638 313.013,155.188' +
+    '      A 73.43 73.43 0 0 0 354,136.113' +
+    '      A 156.81 156.81 0 0 1 298,187' +
+    '      C132,270 128.237,141.812 95.0375,174.213' +
+    '      C99.1875,209.713 103.35,245.212 107.5,280.712z"/>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(400, 400);
+      bmp.Clear(clWhite32);
+
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode, FloatRect(0, 0, 400, 400));
+
+        // No stray lines below the flagpole base (y >= 295)
+        strayBottom := 0;
+        for y := 295 to 399 do
+          for x := 0 to 399 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+              Inc(strayBottom);
+
+        // No stray lines to the left of the flagpole (x <= 45)
+        strayLeft := 0;
+        for y := 0 to 399 do
+          for x := 0 to 45 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+              Inc(strayLeft);
+
+        // No stray lines shooting past the top edge (y <= 3)
+        strayTop := 0;
+        for y := 0 to 3 do
+          for x := 0 to 399 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+              Inc(strayTop);
+
+        CheckEquals(0, strayBottom, 'No stray pixels should appear below the flagpole');
+        CheckEquals(0, strayLeft, 'No stray pixels should appear to the left of the flagpole');
+        CheckEquals(0, strayTop, 'No stray pixels should appear above the flagpole tip');
+
+        // Verify the flag fill and stroke rendered properly
+        CheckColor(clYellow32, bmp.Pixel[150, 140], 4, 'Flag interior should be yellow');
+        CheckColor(clBlack32, bmp.Pixel[93, 281], 4, 'Flagpole bottom-left corner stroke should be black');
       finally
         renderer.Free;
       end;

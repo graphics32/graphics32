@@ -1754,4 +1754,5 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\meshGradient\mesh_wild_opacity.svg=pass
 ..\..\Data\Compare\stroke-dasharray\stroke-dash 0 10.svg=pass
 ..\..\Data\Compare\stroke-dasharray\stroke-dasharray inherit.svg=pass
+..\..\Data\Compare\Issues\Issue 424 - stroke-linejoin_arcs.svg=pass
 
