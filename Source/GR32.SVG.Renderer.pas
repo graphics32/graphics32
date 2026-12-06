@@ -295,7 +295,7 @@ type
 
     procedure RenderPathNode(ATarget: TCustomBitmap32; APathNode: TSvgPathNode);
     procedure RenderImageNode(ATarget: TCustomBitmap32; AImageNode: TSvgImageNode);
-    procedure RenderImage(ATarget: TCustomBitmap32; const AHref: UTF8String; const ATargetRect: TFloatRect; const APreserveAspectRatio: TSvgPreserveAspectRatio);
+    procedure RenderImage(ATarget: TCustomBitmap32; const AHref: UTF8String; const ATargetRect: TFloatRect; const APreserveAspectRatio: TSvgPreserveAspectRatio; AImageNode: TSvgImageNode = nil);
     procedure RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
     procedure RenderTextAreaNode(ATarget: TCustomBitmap32; ATextAreaNode: TSvgTextAreaNode);
     procedure RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
@@ -326,6 +326,7 @@ type
     function ResolveFillPaint(ANode: TSvgNode; AOpacity: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode; out AUseContextBounds: Boolean): boolean; overload;
     function ResolveStrokePaint(ANode: TSvgNode; AOpacity: Single; AStrokeWidth: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode): boolean; overload;
     function ResolveStrokePaint(ANode: TSvgNode; AOpacity: Single; AStrokeWidth: Single; out AColor: TSvgColor; out APaintServer: TSvgPaintServerNode; out AUseContextBounds: Boolean): boolean; overload;
+    function ResolveImageTargetRect(ANode: TSvgImageNode; AImageWidth, AImageHeight: Single; const ADestRect: TFloatRect): TFloatRect;
     procedure BeginRenderClipPath;
     procedure EndRenderClipPath;
     property IsRenderingClipPath: boolean read GetIsRenderingClipPath;
@@ -4099,8 +4100,10 @@ end;
 //      TSvgRenderer.RenderImage
 //
 //------------------------------------------------------------------------------
-procedure TSvgRenderer.RenderImage(ATarget: TCustomBitmap32; const AHref: UTF8String; const ATargetRect: TFloatRect; const APreserveAspectRatio: TSvgPreserveAspectRatio);
+procedure TSvgRenderer.RenderImage(ATarget: TCustomBitmap32; const AHref: UTF8String; const ATargetRect: TFloatRect;
+  const APreserveAspectRatio: TSvgPreserveAspectRatio; AImageNode: TSvgImageNode);
 var
+  TargetRect: TFloatRect;
   WidthPx, HeightPx: Single;
   isSvg: Boolean;
   Stream: TMemoryStream;
@@ -4177,33 +4180,49 @@ begin
         // W3C SVG 1.1 Specification §11.6 & §11.8:
         // An <image> element referencing an SVG document establishes a new viewport defined
         // by the x, y, width, and height attributes of the <image> element.
+        // For <feImage> (AImageNode = nil), ATargetRect is already the resolved filter primitive subregion.
+        if (AImageNode <> nil) then
+        begin
+          WidthPx := SubDoc.GetSizePx(SubDoc.Width, ATargetRect.Width);
+          if (WidthPx <= 0) and SubDoc.ViewBox.IsValid then
+            WidthPx := SubDoc.ViewBox.Width;
+          HeightPx := SubDoc.GetSizePx(SubDoc.Height, ATargetRect.Height);
+          if (HeightPx <= 0) and SubDoc.ViewBox.IsValid then
+            HeightPx := SubDoc.ViewBox.Height;
+
+          TargetRect := ResolveImageTargetRect(AImageNode, WidthPx, HeightPx, ATargetRect);
+          if TargetRect.IsEmpty then
+            Exit;
+        end else
+          TargetRect := ATargetRect;
+
         if SubDoc.ViewBox.IsValid then
         begin
           // 1. Referenced SVG has a valid viewBox: map viewBox onto <image> target viewport
           //    using preserveAspectRatio transformation rules.
           SourceViewBox := SubDoc.ViewBox;
-          AspectMat.Matrix := SourceViewBox.GetTransform(ATargetRect, APreserveAspectRatio);
+          AspectMat.Matrix := SourceViewBox.GetTransform(TargetRect, APreserveAspectRatio);
           SubViewportRect := SourceViewBox;
         end else
         begin
           // 2. Referenced SVG has NO viewBox: per W3C SVG 1.1 §11.6, preserveAspectRatio is ignored,
           //    and the embedded SVG image's top-left corner is aligned with the top-left corner of the
           //    viewport established by the <image> element without scaling.
-          WidthPx := SubDoc.GetSizePx(SubDoc.Width, ATargetRect.Width);
-          HeightPx := SubDoc.GetSizePx(SubDoc.Height, ATargetRect.Height);
-          if WidthPx <= 0 then
-            WidthPx := ATargetRect.Width;
-          if HeightPx <= 0 then
-            HeightPx := ATargetRect.Height;
+          WidthPx := SubDoc.GetSizePx(SubDoc.Width, TargetRect.Width);
+          HeightPx := SubDoc.GetSizePx(SubDoc.Height, TargetRect.Height);
+          if (WidthPx <= 0) then
+            WidthPx := TargetRect.Width;
+          if (HeightPx <= 0) then
+            HeightPx := TargetRect.Height;
 
           AspectMat.Matrix := IdentityMatrix;
-          AspectMat.Translate(ATargetRect.Left, ATargetRect.Top);
+          AspectMat.Translate(TargetRect.Left, TargetRect.Top);
           SubViewportRect := FloatRect(0, 0, WidthPx, HeightPx);
         end;
 
         // Establish viewport clip rect for the <image> element in target screen space
         SaveTargetClipRect := ATarget.ClipRect;
-        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(ATargetRect), rrOutside);
+        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(TargetRect), rrOutside);
         if not GR32.IntersectRect(ImageClipRect, SaveTargetClipRect, ImageClipRect) then
           Exit;
 
@@ -4255,12 +4274,20 @@ begin
         Bitmap.DrawMode := dmBlend;
         Bitmap.CombineMode := cmMerge;
 
+        if (AImageNode <> nil) then
+        begin
+          TargetRect := ResolveImageTargetRect(AImageNode, Bitmap.Width, Bitmap.Height, ATargetRect);
+          if TargetRect.IsEmpty then
+            Exit;
+        end else
+          TargetRect := ATargetRect;
+
         SourceViewBox := TSvgViewBox.Create(0, 0, Bitmap.Width, Bitmap.Height);
-        AspectMat.Matrix := SourceViewBox.GetTransform(ATargetRect, APreserveAspectRatio);
+        AspectMat.Matrix := SourceViewBox.GetTransform(TargetRect, APreserveAspectRatio);
         TotalMat := AspectMat * FTransformation.Matrix;
 
         // Establish viewport clip rect for the <image> element in target screen space
-        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(ATargetRect), rrOutside);
+        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(TargetRect), rrOutside);
         if not GR32.IntersectRect(ImageClipRect, ImageClipRect, ATarget.ClipRect) then
           Exit;
 
@@ -4306,31 +4333,22 @@ end;
 //------------------------------------------------------------------------------
 
 procedure TSvgRenderer.RenderImageNode(ATarget: TCustomBitmap32; AImageNode: TSvgImageNode);
+
 var
-  WidthPx, HeightPx, xPx, yPx: Single;
   TargetRect: TFloatRect;
   SourceViewBox: TSvgViewBox;
   SourceBounds: TFloatRect;
   AspectMat: TFloatMatrixHelper;
   SaveTargetClipRect, ImageClipRect: TRect;
 begin
-  if (ATarget = nil) or (AImageNode = nil) then
+  // Per W3C SVG 1.1 §14.3.5 / SVG 2, <image> is not a valid child of <clipPath>.
+  if (ATarget = nil) or (AImageNode = nil) or (IsRenderingClipPath) then
     Exit;
 
-  if (AImageNode.Width.IsAuto) then
-    WidthPx := FViewportRect.Width // TODO : Should resolve to image width, but we don't have it at this point
-  else
-    WidthPx := AImageNode.GetSizePx(AImageNode.Width, FViewportRect.Width);
-  if (AImageNode.Height.IsAuto) then
-    HeightPx := FViewportRect.Height // TODO : Should resolve to image height...
-  else
-    HeightPx := AImageNode.GetSizePx(AImageNode.Height, FViewportRect.Height);
-  if (WidthPx <= 0) or (HeightPx <= 0) then
+  // Early exit if explicit width or height is non-positive (avoids loading external/data resources)
+  if ((not AImageNode.Width.IsAuto) and (AImageNode.GetSizePx(AImageNode.Width, FViewportRect.Width) <= 0)) or
+     ((not AImageNode.Height.IsAuto) and (AImageNode.GetSizePx(AImageNode.Height, FViewportRect.Height) <= 0)) then
     Exit;
-
-  xPx := AImageNode.GetSizePx(AImageNode.X, FViewportRect.Width);
-  yPx := AImageNode.GetSizePx(AImageNode.Y, FViewportRect.Height);
-  TargetRect := FloatRect(xPx, yPx, xPx + WidthPx, yPx + HeightPx);
 
   // Same-document fragment reference (e.g. xlink:href="#target") resolved at parse time
   if (AImageNode.FragmentId <> '') then
@@ -4347,10 +4365,14 @@ begin
     else
     begin
       SourceBounds := AImageNode.ResolvedTargetNode.GetVisualBoundingBox(FViewportRect);
-      if (SourceBounds.Right <= SourceBounds.Left) or (SourceBounds.Bottom <= SourceBounds.Top) then
+      if (SourceBounds.IsEmpty) then
         Exit;
       SourceViewBox := TSvgViewBox.Create(SourceBounds.Left, SourceBounds.Top, SourceBounds.Width, SourceBounds.Height);
     end;
+
+    TargetRect := ResolveImageTargetRect(AImageNode, SourceViewBox.Width, SourceViewBox.Height, FViewportRect);
+    if (TargetRect.IsEmpty) then
+      Exit;
 
     AspectMat.Matrix := SourceViewBox.GetTransform(TargetRect, AImageNode.PreserveAspectRatio);
 
@@ -4376,7 +4398,66 @@ begin
       FTransformation.Pop;
     end;
   end else
-    RenderImage(ATarget, AImageNode.Href, TargetRect, AImageNode.PreserveAspectRatio);
+    RenderImage(ATarget, AImageNode.Href, FViewportRect, AImageNode.PreserveAspectRatio, AImageNode);
+end;
+
+//------------------------------------------------------------------------------
+
+function TSvgRenderer.ResolveImageTargetRect(ANode: TSvgImageNode; AImageWidth, AImageHeight: Single; const ADestRect: TFloatRect): TFloatRect;
+var
+  X, Y, Width, Height: Single;
+begin
+  if (ANode.Width.IsAuto) and (ANode.Height.IsAuto) then
+  begin
+    if (AImageWidth > 0) then
+      Width := AImageWidth
+    else
+      Width := 300;
+    if (AImageHeight > 0) then
+      Height := AImageHeight
+    else
+      Height := 150;
+  end else
+  if (ANode.Width.IsAuto) then
+  begin
+    Height := ANode.GetSizePx(ANode.Height, ADestRect.Height);
+    if (Height <= 0) then
+      Exit(Default(TFloatRect));
+
+    if (AImageWidth > 0) and (AImageHeight > 0) then
+      Width := Height * (AImageWidth / AImageHeight)
+    else
+    if (AImageWidth > 0) then
+      Width := AImageWidth
+    else
+      Width := 300;
+  end else
+  if (ANode.Height.IsAuto) then
+  begin
+    Width := ANode.GetSizePx(ANode.Width, ADestRect.Width);
+    if (Width <= 0) then
+      Exit(Default(TFloatRect));
+
+    if (AImageWidth > 0) and (AImageHeight > 0) then
+      Height := Width * (AImageHeight / AImageWidth)
+    else
+    if (AImageHeight > 0) then
+      Height := AImageHeight
+    else
+      Height := 150;
+  end else
+  begin
+    Width := ANode.GetSizePx(ANode.Width, ADestRect.Width);
+    Height := ANode.GetSizePx(ANode.Height, ADestRect.Height);
+  end;
+
+  if (Width <= 0) or (Height <= 0) then
+    Exit(Default(TFloatRect));
+
+  X := ANode.GetSizePx(ANode.X, ADestRect.Width);
+  Y := ANode.GetSizePx(ANode.Y, ADestRect.Height);
+
+  Result := FloatRect(X, Y, X + Width, Y + Height);
 end;
 
 //------------------------------------------------------------------------------

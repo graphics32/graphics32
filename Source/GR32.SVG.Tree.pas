@@ -10786,7 +10786,7 @@ begin
     Result.Right := Result.Left + AViewport.Width // Should be Image.Width
   else
     Result.Right := Result.Left + GetSizePx(FWidth, AViewport.Width);
-  if (FWidth.IsAuto) then
+  if (FHeight.IsAuto) then
     Result.Bottom := Result.Top + AViewport.Height // Should be Image.Height
   else
     Result.Bottom := Result.Top + GetSizePx(FHeight, AViewport.Height);
