@@ -5017,7 +5017,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     i: Integer;
     HasSubtreeTransform: Boolean;
   begin
-    if (CurrentNode = nil) or CurrentNode.IsDisplayNone or (not CurrentNode.Visible) then
+    if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
 
     HasSubtreeTransform := (CurrentNode <> ParentNode) and (not IsIdentityMatrix(CurrentNode.Transform));
@@ -5119,7 +5119,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     ChildNaturalWidth: Single;
     ChildCharCount: Integer;
   begin
-    if (CurrentNode = nil) or CurrentNode.IsDisplayNone or (not CurrentNode.Visible) then
+    if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
 
     HasSubtreeTransform := (CurrentNode <> ParentNode) and (not IsIdentityMatrix(CurrentNode.Transform));
@@ -5212,7 +5212,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
           else
             CharWidth := NaturalCharWidth;
 
-          if (Text[i+1] <> ' ') and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
+          if (Text[i+1] <> ' ') and CurrentNode.Visible and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
           begin
             BaseX := Point.X;
             BaseY := Point.Y;
@@ -5279,7 +5279,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     ActiveDy: Single;
     LengthAdjust: TSvgLengthAdjust;
   begin
-    if (ANode = nil) or ANode.IsDisplayNone or (not ANode.Visible) then
+    if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
 
     if (ANode.ResolvedPathNode = nil) then
@@ -5372,7 +5372,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     ActiveExtraSpacing, ActiveScaleFactor: Single;
     ActiveLengthAdjust: TSvgLengthAdjust;
   begin
-    if (ANode = nil) or ANode.IsDisplayNone or (not ANode.Visible) then
+    if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
 
     HasNodeTransform := (ANode <> ATextNode) and (not IsIdentityMatrix(ANode.Transform));
@@ -5506,7 +5506,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
           else
             CharWidth := NaturalCharWidth;
 
-          if (Text[i+1] <> ' ') then
+          if (Text[i+1] <> ' ') and ANode.Visible then
           begin
             TransformMat.Matrix := IdentityMatrix;
 
@@ -5582,7 +5582,7 @@ begin
   // It applies font properties, measures text width for text-anchor alignment, updates cursor positions,
   // and paints vector glyph geometry with solid/gradient/pattern fills and strokes.
 
-  if (ATextNode = nil) or ATextNode.IsDisplayNone or (not ATextNode.Visible) then
+  if (ATextNode = nil) or ATextNode.IsDisplayNone then
     Exit;
 
   if (ATarget = nil) then
@@ -5679,7 +5679,14 @@ begin
   if (ATarget = nil) then
     exit;
 
-  if (ANode = nil) or ANode.IsDisplayNone or (not ANode.Visible) or (not ANode.IsRenderable) or (not ANode.PassesConditionalProcessing) then
+  if (ANode = nil) or ANode.IsDisplayNone or (not ANode.IsRenderable) or (not ANode.PassesConditionalProcessing) then
+    Exit;
+
+  // Per W3C SVG 1.1 §11.5 / SVG 2 §13.6, 'visibility' is an inherited property that only
+  // suppresses painting of graphics elements (and text glyphs), not traversal of container
+  // elements (<g>, <use>, <svg>, <switch>, <text>, etc.), since descendants may override it
+  // with visibility="visible".
+  if (not ANode.Visible) and (not (ANode is TSvgCustomGroupNode)) then
     Exit;
 
   if (ANode.IsRendering) then

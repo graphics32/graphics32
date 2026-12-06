@@ -436,7 +436,7 @@ type
 
   TSvgNode = class abstract(TObject)
   private type
-    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters);
+    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility);
     TSvgNodeState = set of (nsResolving, nsRendering);
   private
     FSpecified: TSvgNodeProperties;
@@ -486,6 +486,8 @@ type
     procedure SetFontSize(const Value: TSvgLength);
     function GetColorInterpolationFilters: TSvgColorInterpolation;
     procedure SetColorInterpolationFilters(const Value: TSvgColorInterpolation);
+    function GetVisible: Boolean;
+    procedure SetVisible(const Value: Boolean);
     function GetIsRendering: boolean;
   protected
     function GetIsDisplayNone: Boolean;
@@ -555,7 +557,7 @@ type
     property Transform: TFloatMatrix read FTransform write FTransform;
     property Display: TSvgDisplay read FDisplay write FDisplay;
     property IsDisplayNone: Boolean read GetIsDisplayNone;
-    property Visible: Boolean read FVisible write FVisible;
+    property Visible: Boolean read GetVisible write SetVisible;
     property Overflow: TSvgOverflow read FOverflow write FOverflow default ofHidden;
     property Opacity: Single read FOpacity write FOpacity;
     property ClipPathID: UTF8String read FClipPathID write FClipPathID;
@@ -3033,10 +3035,7 @@ begin
   FSpecified := [];
   FTransform := IdentityMatrix;
   FDisplay := dsInline;
-  if (FParent <> nil) then
-    FVisible := FParent.FVisible
-  else
-    FVisible := True;
+  FVisible := True;
   FOpacity := 1.0;
   FClipPathID := '';
   FMaskID := '';
@@ -3197,6 +3196,23 @@ procedure TSvgNode.SetColorInterpolationFilters(const Value: TSvgColorInterpolat
 begin
   FColorInterpolationFilters := Value;
   Include(FSpecified, npColorInterpolationFilters);
+end;
+
+function TSvgNode.GetVisible: Boolean;
+begin
+  if (npVisibility in FSpecified) then
+    Result := FVisible
+  else
+  if (FParent <> nil) then
+    Result := FParent.Visible
+  else
+    Result := True;
+end;
+
+procedure TSvgNode.SetVisible(const Value: Boolean);
+begin
+  FVisible := Value;
+  Include(FSpecified, npVisibility);
 end;
 
 function TSvgNode.Clone(AParent: TSvgNode): TSvgNode;
@@ -3878,10 +3894,13 @@ begin
     attrVisibility:
       begin
         if AValue.CompareText('hidden') or AValue.CompareText('collapse') then
-          FVisible := False
+          SetVisible(False)
         else
         if AValue.CompareText('visible') then
-          FVisible := True;
+          SetVisible(True)
+        else
+        if AValue.CompareText('inherit') then
+          Exclude(FSpecified, npVisibility);
       end;
 
     attrOverflow:
@@ -4493,7 +4512,7 @@ var
   Child: TSvgNode;
 begin
   for Child in Children do
-    if (Child <> nil) and (not Child.IsDisplayNone) and Child.Visible and Child.PassesConditionalProcessing then
+    if (Child <> nil) and (not Child.IsDisplayNone) and Child.PassesConditionalProcessing then
       Exit(Child);
 
   Result := nil;
@@ -9627,7 +9646,8 @@ begin
     Instance.FStyleAttr := FStyleAttr;
     Instance.FTransform := FTransform;
     Instance.FDisplay := FDisplay;
-    Instance.FVisible := FVisible;
+    if (npVisibility in FSpecified) then
+      Instance.Visible := FVisible;
     Instance.FMixBlendMode := FMixBlendMode;
     Instance.FIsolation := FIsolation;
     Instance.FOpacity := FOpacity;
@@ -9666,7 +9686,8 @@ begin
     SymbolClone.FStyleAttr := FStyleAttr;
     SymbolClone.FTransform := FTransform;
     SymbolClone.FDisplay := FDisplay;
-    SymbolClone.FVisible := FVisible;
+    if (npVisibility in FSpecified) then
+      SymbolClone.Visible := FVisible;
     SymbolClone.FMixBlendMode := FMixBlendMode;
     SymbolClone.FIsolation := FIsolation;
     SymbolClone.FOpacity := FOpacity;

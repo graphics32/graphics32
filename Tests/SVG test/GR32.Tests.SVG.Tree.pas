@@ -91,6 +91,7 @@ type
     procedure TestDisplayNoneOnMarkerAndAncestor;
     procedure TestPathEmLengthInheritedFontSize;
     procedure TestSmallRadiusCirclePolygonization;
+    procedure TestVisibilityInheritanceAndCss;
   end;
 
 implementation
@@ -1973,6 +1974,71 @@ begin
     marker2 := TSvgMarkerNode(docNode.FindNodeById('m_parent_none'));
     Check(marker2 <> nil, 'm_parent_none marker should exist');
     Check(not marker2.IsDisplayNone, 'm_parent_none marker whose parent container has display="none" should return IsDisplayNone = False because it is non-renderable');
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestVisibilityInheritanceAndCss;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  gCss, rInherited, rVisible, rReset: TSvgNode;
+  useHidden, clonedGroup, clonedInnerG: TSvgCustomGroupNode;
+begin
+  xml :=
+    '<svg width="200" height="200">' +
+    '  <style>' +
+    '    .hide { visibility: hidden; }' +
+    '    .show { visibility: visible; }' +
+    '    .reset { visibility: inherit; }' +
+    '  </style>' +
+    '  <defs>' +
+    '    <g id="tpl">' +
+    '      <rect width="10" height="10"/>' +
+    '      <g>' +
+    '        <circle r="5" visibility="inherit"/>' +
+    '        <circle r="5" visibility="visible"/>' +
+    '        <circle r="5" visibility="hidden"/>' +
+    '      </g>' +
+    '    </g>' +
+    '  </defs>' +
+    '  <g id="gCss" class="hide">' +
+    '    <rect id="rInherited" width="10" height="10"/>' +
+    '    <rect id="rVisible" class="show" width="10" height="10"/>' +
+    '    <rect id="rReset" visibility="visible" class="reset" width="10" height="10"/>' +
+    '  </g>' +
+    '  <use id="uHidden" href="#tpl" visibility="hidden"/>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'Document node should be parsed');
+  try
+    docNode.Resolve;
+
+    gCss := docNode.FindNodeById('gCss');
+    rInherited := docNode.FindNodeById('rInherited');
+    rVisible := docNode.FindNodeById('rVisible');
+    rReset := docNode.FindNodeById('rReset');
+    CheckFalse(gCss.Visible, 'CSS .hide should make gCss hidden');
+    CheckFalse(rInherited.Visible, 'Child without visibility should inherit hidden from CSS parent');
+    CheckTrue(rVisible.Visible, 'Child with CSS .show should override parent hidden');
+    CheckFalse(rReset.Visible, 'Child with CSS visibility:inherit should revert to inheriting parent hidden');
+
+    useHidden := TSvgCustomGroupNode(docNode.FindNodeById('uHidden'));
+    CheckNotNull(useHidden, 'uHidden should exist');
+    CheckFalse(useHidden.Visible, 'uHidden should be hidden');
+    CheckEquals(1, useHidden.Children.Count, 'uHidden should have cloned #tpl');
+
+    clonedGroup := TSvgCustomGroupNode(useHidden.Children[0]);
+    CheckFalse(clonedGroup.Visible, 'Cloned #tpl group should inherit hidden from <use>');
+    CheckFalse(clonedGroup.Children[0].Visible, 'Cloned <rect> should inherit hidden from <use>');
+
+    clonedInnerG := TSvgCustomGroupNode(clonedGroup.Children[1]);
+    CheckFalse(clonedInnerG.Visible, 'Cloned inner <g> should inherit hidden from <use>');
+    CheckFalse(clonedInnerG.Children[0].Visible, 'Cloned circle with visibility="inherit" should inherit hidden');
+    CheckTrue(clonedInnerG.Children[1].Visible, 'Cloned circle with visibility="visible" should stay visible');
+    CheckFalse(clonedInnerG.Children[2].Visible, 'Cloned circle with visibility="hidden" should stay hidden');
   finally
     docNode.Free;
   end;

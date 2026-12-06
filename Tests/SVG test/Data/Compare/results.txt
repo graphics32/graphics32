@@ -953,7 +953,7 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\resvg test suite\painting\visibility\bbox-impact-2.svg=pass
 ..\..\Data\Compare\resvg test suite\painting\visibility\bbox-impact-3.svg=pass
 ..\..\Data\Compare\resvg test suite\painting\visibility\collapse-on-tspan.svg=pass
-..\..\Data\Compare\resvg test suite\painting\visibility\hidden-on-group.svg=FAIL
+..\..\Data\Compare\resvg test suite\painting\visibility\hidden-on-group.svg=pass (FIXED)
 ..\..\Data\Compare\resvg test suite\painting\visibility\hidden-on-shape.svg=pass
 ..\..\Data\Compare\resvg test suite\painting\visibility\hidden-on-tspan.svg=pass
 ..\..\Data\Compare\resvg test suite\shapes\circle\missing-cx-and-cy-attributes.svg=pass
@@ -1755,4 +1755,5 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\stroke-dasharray\stroke-dash 0 10.svg=pass
 ..\..\Data\Compare\stroke-dasharray\stroke-dasharray inherit.svg=pass
 ..\..\Data\Compare\Issues\Issue 424 - stroke-linejoin_arcs.svg=pass
+..\..\Data\Compare\Issues\Issue 426 - Visibility acts like Display.svg=pass
 

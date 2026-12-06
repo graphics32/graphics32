@@ -130,6 +130,8 @@ type
     procedure TestFeDiffuseLightingAndSpecularLighting;
     procedure TestW3CFiltersLight03;
     procedure TestStrokeLinejoinArcsNearStraightCubicBeziers;
+    procedure TestVisibilityHiddenOnGroupWithVisibleChild;
+    procedure TestVisibilityInheritanceThroughUse;
   end;
 
 implementation
@@ -4798,6 +4800,122 @@ begin
         // Verify the flag fill and stroke rendered properly
         CheckColor(clYellow32, bmp.Pixel[150, 140], 4, 'Flag interior should be yellow');
         CheckColor(clBlack32, bmp.Pixel[93, 281], 4, 'Flagpole bottom-left corner stroke should be black');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestVisibilityHiddenOnGroupWithVisibleChild;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  // Mirrors resvg test suite/painting/visibility/hidden-on-group.svg:
+  // A child with visibility="visible" inside a <g visibility="hidden"> must still render,
+  // while a sibling without visibility inherits hidden and must not render.
+  xml :=
+    '<svg viewBox="0 0 200 200" width="200" height="200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <g visibility="hidden">' +
+    '    <rect x="20" y="20" width="160" height="160" fill="green" visibility="visible"/>' +
+    '    <rect x="20" y="20" width="160" height="160" fill="red"/>' +
+    '  </g>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'docNode should not be nil');
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Center pixel must be green (clGreen32 = $FF008000), not white and not red
+        CheckColor($FF008000, bmp.Pixel[100, 100], 4, 'Visible child inside hidden group should render green');
+        CheckColor(clWhite32, bmp.Pixel[5, 5], 4, 'Outside rect should remain white');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestVisibilityInheritanceThroughUse;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  // Mirrors Issues/Issue 426 - Visibility acts like Display.svg:
+  // Row 1 (<use visibility="visible">) and Row 3 (<g visibility="visible"><use/></g>):
+  //   rounded rect (#8888AA), red circle (inherit), yellow circle (visible) render; green circle (hidden) does not.
+  // Row 2 (<use visibility="hidden">) and Row 4 (<g visibility="hidden"><use/></g>):
+  //   only yellow circle (visible) renders; rect, red circle (inherit), and green circle (hidden) do not.
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600">' +
+    '  <defs>' +
+    '    <g id="tricolor">' +
+    '      <rect x="10" y="10" width="310" height="110" rx="30" ry="30" fill="#88a" stroke="#000" stroke-width="10"/>' +
+    '      <g transform="translate(15,15)">' +
+    '        <circle cx="50"  cy="50" r="50" visibility="inherit" fill="red"/>' +
+    '        <circle cx="150" cy="50" r="50" visibility="visible" fill="yellow"/>' +
+    '        <circle cx="250" cy="50" r="50" visibility="hidden"  fill="green"/>' +
+    '      </g>' +
+    '    </g>' +
+    '  </defs>' +
+    '  <use href="#tricolor" x="0" y="0" visibility="visible"/>' +
+    '  <use href="#tricolor" x="0" y="130" visibility="hidden"/>' +
+    '  <g visibility="visible"><use href="#tricolor" x="0" y="260"/></g>' +
+    '  <g visibility="hidden"><use href="#tricolor" x="0" y="390"/></g>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'docNode should not be nil');
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(400, 600);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Row 1 (y=0): red circle at (65,65), yellow at (165,65), rect background at (265,65) where green is hidden
+        CheckColor(clRed32, bmp.Pixel[65, 65], 4, 'Row 1: red circle (inherit) should be visible');
+        CheckColor(clYellow32, bmp.Pixel[165, 65], 4, 'Row 1: yellow circle (visible) should be visible');
+        CheckColor($FF8888AA, bmp.Pixel[265, 65], 4, 'Row 1: green circle (hidden) should not cover rect fill');
+
+        // Row 2 (y=130): only yellow circle at (165,195) should be visible
+        CheckColor(clWhite32, bmp.Pixel[65, 195], 4, 'Row 2: red circle (inherit) should be hidden');
+        CheckColor(clYellow32, bmp.Pixel[165, 195], 4, 'Row 2: yellow circle (visible) should be visible');
+        CheckColor(clWhite32, bmp.Pixel[265, 195], 4, 'Row 2: rect and green circle should be hidden');
+
+        // Row 3 (y=260): same as Row 1
+        CheckColor(clRed32, bmp.Pixel[65, 325], 4, 'Row 3: red circle (inherit) should be visible');
+        CheckColor(clYellow32, bmp.Pixel[165, 325], 4, 'Row 3: yellow circle (visible) should be visible');
+        CheckColor($FF8888AA, bmp.Pixel[265, 325], 4, 'Row 3: green circle (hidden) should not cover rect fill');
+
+        // Row 4 (y=390): same as Row 2
+        CheckColor(clWhite32, bmp.Pixel[65, 455], 4, 'Row 4: red circle (inherit) should be hidden');
+        CheckColor(clYellow32, bmp.Pixel[165, 455], 4, 'Row 4: yellow circle (visible) should be visible');
+        CheckColor(clWhite32, bmp.Pixel[265, 455], 4, 'Row 4: rect and green circle should be hidden');
       finally
         renderer.Free;
       end;
