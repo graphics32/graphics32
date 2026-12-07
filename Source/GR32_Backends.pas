@@ -102,6 +102,14 @@ type
     function GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
   end;
 
+  IFontKerningSupport = interface(IUnknown)
+    ['{8FB32566-DF88-4897-AAC1-7E49BF20D3B3}']
+    function GetCodepointKerningPair(FirstCodepoint, SecondCodepoint: Cardinal): Single;
+    function GetCodepointKerningPairs(const Codepoints: TCodepointString): TGlyphStringKerning;
+    function GetGlyphKerningPair(FirstGlyph, SecondGlyph: Cardinal): Single;
+    function GetGlyphKerningPairs(const Glyphs: TGlyphString): TGlyphStringKerning;
+  end;
+
   ICanvasSupport = interface(IUnknown)
     ['{5ACFEEC7-0123-4AD8-8AE6-145718438E01}']
     function GetCanvasChange: TNotifyEvent;

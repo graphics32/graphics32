@@ -133,6 +133,9 @@ type
     procedure TestStrokeLinejoinArcsNearStraightCubicBeziers;
     procedure TestVisibilityHiddenOnGroupWithVisibleChild;
     procedure TestVisibilityInheritanceThroughUse;
+    procedure TestMixedXmlSpaceRendering;
+    procedure TestKerningAndFontKerningRendering;
+    procedure TestImageClipProperty;
   end;
 
 implementation
@@ -4974,6 +4977,282 @@ begin
     end;
   finally
     docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestMixedXmlSpaceRendering;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  x, y, RedPixels: Integer;
+  C: TColor32Entry;
+begin
+  // Mirrors resvg text/tspan/mixed-xml-space-1.svg:
+  // text1 (red, xml:space="preserve") must be completely covered by text2 (black + green),
+  // leaving zero strongly red pixels exposed.
+  xml :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="24">' +
+    '  <text id="text1" x="20" y="100" xml:space="preserve" fill="red">Text   Text  Text</text>' +
+    '  <text id="text2" x="20" y="100">'#10 +
+    '    Text  <tspan id="tspan1" fill="green" xml:space="preserve">  Text  </tspan>  Text'#10 +
+    '  </text>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'docNode should not be nil');
+  try
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+
+      RedPixels := 0;
+      for y := 0 to bmp.Height - 1 do
+        for x := 0 to bmp.Width - 1 do
+        begin
+          C.ARGB := bmp.Pixel[x, y];
+          // Detect any uncovered red glyph core pixels (R >> G and R >> B)
+          if (C.R > 200) and (C.G < 80) and (C.B < 80) then
+            Inc(RedPixels);
+        end;
+
+      CheckEquals(0, RedPixels, 'Mixed xml:space text2 should completely cover preserved red text1');
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestKerningAndFontKerningRendering;
+
+  function CountRedPixels(const AXml: UTF8String): Integer;
+  var
+    docNode: TSvgDocumentNode;
+    bmp: TBitmap32;
+    renderer: TSvgRenderer;
+    x, y: Integer;
+    C: TColor32Entry;
+  begin
+    Result := 0;
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      bmp := TBitmap32.Create;
+      try
+        bmp.SetSize(200, 200);
+        bmp.Clear(clWhite32);
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+
+        for y := 0 to bmp.Height - 1 do
+          for x := 0 to bmp.Width - 1 do
+          begin
+            C.ARGB := bmp.Pixel[x, y];
+            if (C.R > 200) and (C.G < 80) and (C.B < 80) then
+              Inc(Result);
+          end;
+      finally
+        bmp.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+  function MeasureInkWidth(const AXml: UTF8String): Integer;
+  var
+    docNode: TSvgDocumentNode;
+    bmp: TBitmap32;
+    renderer: TSvgRenderer;
+    x, y, MinX, MaxX: Integer;
+  begin
+    MinX := MaxInt;
+    MaxX := -1;
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      bmp := TBitmap32.Create;
+      try
+        bmp.SetSize(300, 200);
+        bmp.Clear(clWhite32);
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+
+        for y := 0 to bmp.Height - 1 do
+          for x := 0 to bmp.Width - 1 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+            begin
+              if x < MinX then MinX := x;
+              if x > MaxX then MaxX := x;
+            end;
+      finally
+        bmp.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    if MaxX >= MinX then
+      Result := MaxX - MinX + 1
+    else
+      Result := 0;
+  end;
+
+var
+  RedCount, WidthZero, WidthPercent: Integer;
+begin
+  // 1. kerning="0" disables Arial AVA font kerning, so black text2 shifts relative to red text1
+  RedCount := CountRedPixels(
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+    '  <text x="20" y="100" fill="red">AVA</text>' +
+    '  <text x="20" y="100" kerning="0">AVA</text>' +
+    '</svg>');
+  CheckTrue(RedCount > 20, 'kerning="0" should disable font kerning and expose red auto-kerned AVA');
+
+  // 2. style="font-kerning:none" also disables Arial AVA font kerning
+  RedCount := CountRedPixels(
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+    '  <text x="20" y="100" fill="red">AVA</text>' +
+    '  <text x="20" y="100" style="font-kerning:none">AVA</text>' +
+    '</svg>');
+  CheckTrue(RedCount > 20, 'style="font-kerning:none" should disable font kerning and expose red auto-kerned AVA');
+
+  // 3. font-kerning="none" as XML attribute (outside style) is ignored and covers red text1 completely
+  RedCount := CountRedPixels(
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+    '  <text x="20" y="100" fill="red">AVA</text>' +
+    '  <text x="20" y="100" font-kerning="none">AVA</text>' +
+    '</svg>');
+  CheckEquals(0, RedCount, 'font-kerning XML attribute should be ignored and completely cover red text1');
+
+  // 4. Explicit positive kerning="10%" widens "Text" significantly compared to kerning="0"
+  WidthZero := MeasureInkWidth(
+    '<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="40">' +
+    '  <text x="20" y="100" kerning="0">Text</text>' +
+    '</svg>');
+  WidthPercent := MeasureInkWidth(
+    '<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="40">' +
+    '  <text x="20" y="100" kerning="10%">Text</text>' +
+    '</svg>');
+  CheckTrue(WidthPercent > WidthZero + 60,
+    Format('kerning="10%%" (width=%d) should be at least 60px wider than kerning="0" (width=%d)', [WidthPercent, WidthZero]));
+end;
+
+procedure TTestSvgRenderer.TestImageClipProperty;
+const
+  // 1x1 red PNG encoded in base64 (50% alpha red -> blends over white to $FFFF8080)
+  cRedPngDataUri = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  cRedSvgDataUri = 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2264%22%20height%3D%2264%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E';
+{$ifdef SVG32_CSS21}
+  cClipInset10 = 'rect(10,54,54,10)';
+  cClipEmpty = 'rect(40,20,20,40)';
+{$else}
+  cClipInset10 = 'rect(10,10,10,10)';
+  cClipEmpty = 'rect(40,40,40,40)';
+{$endif}
+var
+  Bmp: TBitmap32;
+  Doc: TSvgDocumentNode;
+  Renderer: TSvgRenderer;
+
+  procedure RenderXml(const AXml: UTF8String);
+  begin
+    Bmp.SetSize(80, 80, False);
+    Bmp.Clear(clWhite32);
+    Doc := ParseSvgXml(AXml);
+    CheckNotNull(Doc, 'SVG document should parse');
+    try
+      Renderer := TSvgRenderer.Create;
+      try
+        Renderer.RenderDocument(Bmp, Doc);
+      finally
+        Renderer.Free;
+      end;
+    finally
+      Doc.Free;
+    end;
+  end;
+
+begin
+  Bmp := TBitmap32.Create;
+  try
+    // 1. Raster <image> with 10px clip on all 4 sides of (8,8,72,72) -> (18,18,62,62)
+    RenderXml(
+      '<svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '  <image x="8" y="8" width="64" height="64" clip="' + cClipInset10 + '" preserveAspectRatio="none" xlink:href="' + cRedPngDataUri + '"/>' +
+      '</svg>');
+    CheckEquals(clWhite32, Bmp.Pixel[12, 40], 'Left clipped margin should remain white');
+    CheckEquals(clWhite32, Bmp.Pixel[67, 40], 'Right clipped margin should remain white');
+    CheckEquals(clWhite32, Bmp.Pixel[40, 12], 'Top clipped margin should remain white');
+    CheckEquals(clWhite32, Bmp.Pixel[40, 67], 'Bottom clipped margin should remain white');
+    CheckNotEquals(clWhite32, Bmp.Pixel[40, 40], 'Center inside clip rect should be painted');
+    CheckNotEquals(clWhite32, Bmp.Pixel[20, 20], 'Top-left inside clip rect should be painted');
+    CheckNotEquals(clWhite32, Bmp.Pixel[60, 60], 'Bottom-right inside clip rect should be painted');
+
+    // 2. Embedded SVG <image> with 10px clip on all 4 sides
+    RenderXml(
+      '<svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '  <image x="8" y="8" width="64" height="64" clip="' + cClipInset10 + '" preserveAspectRatio="none" xlink:href="' + cRedSvgDataUri + '"/>' +
+      '</svg>');
+    CheckEquals(clWhite32, Bmp.Pixel[12, 40], 'SVG image left clipped margin should remain white');
+    CheckEquals(clWhite32, Bmp.Pixel[67, 40], 'SVG image right clipped margin should remain white');
+    CheckEquals(clRed32, Bmp.Pixel[40, 40], 'SVG image center inside clip rect should be red');
+
+    // 3. overflow="visible" ignores clip per W3C SVG 1.1 §14.3.3
+    RenderXml(
+      '<svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '  <image x="8" y="8" width="64" height="64" overflow="visible" clip="' + cClipInset10 + '" preserveAspectRatio="none" xlink:href="' + cRedSvgDataUri + '"/>' +
+      '</svg>');
+    CheckEquals(clRed32, Bmp.Pixel[12, 40], 'overflow="visible" should ignore clip on left');
+    CheckEquals(clRed32, Bmp.Pixel[67, 40], 'overflow="visible" should ignore clip on right');
+
+    // 4. Partial auto values: clip="rect(10,auto,auto,10)" clips only top and left
+    RenderXml(
+      '<svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '  <image x="8" y="8" width="64" height="64" clip="rect(10,auto,auto,10)" preserveAspectRatio="none" xlink:href="' + cRedSvgDataUri + '"/>' +
+      '</svg>');
+    CheckEquals(clWhite32, Bmp.Pixel[12, 40], 'Left should be clipped');
+    CheckEquals(clWhite32, Bmp.Pixel[40, 12], 'Top should be clipped');
+    CheckEquals(clRed32, Bmp.Pixel[67, 40], 'Right (auto) should not be clipped');
+    CheckEquals(clRed32, Bmp.Pixel[40, 67], 'Bottom (auto) should not be clipped');
+
+    // 5. Empty clip rect renders nothing
+    RenderXml(
+      '<svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '  <image x="8" y="8" width="64" height="64" clip="' + cClipEmpty + '" preserveAspectRatio="none" xlink:href="' + cRedSvgDataUri + '"/>' +
+      '</svg>');
+    CheckEquals(clWhite32, Bmp.Pixel[40, 40], 'Empty clip rect should render nothing');
+
+    // 6. CSS inline style="clip: rect(...)" on nested <svg>
+    RenderXml(
+      '<svg viewBox="0 0 80 80" width="80" height="80" xmlns="http://www.w3.org/2000/svg">' +
+      '  <svg x="8" y="8" width="64" height="64" style="clip: ' + cClipInset10 + '">' +
+      '    <rect x="0" y="0" width="64" height="64" fill="red"/>' +
+      '  </svg>' +
+      '</svg>');
+    CheckEquals(clWhite32, Bmp.Pixel[12, 40], 'Nested svg left clipped margin should remain white');
+    CheckEquals(clWhite32, Bmp.Pixel[67, 40], 'Nested svg right clipped margin should remain white');
+    CheckEquals(clRed32, Bmp.Pixel[40, 40], 'Nested svg center should be red');
+  finally
+    Bmp.Free;
   end;
 end;
 

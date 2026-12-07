@@ -253,6 +253,50 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TSvgWhiteSpace
+//
+//------------------------------------------------------------------------------
+// TSvgWhiteSpace defines CSS Text Level 3 / SVG 2 white-space handling modes:
+//
+// - wsNormal:      Collapse whitespace sequences and source newlines; wrap text.
+// - wsNoWrap:      Collapse whitespace sequences and source newlines; do not wrap.
+// - wsPre:         Preserve whitespace and line breaks; do not wrap.
+// - wsPreWrap:     Preserve whitespace and line breaks; wrap text.
+// - wsPreLine:     Collapse spaces/tabs, preserve line breaks; wrap text.
+// - wsBreakSpaces: Preserve whitespace and line breaks; wrap text.
+//------------------------------------------------------------------------------
+type
+  TSvgWhiteSpace = (
+    wsNormal,
+    wsNoWrap,
+    wsPre,
+    wsPreWrap,
+    wsPreLine,
+    wsBreakSpaces
+  );
+
+
+//------------------------------------------------------------------------------
+//
+//      TSvgFontKerning
+//
+//------------------------------------------------------------------------------
+// TSvgFontKerning defines CSS Fonts Level 3 / SVG 2 font-kerning modes:
+//
+// - kernAuto:   User agent decides whether font kerning is applied (enabled by default).
+// - kernNormal: Font kerning is applied.
+// - kernNone:   Font kerning is disabled.
+//------------------------------------------------------------------------------
+type
+  TSvgFontKerning = (
+    kernAuto,
+    kernNormal,
+    kernNone
+  );
+
+
+//------------------------------------------------------------------------------
+//
 //      TSvgTextAlignmentHorizontal
 //
 //------------------------------------------------------------------------------
@@ -375,6 +419,12 @@ function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations; 
 function TryParseSvgColorInterpolation(const AName: TValuePUtf8Char; out AValue: TSvgColorInterpolation): Boolean;
 function ParseSvgColorInterpolation(const AName: TValuePUtf8Char; ADefault: TSvgColorInterpolation = ciLinearRGB): TSvgColorInterpolation;
 function ParseSvgVectorEffect(const AName: TValuePUtf8Char): TSvgVectorEffect;
+function TryParseSvgWhiteSpace(const AName: TValuePUtf8Char; out AValue: TSvgWhiteSpace): Boolean;
+function ParseSvgWhiteSpace(const AName: TValuePUtf8Char; ADefault: TSvgWhiteSpace = wsNormal): TSvgWhiteSpace; overload;
+function ParseSvgWhiteSpace(const AName: UTF8String; ADefault: TSvgWhiteSpace = wsNormal): TSvgWhiteSpace; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
+function TryParseSvgFontKerning(const AName: TValuePUtf8Char; out AValue: TSvgFontKerning): Boolean;
+function ParseSvgFontKerning(const AName: TValuePUtf8Char; ADefault: TSvgFontKerning = kernAuto): TSvgFontKerning; overload;
+function ParseSvgFontKerning(const AName: UTF8String; ADefault: TSvgFontKerning = kernAuto): TSvgFontKerning; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 
 //------------------------------------------------------------------------------
 //
@@ -398,6 +448,8 @@ function SvgPaintOrderToString(const AOrder: TSvgPaintOrder): string;
 function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
 function SvgColorInterpolationToString(AValue: TSvgColorInterpolation): string;
 function SvgVectorEffectToString(AEffect: TSvgVectorEffect): string;
+function SvgWhiteSpaceToString(AWhiteSpace: TSvgWhiteSpace): string;
+function SvgFontKerningToString(AFontKerning: TSvgFontKerning): string;
 
 
 //------------------------------------------------------------------------------
@@ -490,6 +542,31 @@ type
   end;
 
   TArrayOfSvgLength = TArray<TSvgLength>;
+
+//------------------------------------------------------------------------------
+//
+//      TSvgClipRect
+//
+//------------------------------------------------------------------------------
+// W3C SVG 1.1 Specification §14.3.3 ('clip' property)
+// Represents 'auto' or 'rect(<top>, <right>, <bottom>, <left>)' where each
+// component is an offset inward from the corresponding viewport edge (or 'auto'
+// meaning zero offset).
+//------------------------------------------------------------------------------
+type
+  TSvgClipRect = record
+  public
+    IsAuto: Boolean;
+    Top: TSvgLength;
+    Right: TSvgLength;
+    Bottom: TSvgLength;
+    Left: TSvgLength;
+    class function Auto: TSvgClipRect; static;
+    class function Parse(const AStr: TValuePUtf8Char): TSvgClipRect; overload; static;
+{$if defined(UNIT_TEST)}
+    class function Parse(const AStr: UTF8String): TSvgClipRect; overload; static;
+{$ifend}
+  end;
 
 //------------------------------------------------------------------------------
 //
@@ -1794,6 +1871,108 @@ begin
   end;
 end;
 
+function TryParseSvgWhiteSpace(const AName: TValuePUtf8Char; out AValue: TSvgWhiteSpace): Boolean;
+var
+  Val: TValuePUtf8Char;
+begin
+  Val := AName;
+  Val.Trim;
+  Val.TrimEnd;
+  Result := True;
+  if Val.CompareText('normal') then
+    AValue := wsNormal
+  else
+  if Val.CompareText('nowrap') then
+    AValue := wsNoWrap
+  else
+  if Val.CompareText('pre') then
+    AValue := wsPre
+  else
+  if Val.CompareText('pre-wrap') then
+    AValue := wsPreWrap
+  else
+  if Val.CompareText('pre-line') then
+    AValue := wsPreLine
+  else
+  if Val.CompareText('break-spaces') then
+    AValue := wsBreakSpaces
+  else
+    Result := False;
+end;
+
+function ParseSvgWhiteSpace(const AName: TValuePUtf8Char; ADefault: TSvgWhiteSpace): TSvgWhiteSpace;
+begin
+  if not TryParseSvgWhiteSpace(AName, Result) then
+    Result := ADefault;
+end;
+
+function ParseSvgWhiteSpace(const AName: UTF8String; ADefault: TSvgWhiteSpace): TSvgWhiteSpace;
+var
+  Name: TValuePUtf8Char;
+begin
+  Name.Text := pointer(AName);
+  Name.Len := Length(AName);
+  Result := ParseSvgWhiteSpace(Name, ADefault);
+end;
+
+function SvgWhiteSpaceToString(AWhiteSpace: TSvgWhiteSpace): string;
+begin
+  case AWhiteSpace of
+    wsNoWrap:      Result := 'nowrap';
+    wsPre:         Result := 'pre';
+    wsPreWrap:     Result := 'pre-wrap';
+    wsPreLine:     Result := 'pre-line';
+    wsBreakSpaces: Result := 'break-spaces';
+  else
+    Result := 'normal';
+  end;
+end;
+
+function TryParseSvgFontKerning(const AName: TValuePUtf8Char; out AValue: TSvgFontKerning): Boolean;
+var
+  Val: TValuePUtf8Char;
+begin
+  Val := AName;
+  Val.Trim;
+  Val.TrimEnd;
+  Result := True;
+  if Val.CompareText('auto') then
+    AValue := kernAuto
+  else
+  if Val.CompareText('normal') then
+    AValue := kernNormal
+  else
+  if Val.CompareText('none') then
+    AValue := kernNone
+  else
+    Result := False;
+end;
+
+function ParseSvgFontKerning(const AName: TValuePUtf8Char; ADefault: TSvgFontKerning): TSvgFontKerning;
+begin
+  if not TryParseSvgFontKerning(AName, Result) then
+    Result := ADefault;
+end;
+
+function ParseSvgFontKerning(const AName: UTF8String; ADefault: TSvgFontKerning): TSvgFontKerning;
+var
+  Name: TValuePUtf8Char;
+begin
+  Name.Text := pointer(AName);
+  Name.Len := Length(AName);
+  Result := ParseSvgFontKerning(Name, ADefault);
+end;
+
+function SvgFontKerningToString(AFontKerning: TSvgFontKerning): string;
+begin
+  case AFontKerning of
+    kernNormal: Result := 'normal';
+    kernNone:   Result := 'none';
+  else
+    Result := 'auto';
+  end;
+end;
+
 
 //------------------------------------------------------------------------------
 //
@@ -2263,6 +2442,110 @@ end;
 
 {$if defined(UNIT_TEST)}
 class function TSvgLength.Parse(const AStr: UTF8String): TSvgLength;
+begin
+  Result := Parse(TValuePUtf8Char.FromString(AStr));
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
+//      TSvgClipRect
+//
+//------------------------------------------------------------------------------
+class function TSvgClipRect.Auto: TSvgClipRect;
+begin
+  Result.IsAuto := True;
+  Result.Top := TSvgLength.Create(suAuto);
+  Result.Right := TSvgLength.Create(suAuto);
+  Result.Bottom := TSvgLength.Create(suAuto);
+  Result.Left := TSvgLength.Create(suAuto);
+end;
+
+class function TSvgClipRect.Parse(const AStr: TValuePUtf8Char): TSvgClipRect;
+
+  function TryParseClipLength(const AToken: TValuePUtf8Char; out ALength: TSvgLength): Boolean;
+  var
+    Temp: TValuePUtf8Char;
+  begin
+    Temp := AToken;
+    Temp.Trim;
+    Temp.TrimEnd;
+    if (Temp.Len = 0) then
+      Exit(False);
+
+    if Temp.CompareText('auto') then
+    begin
+      ALength := TSvgLength.Create(suAuto);
+      Exit(True);
+    end;
+
+    ALength := TSvgLength.ParseAndSkip(Temp);
+    // Valid only if the entire token was consumed as a length
+    Result := (Temp.Len = 0);
+  end;
+
+var
+  s, Token: TValuePUtf8Char;
+  Values: array[0..3] of TSvgLength;
+  i: Integer;
+begin
+  Result := TSvgClipRect.Auto;
+
+  s := AStr;
+  s.Trim;
+  s.TrimEnd;
+  if (s.Len = 0) or s.CompareText('auto') then
+    Exit;
+
+  // Expect rect(<top>, <right>, <bottom>, <left>) or whitespace-separated rect(<top> <right> <bottom> <left>)
+  if not s.StartsText('rect', True) then
+    Exit;
+
+  s.Trim;
+  if (s.Len < 2) or (s.Text^ <> '(') or (s.LastChar <> ')') then
+    Exit;
+
+  // Strip outer '(' and ')'
+  s.Skip(1);
+  Dec(s.Len);
+  s.Trim;
+  s.TrimEnd;
+
+  for i := 0 to 3 do
+  begin
+    s.Trim;
+    if (s.Len = 0) then
+      Exit;
+
+    Token := s.Split(sListSeparators, False);
+    if not TryParseClipLength(Token, Values[i]) then
+      Exit;
+    s.Skip(Token.Len);
+
+    // Skip optional whitespace and at most one comma separator between values
+    if (i < 3) then
+    begin
+      s.Trim;
+      if (s.Len > 0) and (s.Text^ = ',') then
+        s.Skip(1);
+    end;
+  end;
+
+  // Reject trailing tokens after the 4th value
+  s.Trim;
+  if (s.Len <> 0) then
+    Exit;
+
+  Result.IsAuto := False;
+  Result.Top := Values[0];
+  Result.Right := Values[1];
+  Result.Bottom := Values[2];
+  Result.Left := Values[3];
+end;
+
+{$if defined(UNIT_TEST)}
+class function TSvgClipRect.Parse(const AStr: UTF8String): TSvgClipRect;
 begin
   Result := Parse(TValuePUtf8Char.FromString(AStr));
 end;

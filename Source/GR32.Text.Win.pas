@@ -283,6 +283,10 @@ type
 
     class function GetFontFaceMetrics(AFont: HFont; const ATextLayout: TTextLayout; var AFontFaceMetrics: TFontFaceMetrics32): boolean; static;
     class function GetGlyphMetrics(AFont: HFont; const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean; static;
+    class function GetCodepointKerningPair(AFont: HFont; FirstCodepoint, SecondCodepoint: Cardinal): Single; static;
+    class function GetCodepointKerningPairs(AFont: HFont; const Codepoints: TCodepointString): TGlyphStringKerning; static;
+    class function GetGlyphKerningPair(AFont: HFont; FirstGlyph, SecondGlyph: Cardinal): Single; static;
+    class function GetGlyphKerningPairs(AFont: HFont; const Glyphs: TGlyphString): TGlyphStringKerning; static;
   end;
 
 
@@ -383,6 +387,45 @@ begin
   TextFlagsToLayout(AFlags, TextLayout);
 
   TextToPath(AFont, APath, ARect, AText, TextLayout);
+end;
+
+//------------------------------------------------------------------------------
+
+class function TextToolsWin.GetGlyphKerningPair(AFont: HFont; FirstGlyph, SecondGlyph: Cardinal): Single;
+begin
+  // At the moment we don't support glyphs, only codepoints
+  Result := GetCodepointKerningPair(AFont, FirstGlyph, SecondGlyph);
+end;
+
+class function TextToolsWin.GetGlyphKerningPairs(AFont: HFont; const Glyphs: TGlyphString): TGlyphStringKerning;
+begin
+  // At the moment we don't support glyphs, only codepoints
+  Result := GetCodepointKerningPairs(AFont, Glyphs);
+end;
+
+class function TextToolsWin.GetCodepointKerningPair(AFont: HFont; FirstCodepoint, SecondCodepoint: Cardinal): Single;
+var
+  FontFace: IFontFace32;
+begin
+  FontFace := TFontFace32.Create(AFont);
+  Result := FontFace.GetKerning(FirstCodepoint, SecondCodepoint);
+end;
+
+class function TextToolsWin.GetCodepointKerningPairs(AFont: HFont; const Codepoints: TCodepointString): TGlyphStringKerning;
+var
+  FontFace: IFontFace32;
+  i: integer;
+begin
+  if (Length(Codepoints) < 2) then
+  begin
+    SetLength(Result, 0);
+    Exit;
+  end;
+
+  FontFace := TFontFace32.Create(AFont);
+  SetLength(Result, Length(Codepoints)-1);
+  for i := 0 to High(Result) do
+    Result[i] := FontFace.GetKerning(Codepoints[i], Codepoints[i+1]);
 end;
 
 //------------------------------------------------------------------------------
