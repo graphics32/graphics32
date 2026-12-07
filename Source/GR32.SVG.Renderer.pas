@@ -4981,6 +4981,16 @@ begin
 end;
 
 procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
+type
+  TLastGlyphState = record
+    Valid: Boolean;
+    LastChar: Char;
+    FontFamily: UTF8String;
+    FontSize: Integer;
+    FontStyle: TFontStyles;
+    UseFontKerning: Boolean;
+    ExplicitKerningPx: Single;
+  end;
 
   procedure ComputeTextLengthAdjust(
     ANode: TSvgTextPositioningNode;
@@ -4995,21 +5005,87 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     ScaleFactor := 1.0;
     LengthAdjust := ANode.LengthAdjust;
 
-    if ANode.HasTextLength then
+    if (not ANode.HasTextLength) then
+      exit;
+
+    TargetLength := ANode.GetSizePx(ANode.TextLength, RefWidth);
+    if (TargetLength <= 0) or (NaturalWidth <= 0) then
+      exit;
+
+    if (LengthAdjust = laSpacingAndGlyphs) then
+      ScaleFactor := TargetLength / NaturalWidth
+    else // laSpacing
+    if (CharCount > 1) then
+      ExtraSpacing := (TargetLength - NaturalWidth) / (CharCount - 1);
+  end;
+
+  function GetTextKerning(
+    Canvas: TCustomCanvas32;
+    ANode: TSvgTextPositioningNode;
+    const Text: string;
+    RefLen: Single;
+    out GlyphKerning: TGlyphStringKerning;
+    out UseFontKerning: Boolean;
+    out ExplicitKerningPx: Single): Boolean;
+  var
+    i: Integer;
+  begin
+    Result := False;
+    UseFontKerning := ANode.Kerning.IsAuto and (ANode.FontKerning <> kernNone);
+    ExplicitKerningPx := 0.0;
+
+    if (Length(Text) < 2) then
     begin
-      TargetLength := ANode.GetSizePx(ANode.TextLength, RefWidth);
-      if (TargetLength > 0) and (NaturalWidth > 0) then
-      begin
-        if LengthAdjust = laSpacingAndGlyphs then
-        begin
-          ScaleFactor := TargetLength / NaturalWidth;
-        end else
-        begin // laSpacing
-          if CharCount > 1 then
-            ExtraSpacing := (TargetLength - NaturalWidth) / (CharCount - 1);
-        end;
-      end;
+      SetLength(GlyphKerning, 0);
+      if (not ANode.Kerning.IsAuto) then
+        ExplicitKerningPx := ANode.GetKerningPx(RefLen);
+      exit;
     end;
+
+    if UseFontKerning then
+    begin
+      Result := Canvas.GetKerning(Text, GlyphKerning);
+      exit;
+    end;
+
+    if ANode.Kerning.IsAuto then
+    begin
+      SetLength(GlyphKerning, 0);
+      exit;
+    end;
+
+    ExplicitKerningPx := ANode.GetKerningPx(RefLen);
+    if (ExplicitKerningPx <> 0.0) then
+    begin
+      SetLength(GlyphKerning, Length(Text) - 1);
+      for i := 0 to High(GlyphKerning) do
+        GlyphKerning[i] := ExplicitKerningPx;
+      Result := True;
+    end;
+  end;
+
+  function GetBoundaryKerning(
+    Canvas: TCustomCanvas32;
+    const LastGlyph: TLastGlyphState;
+    const FontInfo: TFontInfo;
+    FirstChar: Char;
+    UseFontKerning: Boolean): Single;
+  begin
+    Result := 0.0;
+    if (not LastGlyph.Valid) then
+      Exit;
+
+    // No kerning across different fonts/styles/etc
+    if (LastGlyph.FontSize <> FontInfo.Size) or
+       (LastGlyph.FontStyle <> FontInfo.Style) or
+       (not UTF8Tools.CompareText(LastGlyph.FontFamily, FontInfo.FontFamily)) then
+      Exit;
+
+    if LastGlyph.UseFontKerning and UseFontKerning then
+      Result := Canvas.GetKerningPair(LastGlyph.LastChar, FirstChar)
+    else
+    if (not LastGlyph.UseFontKerning) and (LastGlyph.ExplicitKerningPx <> 0.0) then
+      Result := LastGlyph.ExplicitKerningPx;
   end;
 
   procedure MeasureTextSubtree(
@@ -5017,7 +5093,8 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     ParentNode, CurrentNode: TSvgTextPositioningNode;
     RefLen: Single;
     var TotalWidth: Single;
-    var CharCount: Integer);
+    var CharCount: Integer;
+    var LastGlyph: TLastGlyphState);
   var
     Child: TSvgNode;
     Text: string;
@@ -5027,6 +5104,9 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     TextLayout: TTextLayout;
     FontFaceMetrics: TFontFaceMetrics32;
     GlyphMetrics: TGlyphStringMetrics32;
+    GlyphKerning: TGlyphStringKerning;
+    HasKerning, UseFontKerning: Boolean;
+    ExplicitKerningPx: Single;
     i: Integer;
     HasSubtreeTransform: Boolean;
   begin
@@ -5036,12 +5116,17 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     HasSubtreeTransform := (CurrentNode <> ParentNode) and (not IsIdentityMatrix(CurrentNode.Transform));
     if HasSubtreeTransform then
     begin
+      LastGlyph.Valid := False;
       FTransformation.Push;
       ApplyMatrix(CurrentNode.Transform);
     end;
     try
+      if (CurrentNode <> ParentNode) and (CurrentNode.HasX or CurrentNode.HasY) then
+        LastGlyph.Valid := False;
+
       if (CurrentNode <> ParentNode) and CurrentNode.HasTextLength then
       begin
+        LastGlyph.Valid := False;
         ChildTargetLength := CurrentNode.GetSizePx(CurrentNode.TextLength, RefLen);
         TotalWidth := TotalWidth + ChildTargetLength;
         Inc(CharCount);
@@ -5071,6 +5156,10 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
             DefaultAdvance := FontSizePx * 0.5;
 
           Canvas.GetGlyphMetrics(Text, GlyphMetrics);
+          HasKerning := GetTextKerning(Canvas, CurrentNode, Text, RefLen, GlyphKerning, UseFontKerning, ExplicitKerningPx);
+
+          if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
+            TotalWidth := TotalWidth + GetBoundaryKerning(Canvas, LastGlyph, FontInfo, Text[1], UseFontKerning);
 
           LetterSpacing := CurrentNode.GetLetterSpacingPx(RefLen);
 
@@ -5085,19 +5174,33 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
             else
               CharWidth := DefaultAdvance + LetterSpacing;
 
+            if HasKerning and (i <= High(GlyphKerning)) then
+              CharWidth := CharWidth + GlyphKerning[i];
+
             TotalWidth := TotalWidth + CharWidth;
           end;
+
+          LastGlyph.Valid := True;
+          LastGlyph.LastChar := Text[Length(Text)];
+          LastGlyph.FontFamily := FontInfo.FontFamily;
+          LastGlyph.FontSize := FontInfo.Size;
+          LastGlyph.FontStyle := FontInfo.Style;
+          LastGlyph.UseFontKerning := UseFontKerning;
+          LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
         end;
 
         for Child in CurrentNode.Children do
         begin
           if Child is TSvgTextPositioningNode then
-            MeasureTextSubtree(Canvas, ParentNode, TSvgTextPositioningNode(Child), RefLen, TotalWidth, CharCount);
+            MeasureTextSubtree(Canvas, ParentNode, TSvgTextPositioningNode(Child), RefLen, TotalWidth, CharCount, LastGlyph);
         end;
       end;
     finally
       if HasSubtreeTransform then
+      begin
+        LastGlyph.Valid := False;
         FTransformation.Pop;
+      end;
     end;
   end;
 
@@ -5109,7 +5212,8 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     TotalLen: Single;
     var CurrentDistance: Single;
     ExtraSpacing, ScaleFactor: Single;
-    LengthAdjust: TSvgLengthAdjust);
+    LengthAdjust: TSvgLengthAdjust;
+    var LastGlyph: TLastGlyphState);
   var
     Child: TSvgNode;
     Text: string;
@@ -5122,6 +5226,9 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     i: Integer;
     FontFaceMetrics: TFontFaceMetrics32;
     GlyphMetrics: TGlyphStringMetrics32;
+    GlyphKerning: TGlyphStringKerning;
+    HasKerning, UseFontKerning: Boolean;
+    ExplicitKerningPx, BoundaryKerning: Single;
     RotateArray: TArrayOfFloat;
     CharacterRotationAngle: Single;
     HasSubtreeTransform: Boolean;
@@ -5131,6 +5238,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     NodeLengthAdjust: TSvgLengthAdjust;
     ChildNaturalWidth: Single;
     ChildCharCount: Integer;
+    MeasureLastGlyph: TLastGlyphState;
   begin
     if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
@@ -5138,15 +5246,18 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     HasSubtreeTransform := (CurrentNode <> ParentNode) and (not IsIdentityMatrix(CurrentNode.Transform));
     if HasSubtreeTransform then
     begin
+      LastGlyph.Valid := False;
       FTransformation.Push;
       ApplyMatrix(CurrentNode.Transform);
     end;
     try
       if (CurrentNode <> ParentNode) and CurrentNode.HasTextLength then
       begin
+        LastGlyph.Valid := False;
         ChildNaturalWidth := 0.0;
         ChildCharCount := 0;
-        MeasureTextSubtree(Canvas, CurrentNode, CurrentNode, TotalLen, ChildNaturalWidth, ChildCharCount);
+        MeasureLastGlyph := Default(TLastGlyphState);
+        MeasureTextSubtree(Canvas, CurrentNode, CurrentNode, TotalLen, ChildNaturalWidth, ChildCharCount, MeasureLastGlyph);
         ComputeTextLengthAdjust(CurrentNode, TotalLen, ChildNaturalWidth, ChildCharCount, ChildExtraSpacing, ChildScaleFactor, ChildLengthAdjust);
         NodeExtraSpacing := ChildExtraSpacing;
         NodeScaleFactor := ChildScaleFactor;
@@ -5190,6 +5301,15 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
         end;
 
         Canvas.GetGlyphMetrics(Text, GlyphMetrics);
+        HasKerning := GetTextKerning(Canvas, CurrentNode, Text, TotalLen, GlyphKerning, UseFontKerning, ExplicitKerningPx);
+
+        if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
+        begin
+          BoundaryKerning := GetBoundaryKerning(Canvas, LastGlyph, FontInfo, Text[1], UseFontKerning);
+          if (NodeLengthAdjust = laSpacingAndGlyphs) then
+            BoundaryKerning := BoundaryKerning * NodeScaleFactor;
+          CurrentDistance := CurrentDistance + BoundaryKerning;
+        end;
 
         if (Length(CurrentNode.Rotate) = 0) and (CurrentNode.Parent <> nil) and (CurrentNode.Parent is TSvgTextPositioningNode) then
           RotateArray := TSvgTextPositioningNode(CurrentNode.Parent).Rotate
@@ -5219,6 +5339,9 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
             NaturalCharWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
           else
             NaturalCharWidth := DefaultAdvance + LetterSpacing;
+
+          if HasKerning and (i <= High(GlyphKerning)) then
+            NaturalCharWidth := NaturalCharWidth + GlyphKerning[i];
 
           if (NodeLengthAdjust = laSpacingAndGlyphs) then
             CharWidth := NaturalCharWidth * NodeScaleFactor
@@ -5267,16 +5390,27 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
 
           CurrentDistance := CurrentDistance + CharWidth + NodeExtraSpacing;
         end;
+
+        LastGlyph.Valid := True;
+        LastGlyph.LastChar := Text[Length(Text)];
+        LastGlyph.FontFamily := FontInfo.FontFamily;
+        LastGlyph.FontSize := FontInfo.Size;
+        LastGlyph.FontStyle := FontInfo.Style;
+        LastGlyph.UseFontKerning := UseFontKerning;
+        LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
       end;
 
       for Child in CurrentNode.Children do
       begin
         if Child is TSvgTextPositioningNode then
-          RenderTextPathSubtree(Canvas, ParentNode, TSvgTextPositioningNode(Child), PathPts, ActiveDy, TotalLen, CurrentDistance, NodeExtraSpacing, NodeScaleFactor, NodeLengthAdjust);
+          RenderTextPathSubtree(Canvas, ParentNode, TSvgTextPositioningNode(Child), PathPts, ActiveDy, TotalLen, CurrentDistance, NodeExtraSpacing, NodeScaleFactor, NodeLengthAdjust, LastGlyph);
       end;
     finally
       if HasSubtreeTransform then
+      begin
+        LastGlyph.Valid := False;
         FTransformation.Pop;
+      end;
     end;
   end;
 
@@ -5291,6 +5425,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     HasNodeTransform: Boolean;
     ActiveDy: Single;
     LengthAdjust: TSvgLengthAdjust;
+    LastGlyph: TLastGlyphState;
   begin
     if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
@@ -5331,7 +5466,8 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
 
       NaturalWidth := 0.0;
       CharCount := 0;
-      MeasureTextSubtree(Canvas, ANode, ANode, TotalLen, NaturalWidth, CharCount);
+      LastGlyph := Default(TLastGlyphState);
+      MeasureTextSubtree(Canvas, ANode, ANode, TotalLen, NaturalWidth, CharCount, LastGlyph);
 
       ComputeTextLengthAdjust(ANode, FViewportRect.Width, NaturalWidth, CharCount, ExtraSpacing, ScaleFactor, LengthAdjust);
 
@@ -5353,7 +5489,8 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
 
       CurrentDistance := Offset;
       ActiveDy := 0;
-      RenderTextPathSubtree(Canvas, ANode, ANode, PathPts, ActiveDy, TotalLen, CurrentDistance, ExtraSpacing, ScaleFactor, LengthAdjust);
+      LastGlyph := Default(TLastGlyphState);
+      RenderTextPathSubtree(Canvas, ANode, ANode, PathPts, ActiveDy, TotalLen, CurrentDistance, ExtraSpacing, ScaleFactor, LengthAdjust, LastGlyph);
     finally
       if HasNodeTransform then
         FTransformation.Pop;
@@ -5364,6 +5501,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     ANode: TSvgTextPositioningNode;
     Canvas: TCustomCanvas32;
     var Cursor: TFloatPoint;
+    var LastGlyph: TLastGlyphState;
     InheritedExtraSpacing: Single = 0.0;
     InheritedScaleFactor: Single = 1.0;
     InheritedLengthAdjust: TSvgLengthAdjust = laSpacing);
@@ -5381,9 +5519,13 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     CharacterRotationAngle: Single;
     FontFaceMetrics: TFontFaceMetrics32;
     GlyphMetrics: TGlyphStringMetrics32;
+    GlyphKerning: TGlyphStringKerning;
+    HasKerning, UseFontKerning: Boolean;
+    ExplicitKerningPx, BoundaryKerning: Single;
     NaturalWidth, TargetLength, EffectiveTextWidth: Single;
     ActiveExtraSpacing, ActiveScaleFactor: Single;
     ActiveLengthAdjust: TSvgLengthAdjust;
+    MeasureLastGlyph: TLastGlyphState;
   begin
     if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
@@ -5391,27 +5533,38 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
     HasNodeTransform := (ANode <> ATextNode) and (not IsIdentityMatrix(ANode.Transform));
 
     if HasNodeTransform then
+    begin
+      LastGlyph.Valid := False;
       FTransformation.Push;
+    end;
     try
       if HasNodeTransform then
         ApplyMatrix(ANode.Transform);
 
       if ANode.HasX then
+      begin
         Cursor.X := ANode.GetSizePx(ANode.X, FViewportRect.Width);
+        LastGlyph.Valid := False;
+      end;
       if ANode.HasDx then
         Cursor.X := Cursor.X + ANode.GetSizePx(ANode.Dx, FViewportRect.Width);
 
       if ANode.HasY then
+      begin
         Cursor.Y := ANode.GetSizePx(ANode.Y, FViewportRect.Height);
+        LastGlyph.Valid := False;
+      end;
       if ANode.HasDy then
         Cursor.Y := Cursor.Y + ANode.GetSizePx(ANode.Dy, FViewportRect.Height);
 
       // Compute local textLength and lengthAdjust parameters if specified on ANode
       if ANode.HasTextLength then
       begin
+        LastGlyph.Valid := False;
         NaturalWidth := 0.0;
         CharCount := 0;
-        MeasureTextSubtree(Canvas, ANode, ANode, FViewportRect.Width, NaturalWidth, CharCount);
+        MeasureLastGlyph := Default(TLastGlyphState);
+        MeasureTextSubtree(Canvas, ANode, ANode, FViewportRect.Width, NaturalWidth, CharCount, MeasureLastGlyph);
         ComputeTextLengthAdjust(ANode, FViewportRect.Width, NaturalWidth, CharCount, ActiveExtraSpacing, ActiveScaleFactor, ActiveLengthAdjust);
         TargetLength := ANode.GetSizePx(ANode.TextLength, FViewportRect.Width);
         EffectiveTextWidth := TargetLength;
@@ -5454,13 +5607,21 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
           DefaultAdvance := FontSizePx * 0.5;
         end;
 
-        // TODO : We need to process the text as a string, instead of individual
-        // characters, if we are to support kerning.
         Canvas.GetGlyphMetrics(Text, GlyphMetrics);
+        HasKerning := GetTextKerning(Canvas, ANode, Text, FViewportRect.Width, GlyphKerning, UseFontKerning, ExplicitKerningPx);
+
+        // Apply cross-tspan boundary kerning when continuing seamlessly within the same text chunk
+        if (not ANode.HasDx) and (not ANode.HasDy) then
+        begin
+          BoundaryKerning := GetBoundaryKerning(Canvas, LastGlyph, FontInfo, Text[1], UseFontKerning);
+          if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+            BoundaryKerning := BoundaryKerning * ActiveScaleFactor;
+          Cursor.X := Cursor.X + BoundaryKerning;
+        end;
 
         LetterSpacing := ANode.GetLetterSpacingPx(FViewportRect.Width);
 
-        if not ANode.HasTextLength then
+        if (not ANode.HasTextLength) then
         begin
           NaturalWidth := 0.0;
           for i := 0 to High(GlyphMetrics) do
@@ -5469,6 +5630,10 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
               NaturalCharWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
             else
               NaturalCharWidth := DefaultAdvance + LetterSpacing;
+
+            // Apply kerning
+            if (HasKerning) and (i <= High(GlyphKerning)) then
+              NaturalCharWidth := NaturalCharWidth + GlyphKerning[i];
 
             if ActiveLengthAdjust = laSpacingAndGlyphs then
               CharWidth := NaturalCharWidth * ActiveScaleFactor
@@ -5494,7 +5659,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
           if (ANode.HasDx) and (i <= High(ANode.DxArray)) then
           begin
             DxVal := ANode.GetSizePx(ANode.DxArray[i], FViewportRect.Width);
-            if ActiveLengthAdjust = laSpacingAndGlyphs then
+            if (ActiveLengthAdjust = laSpacingAndGlyphs) then
               DxVal := DxVal * ActiveScaleFactor;
             DrawPoint.X := DrawPoint.X + DxVal;
           end;
@@ -5514,7 +5679,11 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
           else
             NaturalCharWidth := DefaultAdvance + LetterSpacing;
 
-          if ActiveLengthAdjust = laSpacingAndGlyphs then
+          // Apply kerning
+          if (HasKerning) and (i <= High(GlyphKerning)) then
+            NaturalCharWidth := NaturalCharWidth + GlyphKerning[i];
+
+          if (ActiveLengthAdjust = laSpacingAndGlyphs) then
             CharWidth := NaturalCharWidth * ActiveScaleFactor
           else
             CharWidth := NaturalCharWidth;
@@ -5566,22 +5735,36 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
         end;
 
         Cursor.X := DrawPoint.X;
+
+        LastGlyph.Valid := True;
+        LastGlyph.LastChar := Text[Length(Text)];
+        LastGlyph.FontFamily := FontInfo.FontFamily;
+        LastGlyph.FontSize := FontInfo.Size;
+        LastGlyph.FontStyle := FontInfo.Style;
+        LastGlyph.UseFontKerning := UseFontKerning;
+        LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
       end;
 
       for Child in ANode.Children do
       begin
         if Child is TSvgTextPathNode then
-          ProcessTextPathNode(TSvgTextPathNode(Child), Canvas)
-        else
+        begin
+          LastGlyph.Valid := False;
+          ProcessTextPathNode(TSvgTextPathNode(Child), Canvas);
+          LastGlyph.Valid := False;
+        end else
         if Child is TSvgTSpanNode then
-          ProcessTextPositioningNode(TSvgTSpanNode(Child), Canvas, Cursor, ActiveExtraSpacing, ActiveScaleFactor, ActiveLengthAdjust)
+          ProcessTextPositioningNode(TSvgTSpanNode(Child), Canvas, Cursor, LastGlyph, ActiveExtraSpacing, ActiveScaleFactor, ActiveLengthAdjust)
         else
         if Child is TSvgTextPositioningNode then
-          ProcessTextPositioningNode(TSvgTextPositioningNode(Child), Canvas, Cursor, ActiveExtraSpacing, ActiveScaleFactor, ActiveLengthAdjust);
+          ProcessTextPositioningNode(TSvgTextPositioningNode(Child), Canvas, Cursor, LastGlyph, ActiveExtraSpacing, ActiveScaleFactor, ActiveLengthAdjust);
       end;
     finally
       if HasNodeTransform then
+      begin
+        LastGlyph.Valid := False;
         FTransformation.Pop;
+      end;
     end;
   end;
 
@@ -5590,6 +5773,7 @@ var
   TempBitmap: TBitmap32;
   BitmapWithFont: TCustomBitmap32;
   Cursor: TFloatPoint;
+  LastGlyph: TLastGlyphState;
 begin
   // RenderTextNode decomposes <text> and <tspan> elements into vector path outlines using TCanvas32.
   // It applies font properties, measures text width for text-anchor alignment, updates cursor positions,
@@ -5631,10 +5815,11 @@ begin
     try
       Cursor.X := 0;
       Cursor.Y := 0;
+      LastGlyph := Default(TLastGlyphState);
 
       Canvas.BeginLockUpdate;
 
-      ProcessTextPositioningNode(ATextNode, Canvas, Cursor);
+      ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
 
       Canvas.EndLockUpdate;
       Canvas.Clear;

@@ -95,6 +95,7 @@ type
     procedure TestWhiteSpaceParsingAndInheritance;
     procedure TestXmlSpaceAndMixedTSpanWhitespace;
     procedure TestTextAreaWhiteSpaceModes;
+    procedure TestKerningAndFontKerningParsingAndInheritance;
   end;
 
 implementation
@@ -2264,6 +2265,101 @@ begin
     taPreLine := TSvgTextAreaNode(docNode.FindNodeById('taPreLine'));
     CheckEquals('A B'#10'C D', taPreLine.TextContent,
       'textArea with white-space="pre-line" should preserve newlines while collapsing spaces');
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestKerningAndFontKerningParsingAndInheritance;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  tDefault, tZero, tPercent, tAuto, tInvalid, tInherit, tCssNone, tAttrIgnored, tCssInherit: TSvgTextNode;
+  ClonedNode: TSvgNode;
+  fk: TSvgFontKerning;
+begin
+  // Direct type parser tests
+  CheckTrue(TryParseSvgFontKerning(TValuePUtf8Char.FromString('auto'), fk));
+  CheckEquals(Ord(kernAuto), Ord(fk));
+  CheckTrue(TryParseSvgFontKerning(TValuePUtf8Char.FromString(' normal '), fk));
+  CheckEquals(Ord(kernNormal), Ord(fk));
+  CheckTrue(TryParseSvgFontKerning(TValuePUtf8Char.FromString('NONE'), fk));
+  CheckEquals(Ord(kernNone), Ord(fk));
+  CheckFalse(TryParseSvgFontKerning(TValuePUtf8Char.FromString('invalid'), fk));
+
+  CheckEquals('auto', SvgFontKerningToString(kernAuto));
+  CheckEquals('normal', SvgFontKerningToString(kernNormal));
+  CheckEquals('none', SvgFontKerningToString(kernNone));
+
+  xml :=
+    '<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <style>' +
+    '    .fk-none { font-kerning: none; }' +
+    '  </style>' +
+    '  <text id="tDefault">AVA</text>' +
+    '  <text id="tZero" kerning="0">AVA</text>' +
+    '  <text id="tPercent" kerning="10%">Text</text>' +
+    '  <g kerning="4px" style="font-kerning: none">' +
+    '    <text id="tInherit">AVA</text>' +
+    '    <text id="tAuto" kerning="auto" style="font-kerning: normal">AVA</text>' +
+    '    <text id="tInvalid" kerning="bogus">AVA</text>' +
+    '  </g>' +
+    '  <text id="tCssNone" class="fk-none">AVA</text>' +
+    '  <text id="tAttrIgnored" font-kerning="none">AVA</text>' +
+    '  <g class="fk-none">' +
+    '    <text id="tCssInherit" style="font-kerning: inherit">AVA</text>' +
+    '  </g>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'Document node should be parsed');
+  try
+    tDefault := TSvgTextNode(docNode.FindNodeById('tDefault'));
+    CheckTrue(tDefault.Kerning.IsAuto, 'Default kerning should be auto');
+    CheckEquals(0.0, tDefault.GetKerningPx(200.0), 0.001);
+    CheckEquals(Ord(kernAuto), Ord(tDefault.FontKerning));
+
+    tZero := TSvgTextNode(docNode.FindNodeById('tZero'));
+    CheckFalse(tZero.Kerning.IsAuto, 'kerning="0" should not be auto');
+    CheckEquals(0.0, tZero.GetKerningPx(200.0), 0.001);
+
+    tPercent := TSvgTextNode(docNode.FindNodeById('tPercent'));
+    CheckFalse(tPercent.Kerning.IsAuto, 'kerning="10%" should not be auto');
+    CheckEquals(Ord(suPercent), Ord(tPercent.Kerning.UnitType));
+    CheckEquals(20.0, tPercent.GetKerningPx(200.0), 0.001);
+
+    tInherit := TSvgTextNode(docNode.FindNodeById('tInherit'));
+    CheckFalse(tInherit.Kerning.IsAuto);
+    CheckEquals(4.0, tInherit.GetKerningPx(200.0), 0.001);
+    CheckEquals(Ord(kernNone), Ord(tInherit.FontKerning));
+
+    tAuto := TSvgTextNode(docNode.FindNodeById('tAuto'));
+    CheckTrue(tAuto.Kerning.IsAuto, 'kerning="auto" should override inherited length');
+    CheckEquals(Ord(kernNormal), Ord(tAuto.FontKerning));
+
+    tInvalid := TSvgTextNode(docNode.FindNodeById('tInvalid'));
+    CheckFalse(tInvalid.Kerning.IsAuto, 'Invalid kerning value should preserve inherited kerning');
+    CheckEquals(4.0, tInvalid.GetKerningPx(200.0), 0.001);
+
+    tCssNone := TSvgTextNode(docNode.FindNodeById('tCssNone'));
+    CheckEquals(Ord(kernNone), Ord(tCssNone.FontKerning));
+
+    tAttrIgnored := TSvgTextNode(docNode.FindNodeById('tAttrIgnored'));
+    CheckEquals(Ord(kernAuto), Ord(tAttrIgnored.FontKerning),
+      'font-kerning XML attribute (outside style/CSS) should be ignored');
+
+    tCssInherit := TSvgTextNode(docNode.FindNodeById('tCssInherit'));
+    CheckEquals(Ord(kernNone), Ord(tCssInherit.FontKerning));
+
+    // Verify Clone preserves Kerning and FontKerning
+    ClonedNode := tInherit.Clone;
+    try
+      CheckFalse(ClonedNode.Kerning.IsAuto);
+      CheckEquals(4.0, ClonedNode.GetKerningPx(200.0), 0.001);
+      CheckEquals(Ord(kernNone), Ord(ClonedNode.FontKerning));
+    finally
+      ClonedNode.Free;
+    end;
   finally
     docNode.Free;
   end;

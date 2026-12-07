@@ -421,7 +421,9 @@ type
     attrVectorEffect,
     attrColorInterpolationFilters,
     attrWhiteSpace,
-    attrXmlSpace
+    attrXmlSpace,
+    attrKerning,
+    attrFontKerning
   );
 
 //------------------------------------------------------------------------------
@@ -482,6 +484,8 @@ type
     FTextAlign: TSvgTextAlignmentHorizontal;
     FTextDecoration: TSvgTextDecorations;
     FLetterSpacing: TSvgLength;
+    FKerning: TSvgLength;
+    FFontKerning: TSvgFontKerning;
     FVectorEffect: TSvgVectorEffect;
     FColorInterpolationFilters: TSvgColorInterpolation;
     FWhiteSpace: TSvgWhiteSpace;
@@ -534,6 +538,7 @@ type
     function GetRadiiPx(const ARxLength, ARyLength: TSvgLength; AViewportWidth, AViewportHeight: Single; out Rx, Ry: Single): boolean; overload;
     function GetRadiiPx(const ARxLength, ARyLength: TSvgLength; const AViewport: TFloatRect; out Rx, Ry: Single): boolean; overload; // AViewport = The nearest viewport
     function GetLetterSpacingPx(const ARefSize: Single = 100.0): Single;
+    function GetKerningPx(const ARefSize: Single = 100.0): Single;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; virtual;
     procedure ParseAttribute(const AName, AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload;
 {$if defined(UNIT_TEST)}
@@ -595,6 +600,8 @@ type
     property TextAlign: TSvgTextAlignmentHorizontal read FTextAlign write FTextAlign;
     property TextDecoration: TSvgTextDecorations read FTextDecoration write FTextDecoration;
     property LetterSpacing: TSvgLength read FLetterSpacing write FLetterSpacing;
+    property Kerning: TSvgLength read FKerning write FKerning;
+    property FontKerning: TSvgFontKerning read FFontKerning write FFontKerning;
     property VectorEffect: TSvgVectorEffect read FVectorEffect write FVectorEffect;
     property ColorInterpolationFilters: TSvgColorInterpolation read GetColorInterpolationFilters write SetColorInterpolationFilters;
     property WhiteSpace: TSvgWhiteSpace read FWhiteSpace write FWhiteSpace;
@@ -2926,7 +2933,9 @@ const
     'vector-effect',
     'color-interpolation-filters',
     'white-space',
-    'xml:space'
+    'xml:space',
+    'kerning',
+    'font-kerning'
   );
 
 var
@@ -3313,6 +3322,8 @@ begin
     FTextAlign := FParent.TextAlign;
     FTextDecoration := FParent.TextDecoration;
     FLetterSpacing := FParent.LetterSpacing;
+    FKerning := FParent.Kerning;
+    FFontKerning := FParent.FontKerning;
     FWhiteSpace := FParent.WhiteSpace;
     FFill.FSpecified := [];
     FStroke.FSpecified := [];
@@ -3335,6 +3346,8 @@ begin
     FTextAlign := taHorNone;
     FTextDecoration := cDefaultTextDecorations;
     FLetterSpacing := TSvgLength.Create(0.0, suPx);
+    FKerning := TSvgLength.Create(suAuto);
+    FFontKerning := kernAuto;
     FWhiteSpace := wsNormal;
   end;
 end;
@@ -3499,6 +3512,8 @@ begin
   Result.FTextAlign := FTextAlign;
   Result.FTextDecoration := FTextDecoration;
   Result.FLetterSpacing := FLetterSpacing;
+  Result.FKerning := FKerning;
+  Result.FFontKerning := FFontKerning;
   Result.FWhiteSpace := FWhiteSpace;
 
   FFill.ApplySpecified(Result.FFill);
@@ -3828,6 +3843,22 @@ begin
   end;
 end;
 
+function TSvgNode.GetKerningPx(const ARefSize: Single): Single;
+begin
+  if FKerning.IsAuto then
+    Exit(0.0);
+
+  case FKerning.UnitType of
+    suEm, suEx:
+      Result := FKerning.ToPixels(TSvgLength.NoDefault, GetFontSizePx);
+
+    suPercent:
+      Result := FKerning.ToPixels(ARefSize);
+  else
+    Result := FKerning.ToPixels;
+  end;
+end;
+
 function TSvgNode.KeywordLookup(const AName: TValuePUtf8Char): TSvgAttributeKeyword;
 begin
   if not SvgAttributeKeywordDictionary.Lookup(AName, Result) then
@@ -4127,6 +4158,7 @@ var
   s: UTF8String;
   Val: TValuePUtf8Char;
   WhiteSpaceValue: TSvgWhiteSpace;
+  FontKerningValue: TSvgFontKerning;
 begin
   case AKeyword of
     attrId:
@@ -4373,6 +4405,43 @@ begin
 
     attrLetterSpacing:
       FLetterSpacing := TSvgLength.Parse(AValue);
+
+    attrKerning:
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if FParent <> nil then
+            FKerning := FParent.Kerning
+          else
+            FKerning := TSvgLength.Create(suAuto);
+        end else
+        if Val.CompareText('auto') then
+          FKerning := TSvgLength.Create(suAuto)
+        else
+        if (Val.Len > 0) and (Val.Text^ in ['0'..'9', '+', '-', '.']) then
+          FKerning := TSvgLength.Parse(Val);
+      end;
+
+    attrFontKerning:
+      // CSS Fonts Level 3 / SVG 2 font-kerning is a CSS property (not an SVG presentation attribute).
+      if AFromCss then
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if FParent <> nil then
+            FFontKerning := FParent.FontKerning
+          else
+            FFontKerning := kernAuto;
+        end else
+        if TryParseSvgFontKerning(Val, FontKerningValue) then
+          FFontKerning := FontKerningValue;
+      end;
 
     attrWhiteSpace:
       begin

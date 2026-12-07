@@ -1756,4 +1756,5 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\stroke-dasharray\stroke-dasharray inherit.svg=pass
 ..\..\Data\Compare\Issues\Issue 424 - stroke-linejoin_arcs.svg=pass
 ..\..\Data\Compare\Issues\Issue 426 - Visibility acts like Display.svg=pass
+..\..\Data\Compare\text\basic kerning.svg=pass
 

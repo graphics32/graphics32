@@ -278,6 +278,25 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TSvgFontKerning
+//
+//------------------------------------------------------------------------------
+// TSvgFontKerning defines CSS Fonts Level 3 / SVG 2 font-kerning modes:
+//
+// - kernAuto:   User agent decides whether font kerning is applied (enabled by default).
+// - kernNormal: Font kerning is applied.
+// - kernNone:   Font kerning is disabled.
+//------------------------------------------------------------------------------
+type
+  TSvgFontKerning = (
+    kernAuto,
+    kernNormal,
+    kernNone
+  );
+
+
+//------------------------------------------------------------------------------
+//
 //      TSvgTextAlignmentHorizontal
 //
 //------------------------------------------------------------------------------
@@ -403,6 +422,9 @@ function ParseSvgVectorEffect(const AName: TValuePUtf8Char): TSvgVectorEffect;
 function TryParseSvgWhiteSpace(const AName: TValuePUtf8Char; out AValue: TSvgWhiteSpace): Boolean;
 function ParseSvgWhiteSpace(const AName: TValuePUtf8Char; ADefault: TSvgWhiteSpace = wsNormal): TSvgWhiteSpace; overload;
 function ParseSvgWhiteSpace(const AName: UTF8String; ADefault: TSvgWhiteSpace = wsNormal): TSvgWhiteSpace; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
+function TryParseSvgFontKerning(const AName: TValuePUtf8Char; out AValue: TSvgFontKerning): Boolean;
+function ParseSvgFontKerning(const AName: TValuePUtf8Char; ADefault: TSvgFontKerning = kernAuto): TSvgFontKerning; overload;
+function ParseSvgFontKerning(const AName: UTF8String; ADefault: TSvgFontKerning = kernAuto): TSvgFontKerning; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 
 //------------------------------------------------------------------------------
 //
@@ -427,6 +449,7 @@ function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
 function SvgColorInterpolationToString(AValue: TSvgColorInterpolation): string;
 function SvgVectorEffectToString(AEffect: TSvgVectorEffect): string;
 function SvgWhiteSpaceToString(AWhiteSpace: TSvgWhiteSpace): string;
+function SvgFontKerningToString(AFontKerning: TSvgFontKerning): string;
 
 
 //------------------------------------------------------------------------------
@@ -1877,6 +1900,51 @@ begin
     wsBreakSpaces: Result := 'break-spaces';
   else
     Result := 'normal';
+  end;
+end;
+
+function TryParseSvgFontKerning(const AName: TValuePUtf8Char; out AValue: TSvgFontKerning): Boolean;
+var
+  Val: TValuePUtf8Char;
+begin
+  Val := AName;
+  Val.Trim;
+  Val.TrimEnd;
+  Result := True;
+  if Val.CompareText('auto') then
+    AValue := kernAuto
+  else
+  if Val.CompareText('normal') then
+    AValue := kernNormal
+  else
+  if Val.CompareText('none') then
+    AValue := kernNone
+  else
+    Result := False;
+end;
+
+function ParseSvgFontKerning(const AName: TValuePUtf8Char; ADefault: TSvgFontKerning): TSvgFontKerning;
+begin
+  if not TryParseSvgFontKerning(AName, Result) then
+    Result := ADefault;
+end;
+
+function ParseSvgFontKerning(const AName: UTF8String; ADefault: TSvgFontKerning): TSvgFontKerning;
+var
+  Name: TValuePUtf8Char;
+begin
+  Name.Text := pointer(AName);
+  Name.Len := Length(AName);
+  Result := ParseSvgFontKerning(Name, ADefault);
+end;
+
+function SvgFontKerningToString(AFontKerning: TSvgFontKerning): string;
+begin
+  case AFontKerning of
+    kernNormal: Result := 'normal';
+    kernNone:   Result := 'none';
+  else
+    Result := 'auto';
   end;
 end;
 

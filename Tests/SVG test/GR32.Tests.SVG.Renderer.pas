@@ -134,6 +134,7 @@ type
     procedure TestVisibilityHiddenOnGroupWithVisibleChild;
     procedure TestVisibilityInheritanceThroughUse;
     procedure TestMixedXmlSpaceRendering;
+    procedure TestKerningAndFontKerningRendering;
   end;
 
 implementation
@@ -5029,6 +5030,129 @@ begin
   finally
     docNode.Free;
   end;
+end;
+
+procedure TTestSvgRenderer.TestKerningAndFontKerningRendering;
+
+  function CountRedPixels(const AXml: UTF8String): Integer;
+  var
+    docNode: TSvgDocumentNode;
+    bmp: TBitmap32;
+    renderer: TSvgRenderer;
+    x, y: Integer;
+    C: TColor32Entry;
+  begin
+    Result := 0;
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      bmp := TBitmap32.Create;
+      try
+        bmp.SetSize(200, 200);
+        bmp.Clear(clWhite32);
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+
+        for y := 0 to bmp.Height - 1 do
+          for x := 0 to bmp.Width - 1 do
+          begin
+            C.ARGB := bmp.Pixel[x, y];
+            if (C.R > 200) and (C.G < 80) and (C.B < 80) then
+              Inc(Result);
+          end;
+      finally
+        bmp.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+  function MeasureInkWidth(const AXml: UTF8String): Integer;
+  var
+    docNode: TSvgDocumentNode;
+    bmp: TBitmap32;
+    renderer: TSvgRenderer;
+    x, y, MinX, MaxX: Integer;
+  begin
+    MinX := MaxInt;
+    MaxX := -1;
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      bmp := TBitmap32.Create;
+      try
+        bmp.SetSize(300, 200);
+        bmp.Clear(clWhite32);
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+
+        for y := 0 to bmp.Height - 1 do
+          for x := 0 to bmp.Width - 1 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+            begin
+              if x < MinX then MinX := x;
+              if x > MaxX then MaxX := x;
+            end;
+      finally
+        bmp.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    if MaxX >= MinX then
+      Result := MaxX - MinX + 1
+    else
+      Result := 0;
+  end;
+
+var
+  RedCount, WidthZero, WidthPercent: Integer;
+begin
+  // 1. kerning="0" disables Arial AVA font kerning, so black text2 shifts relative to red text1
+  RedCount := CountRedPixels(
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+    '  <text x="20" y="100" fill="red">AVA</text>' +
+    '  <text x="20" y="100" kerning="0">AVA</text>' +
+    '</svg>');
+  CheckTrue(RedCount > 20, 'kerning="0" should disable font kerning and expose red auto-kerned AVA');
+
+  // 2. style="font-kerning:none" also disables Arial AVA font kerning
+  RedCount := CountRedPixels(
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+    '  <text x="20" y="100" fill="red">AVA</text>' +
+    '  <text x="20" y="100" style="font-kerning:none">AVA</text>' +
+    '</svg>');
+  CheckTrue(RedCount > 20, 'style="font-kerning:none" should disable font kerning and expose red auto-kerned AVA');
+
+  // 3. font-kerning="none" as XML attribute (outside style) is ignored and covers red text1 completely
+  RedCount := CountRedPixels(
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+    '  <text x="20" y="100" fill="red">AVA</text>' +
+    '  <text x="20" y="100" font-kerning="none">AVA</text>' +
+    '</svg>');
+  CheckEquals(0, RedCount, 'font-kerning XML attribute should be ignored and completely cover red text1');
+
+  // 4. Explicit positive kerning="10%" widens "Text" significantly compared to kerning="0"
+  WidthZero := MeasureInkWidth(
+    '<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="40">' +
+    '  <text x="20" y="100" kerning="0">Text</text>' +
+    '</svg>');
+  WidthPercent := MeasureInkWidth(
+    '<svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="40">' +
+    '  <text x="20" y="100" kerning="10%">Text</text>' +
+    '</svg>');
+  CheckTrue(WidthPercent > WidthZero + 60,
+    Format('kerning="10%%" (width=%d) should be at least 60px wider than kerning="0" (width=%d)', [WidthPercent, WidthZero]));
 end;
 
 initialization
