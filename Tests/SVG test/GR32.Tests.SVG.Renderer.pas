@@ -127,6 +127,7 @@ type
     procedure TestShapeFlatteningAtLargeCanvasScale;
     procedure TestClipPathOpacityIgnored;
     procedure TestClipPathChildFillNone;
+    procedure TestClipPathTransform;
     procedure TestFeDiffuseLightingAndSpecularLighting;
     procedure TestW3CFiltersLight03;
     procedure TestStrokeLinejoinArcsNearStraightCubicBeziers;
@@ -4636,6 +4637,55 @@ begin
         // The clipPath child shape has opacity: 0.15, but opacity must be ignored on clipPath children
         // so the clipped red rect renders at full 100% opacity red ($FFFF0000) rather than dimmed.
         CheckEqualsHex($FFFF0000, pixelColor, 'Clipped shape should render at 100% opacity red, ignoring clipPath child opacity');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathTransform;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  // Per W3C SVG 1.1 §14.3.5, the transform attribute on <clipPath> must be applied
+  // to the clipping path geometry.
+  xml := '<svg width="100" height="100" viewBox="0 0 100 100">' +
+         '  <defs>' +
+         '    <clipPath id="clip1" transform="translate(-100 -100)">' +
+         '      <rect x="120" y="120" width="40" height="40"/>' +
+         '    </clipPath>' +
+         '  </defs>' +
+         '  <g clip-path="url(#clip1)">' +
+         '    <rect x="0" y="0" width="100" height="100" fill="#ff0000"/>' +
+         '  </g>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(100, 100);
+      bmp.Clear(clWhite32);
+
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode, FloatRect(0, 0, 100, 100));
+
+        // After translate(-100, -100), clip rect is (20, 20)-(60, 60)
+        CheckEqualsHex($FFFF0000, bmp.Pixel[40, 40], 'Center of transformed clipPath (40,40) must be red');
+        CheckEqualsHex($FFFFFFFF, bmp.Pixel[10, 10], 'Outside transformed clipPath (10,10) must be white');
+        CheckEqualsHex($FFFFFFFF, bmp.Pixel[80, 80], 'Outside transformed clipPath (80,80) must be white');
       finally
         renderer.Free;
       end;

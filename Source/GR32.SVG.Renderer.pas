@@ -300,7 +300,7 @@ type
     procedure RenderTextAreaNode(ATarget: TCustomBitmap32; ATextAreaNode: TSvgTextAreaNode);
     procedure RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
     procedure RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSvgCustomGroupNode);
-    procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
+    procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
     procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
@@ -309,7 +309,7 @@ type
     procedure RenderNodeUnfiltered(ATarget: TCustomBitmap32; ANode: TSvgNode);
     function CanCullNode(ATarget: TCustomBitmap32; ANode: TSvgNode): boolean;
     function CanRasterizeText(ABitmap: TCustomBitmap32): boolean;
-    procedure ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect; ATranslate: boolean = True);
+    procedure ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect; ATranslate: boolean = True);
     procedure ApplyMaskNode(ATarget: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     function GetTransformedPoints(const APoints: TArrayOfArrayOfFloatPoint): TArrayOfArrayOfFloatPoint;
     function GetPathBounds(const APoints: TArrayOfArrayOfFloatPoint): TFloatRect;
@@ -2028,7 +2028,8 @@ begin
           TranslatePolyPolygonInplace(TransformedPoints, -RoiRect.Left, -RoiRect.Top);
           RenderPolyPolygon(OffscreenBmp, nil, 1.0, FillColor, TransformedPoints, APathNode.Fill.FillRule);
 
-          ApplyClipPathNode(OffscreenBmp, APathNode.ResolvedClipPath, FloatRoi, RoiRect);
+          HasObjectBoundingBox := False;
+          ApplyClipPathNode(OffscreenBmp, APathNode.ResolvedClipPath, ObjectBoundingBox, RoiRect);
           BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, RoiRect.Left, RoiRect.Top);
         finally
           ReleaseOffscreenBitmap(OffscreenBmp);
@@ -2158,7 +2159,7 @@ begin
     begin
       // Apply ClipPath in ROI space
       if (APathNode.ResolvedClipPath <> nil) then
-        ApplyClipPathNode(OffscreenBmp, APathNode.ResolvedClipPath, FloatRoi, RoiRect);
+        ApplyClipPathNode(OffscreenBmp, APathNode.ResolvedClipPath, ObjectBoundingBox, RoiRect);
 
       // Apply Alpha Mask in ROI space
       if (APathNode.ResolvedMask <> nil) then
@@ -2209,7 +2210,7 @@ begin
   Inc(FOffscreenOffset.Y, Y);
 end;
 
-procedure TSvgRenderer.ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect;
+procedure TSvgRenderer.ApplyClipPathNode(ATarget: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect;
   const ARoiRect: TRect; ATranslate: boolean);
 var
   MaskBmp: TCustomBitmap32;
@@ -2225,7 +2226,7 @@ begin
 
     MaskBmp := GetOffscreenBitmap(ATarget.Width, ATarget.Height, False); // RenderClipPathNode clears bitmap
     try
-      RenderClipPathNode(MaskBmp, AClipNode, ATargetBounds, ARoiRect);
+      RenderClipPathNode(MaskBmp, AClipNode, AUserObjectBounds, ARoiRect);
 
       ApplyAlphaMask(MaskBmp, ATarget);
 
@@ -2238,14 +2239,15 @@ begin
   end;
 end;
 
-procedure TSvgRenderer.RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const ATargetBounds: TFloatRect; const ARoiRect: TRect);
+procedure TSvgRenderer.RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect);
 var
-  Width, Height, OffsetX, OffsetY: Single;
+  Width, Height: Single;
+  ObjMat: TFloatMatrixHelper;
   i: Integer;
 begin
   // Renders child nodes of a <clipPath> onto a temporary alpha surface.
   // If clipPathUnits = guObjectBoundingBox, applies translation and
-  // scale derived from target object bounds in ROI coordinate space.
+  // scale derived from target object bounds in user space.
   //
   // Per W3C SVG 1.1 Specification §14.3.5 ("Clipping paths"), children of a <clipPath>
   // evaluate strictly as raw geometric clipping shapes at 100% alpha (solid coverage).
@@ -2263,25 +2265,35 @@ begin
   try
     FTransformation.Push;
     try
-      if AClipNode.ClipPathUnits = guObjectBoundingBox then
-      begin
-        Width := ATargetBounds.Width;
-        Height := ATargetBounds.Height;
-        if Width <= 0 then
-          Width := 1.0;
-        if Height <= 0 then
-          Height := 1.0;
+      // Apply the <clipPath> element's own transform attribute (W3C SVG 1.1 §14.3.5).
+      // Applied before clipPathUnits="objectBoundingBox" because <clipPath transform="...">
+      // is specified in user space while child shapes use objectBoundingBox [0..1] coordinates.
+      if not IsIdentityMatrix(AClipNode.Transform) then
+        ApplyMatrix(AClipNode.Transform);
 
-        OffsetX := ATargetBounds.Left - ARoiRect.Left;
-        OffsetY := ATargetBounds.Top - ARoiRect.Top;
+      FTransformation.Push;
+      try
+        if AClipNode.ClipPathUnits = guObjectBoundingBox then
+        begin
+          // Scale and translate in user space BEFORE the element's world transform
+          Width := AUserObjectBounds.Width;
+          Height := AUserObjectBounds.Height;
+          if Width <= 0 then
+            Width := 1.0;
+          if Height <= 0 then
+            Height := 1.0;
 
-        FTransformation.Clear;
-        FTransformation.Scale(Width, Height);
-        FTransformation.Translate(OffsetX, OffsetY);
+          ObjMat.Matrix := IdentityMatrix;
+          ObjMat.Scale(Width, Height);
+          ObjMat.Translate(AUserObjectBounds.Left, AUserObjectBounds.Top);
+          ApplyMatrix(ObjMat.Matrix);
+        end;
+
+        for i := 0 to AClipNode.Children.Count - 1 do
+          RenderNode(AMaskBmp, AClipNode.Children[i]);
+      finally
+        FTransformation.Pop;
       end;
-
-      for i := 0 to AClipNode.Children.Count - 1 do
-        RenderNode(AMaskBmp, AClipNode.Children[i]);
 
       // W3C SVG 1.1 §14.3.5 ("Clipping paths"):
       // If a 'clip-path' property is specified on the <clipPath> element itself,
@@ -2294,7 +2306,7 @@ begin
       Inc(FRecursionDepth);
       try
 
-        ApplyClipPathNode(AMaskBmp, AClipNode.ResolvedClipPath, ATargetBounds, ARoiRect, False);
+        ApplyClipPathNode(AMaskBmp, AClipNode.ResolvedClipPath, AUserObjectBounds, ARoiRect, False);
 
       finally
         Dec(FRecursionDepth);
@@ -3142,17 +3154,18 @@ begin
       FTransformation.Pop;
     end;
 
-    // Apply ClipPath in ROI coordinate space
-    if (AGroupNode.ResolvedClipPath <> nil) then
-      ApplyClipPathNode(OffscreenBmp, AGroupNode.ResolvedClipPath, UnclippedWorldBounds, GroupRoi);
-
-    // Apply Alpha Mask in ROI coordinate space (bypassed inside clipPath)
-    if (not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil) then
+    // Apply ClipPath and Alpha Mask in ROI coordinate space
+    if (AGroupNode.ResolvedClipPath <> nil) or ((not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil)) then
     begin
       MaskObjectBounds := AGroupNode.GetObjectBoundingBox(FViewportRect);
       if MaskObjectBounds.IsEmpty then
         MaskObjectBounds := GroupBounds;
-      ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, GroupRoi);
+
+      if (AGroupNode.ResolvedClipPath <> nil) then
+        ApplyClipPathNode(OffscreenBmp, AGroupNode.ResolvedClipPath, MaskObjectBounds, GroupRoi);
+
+      if (not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil) then
+        ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, GroupRoi);
     end;
 
     // Apply Group Opacity (bypassed inside clipPath)
@@ -3866,7 +3879,7 @@ begin
             // Apply target element clip-path, mask, and opacity directly onto the filtered result surface
             // before compositing onto the target canvas.
             if (ANode.ResolvedClipPath <> nil) then
-              ApplyClipPathNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedClipPath, TargetWorldBounds, FilterContext.ROI, False);
+              ApplyClipPathNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedClipPath, NodeBounds, FilterContext.ROI, False);
 
             if (ANode.ResolvedMask <> nil) then
               ApplyMaskNode(FilterContext.CurrentSurface.Bitmap, ANode.ResolvedMask, NodeBounds, TargetWorldBounds, FilterContext.ROI);
@@ -5805,17 +5818,18 @@ begin
             FTransformation.Pop;
           end;
 
-          // Apply ClipPath
-          if (ANode.ResolvedClipPath <> nil) then
-            ApplyClipPathNode(OffscreenBmp, ANode.ResolvedClipPath, UnclippedWorldBounds, NodeRoi);
-
-          // Apply Alpha Mask
-          if (ANode.ResolvedMask <> nil) then
+          // Apply ClipPath and Alpha Mask
+          if (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) then
           begin
             MaskObjectBounds := ANode.GetObjectBoundingBox(FViewportRect);
             if MaskObjectBounds.IsEmpty then
               MaskObjectBounds := NodeBounds;
-            ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, NodeRoi);
+
+            if (ANode.ResolvedClipPath <> nil) then
+              ApplyClipPathNode(OffscreenBmp, ANode.ResolvedClipPath, MaskObjectBounds, NodeRoi);
+
+            if (ANode.ResolvedMask <> nil) then
+              ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, NodeRoi);
           end;
 
           // Apply Opacity
