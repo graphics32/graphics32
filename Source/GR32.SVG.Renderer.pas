@@ -2874,6 +2874,10 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
       try
         if SymbolInstanceNode.OverflowHidden then
         begin
+          SymbolTargetRect := SymbolInstanceNode.GetClipRect(SymbolTargetRect);
+          if (SymbolTargetRect.IsEmpty) then
+            Exit;
+
           // Check only the off-diagonal shear/rotation terms; negative scales
           // (flips) are still axis-aligned rectangles.
           IsAxisAligned := (Abs(FTransformation.Matrix[0, 1]) < 1e-5) and
@@ -3021,6 +3025,9 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
           // prior to applying the inner viewBox transform matrix (DocVpMat).
           if (DocNode.Overflow <> ofVisible) then
           begin
+            DocTargetRect := DocNode.GetClipRect(DocTargetRect);
+            if (DocTargetRect.IsEmpty) then
+              Exit;
             TransformedRect := FTransformation.GetTransformedBounds(DocTargetRect);
             ClipRect := MakeRect(TransformedRect, rrOutside);
             GR32.IntersectRect(ClipRect, ATargetSurface.ClipRect, ClipRect);
@@ -4116,7 +4123,7 @@ end;
 procedure TSvgRenderer.RenderImage(ATarget: TCustomBitmap32; const AHref: UTF8String; const ATargetRect: TFloatRect;
   const APreserveAspectRatio: TSvgPreserveAspectRatio; AImageNode: TSvgImageNode);
 var
-  TargetRect: TFloatRect;
+  TargetRect, ClipTargetRect: TFloatRect;
   WidthPx, HeightPx: Single;
   isSvg: Boolean;
   Stream: TMemoryStream;
@@ -4235,9 +4242,21 @@ begin
 
         // Establish viewport clip rect for the <image> element in target screen space
         SaveTargetClipRect := ATarget.ClipRect;
-        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(TargetRect), rrOutside);
-        if not GR32.IntersectRect(ImageClipRect, SaveTargetClipRect, ImageClipRect) then
-          Exit;
+        if (AImageNode = nil) or (AImageNode.Overflow <> ofVisible) then
+        begin
+          if (AImageNode <> nil) then
+            ClipTargetRect := AImageNode.GetClipRect(TargetRect)
+          else
+            ClipTargetRect := TargetRect;
+
+          if (ClipTargetRect.IsEmpty) then
+            Exit;
+
+          ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(ClipTargetRect), rrOutside);
+          if not GR32.IntersectRect(ImageClipRect, SaveTargetClipRect, ImageClipRect) then
+            Exit;
+        end else
+          ImageClipRect := SaveTargetClipRect;
 
         FTransformation.Push;
         try
@@ -4300,9 +4319,21 @@ begin
         TotalMat := AspectMat * FTransformation.Matrix;
 
         // Establish viewport clip rect for the <image> element in target screen space
-        ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(TargetRect), rrOutside);
-        if not GR32.IntersectRect(ImageClipRect, ImageClipRect, ATarget.ClipRect) then
-          Exit;
+        if (AImageNode = nil) or (AImageNode.Overflow <> ofVisible) then
+        begin
+          if (AImageNode <> nil) then
+            ClipTargetRect := AImageNode.GetClipRect(TargetRect)
+          else
+            ClipTargetRect := TargetRect;
+
+          if (ClipTargetRect.IsEmpty) then
+            Exit;
+
+          ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(ClipTargetRect), rrOutside);
+          if not GR32.IntersectRect(ImageClipRect, ImageClipRect, ATarget.ClipRect) then
+            Exit;
+        end else
+          ImageClipRect := ATarget.ClipRect;
 
         FTransformation.Push;
         try
@@ -4348,7 +4379,7 @@ end;
 procedure TSvgRenderer.RenderImageNode(ATarget: TCustomBitmap32; AImageNode: TSvgImageNode);
 
 var
-  TargetRect: TFloatRect;
+  TargetRect, ClipTargetRect: TFloatRect;
   SourceViewBox: TSvgViewBox;
   SourceBounds: TFloatRect;
   AspectMat: TFloatMatrixHelper;
@@ -4392,7 +4423,11 @@ begin
     SaveTargetClipRect := ATarget.ClipRect;
     if (AImageNode.Overflow <> ofVisible) then
     begin
-      ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(TargetRect), rrOutside);
+      ClipTargetRect := AImageNode.GetClipRect(TargetRect);
+      if (ClipTargetRect.IsEmpty) then
+        Exit;
+
+      ImageClipRect := MakeRect(FTransformation.GetTransformedBounds(ClipTargetRect), rrOutside);
       if not GR32.IntersectRect(ImageClipRect, SaveTargetClipRect, ImageClipRect) then
         Exit;
     end else
@@ -6115,6 +6150,7 @@ var
   Aspect: TSvgPreserveAspectRatio;
   SaveClip: TRect;
   DocClipRect: TRect;
+  DocClipTargetRect: TFloatRect;
 begin
  {$if declared(SvgVertexCount)}
    SvgVertexCount := 0;
@@ -6150,7 +6186,10 @@ begin
       // to the target viewport rectangle unless overflow="visible" is explicitly specified.
       if (ADoc.Overflow <> ofVisible) then
       begin
-        DocClipRect := MakeRect(ATargetRect, rrOutside);
+        DocClipTargetRect := ADoc.GetClipRect(ATargetRect);
+        if (DocClipTargetRect.IsEmpty) then
+          Exit;
+        DocClipRect := MakeRect(DocClipTargetRect, rrOutside);
         GR32.IntersectRect(DocClipRect, ATarget.ClipRect, DocClipRect);
         ATarget.ClipRect := DocClipRect;
       end;

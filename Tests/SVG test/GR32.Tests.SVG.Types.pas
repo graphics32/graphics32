@@ -53,6 +53,7 @@ type
     procedure TestFloatMatrixHelper;
     procedure TestHslToRgb;
     procedure TestSvgKeywordDictionary;
+    procedure TestSvgClipRectParse;
   end;
 
 implementation
@@ -278,6 +279,43 @@ begin
   Dict.Add('apple', 10);
   Check(Dict.Lookup(TValuePUtf8Char.FromString('Apple'), Val));
   CheckEquals(10, Val);
+end;
+
+procedure TTestSvgTypes.TestSvgClipRectParse;
+var
+  Clip: TSvgClipRect;
+begin
+  // auto and empty
+  Clip := TSvgClipRect.Parse('auto');
+  CheckTrue(Clip.IsAuto, 'auto should produce IsAuto=True');
+
+  Clip := TSvgClipRect.Parse('');
+  CheckTrue(Clip.IsAuto, 'empty string should produce IsAuto=True');
+
+  // Comma-separated rect(...)
+  Clip := TSvgClipRect.Parse('rect(10,20,30,40)');
+  CheckFalse(Clip.IsAuto, 'rect(10,20,30,40) should not be auto');
+  CheckEquals(10.0, Clip.Top.Value, 1E-4);
+  CheckEquals(20.0, Clip.Right.Value, 1E-4);
+  CheckEquals(30.0, Clip.Bottom.Value, 1E-4);
+  CheckEquals(40.0, Clip.Left.Value, 1E-4);
+
+  // Whitespace-separated rect(...) with units, auto, and negative values
+  Clip := TSvgClipRect.Parse('RECT( 10px auto -5 2.5em )');
+  CheckFalse(Clip.IsAuto, 'whitespace-separated rect should parse');
+  CheckEquals(10.0, Clip.Top.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Clip.Top.UnitType));
+  CheckTrue(Clip.Right.IsAuto, 'Right should be auto');
+  CheckEquals(-5.0, Clip.Bottom.Value, 1E-4);
+  CheckEquals(2.5, Clip.Left.Value, 1E-4);
+  CheckEquals(Ord(suEm), Ord(Clip.Left.UnitType));
+
+  // Invalid inputs should fall back to auto
+  CheckTrue(TSvgClipRect.Parse('rect(10, 20, 30)').IsAuto, '3 arguments should be invalid');
+  CheckTrue(TSvgClipRect.Parse('rect(10, 20, 30, 40, 50)').IsAuto, '5 arguments should be invalid');
+  CheckTrue(TSvgClipRect.Parse('rect(10,,20,30)').IsAuto, 'double comma should be invalid');
+  CheckTrue(TSvgClipRect.Parse('rect(foo, 10, 10, 10)').IsAuto, 'non-numeric token should be invalid');
+  CheckTrue(TSvgClipRect.Parse('circle(10, 10, 10, 10)').IsAuto, 'non-rect function should be invalid');
 end;
 
 initialization

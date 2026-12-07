@@ -46,6 +46,12 @@ interface
 // enforced.
 {-$define SVG32_STRICT}
 
+// Define SVG32_CSS21 to interpret the 'clip' property's rect(top, right, bottom, left)
+// using CSS 2.1 / modern browser semantics (right measured from left edge, bottom
+// measured from top edge). When not defined, SVG 1.1 / CSS 2.0 semantics are used
+// (all four values are inward offsets from their respective viewport edges).
+{-$define SVG32_CSS21}
+
 uses
   SysUtils, Classes, Generics.Collections,
   GR32, GR32_Transforms, GR32_Polygons, GR32_VectorUtils,
@@ -308,6 +314,7 @@ type
     attrSystemLanguage,
     attrStyle,
     attrOpacity,
+    attrClip,
     attrClipPath,
     attrMask,
     attrFont,
@@ -451,6 +458,7 @@ type
     FDisplay: TSvgDisplay;
     FVisible: Boolean;
     FOverflow: TSvgOverflow;
+    FClip: TSvgClipRect;
     FOpacity: Single;
     FClipPathID: UTF8String;
     FMaskID: UTF8String;
@@ -553,6 +561,10 @@ type
     function PassesConditionalProcessing: Boolean; virtual;
     function Dump(Indent: Integer = 0): string;
 
+    // GetClipRect: Applies the SVG 1.1 'clip' property (rect(top, right, bottom, left))
+    // to a viewport rectangle in user coordinates. Returns AViewport unchanged when Clip.IsAuto.
+    function GetClipRect(const AViewport: TFloatRect): TFloatRect;
+
     procedure BeginRender; // TODO : This breaks the node immutability after parse and prevents multithreaded rendering
     procedure EndRender;
 
@@ -567,6 +579,7 @@ type
     property IsDisplayNone: Boolean read GetIsDisplayNone;
     property Visible: Boolean read GetVisible write SetVisible;
     property Overflow: TSvgOverflow read FOverflow write FOverflow default ofHidden;
+    property Clip: TSvgClipRect read FClip write FClip;
     property Opacity: Single read FOpacity write FOpacity;
     property ClipPathID: UTF8String read FClipPathID write FClipPathID;
     property MaskID: UTF8String read FMaskID write FMaskID;
@@ -2820,6 +2833,7 @@ const
     'systemLanguage',
     'style',
     'opacity',
+    'clip',
     'clip-path',
     'mask',
     'font',
@@ -3296,6 +3310,7 @@ begin
   FTransform := IdentityMatrix;
   FDisplay := dsInline;
   FVisible := True;
+  FClip := TSvgClipRect.Auto;
   FOpacity := 1.0;
   FClipPathID := '';
   FMaskID := '';
@@ -3490,6 +3505,8 @@ begin
   Result.FTransform := FTransform;
   Result.FDisplay := FDisplay;
   Result.FVisible := FVisible;
+  Result.FOverflow := FOverflow;
+  Result.FClip := FClip;
   Result.FOpacity := FOpacity;
   Result.FClipPathID := FClipPathID;
   Result.FMaskID := FMaskID;
@@ -3524,6 +3541,44 @@ begin
   Result.FPaintOrder := FPaintOrder;
   Result.FVectorEffect := FVectorEffect;
   Result.FColorInterpolationFilters := FColorInterpolationFilters;
+end;
+
+function TSvgNode.GetClipRect(const AViewport: TFloatRect): TFloatRect;
+begin
+  Result := AViewport;
+  if FClip.IsAuto then
+    Exit;
+
+{$ifdef SVG32_CSS21}
+  // Per CSS 2.1 §11.1.2, rect(top, right, bottom, left) specifies offsets from
+  // the top (for top/bottom) and left (for left/right) edges of the viewport;
+  // 'auto' leaves that edge unclipped.
+  if not FClip.Left.IsAuto then
+    Result.Left := AViewport.Left + GetSizePx(FClip.Left, AViewport.Width);
+
+  if not FClip.Top.IsAuto then
+    Result.Top := AViewport.Top + GetSizePx(FClip.Top, AViewport.Height);
+
+  if not FClip.Right.IsAuto then
+    Result.Right := AViewport.Left + GetSizePx(FClip.Right, AViewport.Width);
+
+  if not FClip.Bottom.IsAuto then
+    Result.Bottom := AViewport.Top + GetSizePx(FClip.Bottom, AViewport.Height);
+{$else}
+  // Per W3C SVG 1.1 §14.3.3 (CSS 2.0), rect(top, right, bottom, left) specifies
+  // inward offsets from each respective side of the viewport; 'auto' means zero offset.
+  if not FClip.Left.IsAuto then
+    Result.Left := AViewport.Left + GetSizePx(FClip.Left, AViewport.Width);
+
+  if not FClip.Top.IsAuto then
+    Result.Top := AViewport.Top + GetSizePx(FClip.Top, AViewport.Height);
+
+  if not FClip.Right.IsAuto then
+    Result.Right := AViewport.Right - GetSizePx(FClip.Right, AViewport.Width);
+
+  if not FClip.Bottom.IsAuto then
+    Result.Bottom := AViewport.Bottom - GetSizePx(FClip.Bottom, AViewport.Height);
+{$endif}
 end;
 
 function TSvgNode.GetColor: TSvgColor;
@@ -4320,6 +4375,14 @@ begin
     attrOpacity:
       if AValue.TryToPercent(ValueFloat) then
         FOpacity := EnsureRange(ValueFloat, 0.0, 1.0);
+
+    attrClip:
+      if AValue.CompareText('inherit') then
+      begin
+        if (FParent <> nil) then
+          FClip := FParent.Clip;
+      end else
+        FClip := TSvgClipRect.Parse(AValue);
 
     attrClipPath:
       FClipPathID := AValue.ToUtf8;
@@ -10033,6 +10096,7 @@ begin
     // <symbol> defaults to overflow:hidden per SVG spec.
     // FOverflow on the symbol node was set to ofHidden in Create().
     Instance.FOverflowHidden := (FOverflow = ofHidden) or (FOverflow = ofScroll);
+    Instance.FClip := FClip;
 
     for i := 0 to Children.Count - 1 do
       Instance.AddChild(Children[i].Clone(Instance));
@@ -10050,6 +10114,8 @@ begin
     SymbolClone.FMixBlendMode := FMixBlendMode;
     SymbolClone.FIsolation := FIsolation;
     SymbolClone.FOpacity := FOpacity;
+    SymbolClone.FOverflow := FOverflow;
+    SymbolClone.FClip := FClip;
     SymbolClone.FX := FX;
     SymbolClone.FY := FY;
     SymbolClone.FWidth := FWidth;

@@ -545,6 +545,31 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TSvgClipRect
+//
+//------------------------------------------------------------------------------
+// W3C SVG 1.1 Specification §14.3.3 ('clip' property)
+// Represents 'auto' or 'rect(<top>, <right>, <bottom>, <left>)' where each
+// component is an offset inward from the corresponding viewport edge (or 'auto'
+// meaning zero offset).
+//------------------------------------------------------------------------------
+type
+  TSvgClipRect = record
+  public
+    IsAuto: Boolean;
+    Top: TSvgLength;
+    Right: TSvgLength;
+    Bottom: TSvgLength;
+    Left: TSvgLength;
+    class function Auto: TSvgClipRect; static;
+    class function Parse(const AStr: TValuePUtf8Char): TSvgClipRect; overload; static;
+{$if defined(UNIT_TEST)}
+    class function Parse(const AStr: UTF8String): TSvgClipRect; overload; static;
+{$ifend}
+  end;
+
+//------------------------------------------------------------------------------
+//
 //      TSvgColor
 //
 //------------------------------------------------------------------------------
@@ -2417,6 +2442,110 @@ end;
 
 {$if defined(UNIT_TEST)}
 class function TSvgLength.Parse(const AStr: UTF8String): TSvgLength;
+begin
+  Result := Parse(TValuePUtf8Char.FromString(AStr));
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
+//      TSvgClipRect
+//
+//------------------------------------------------------------------------------
+class function TSvgClipRect.Auto: TSvgClipRect;
+begin
+  Result.IsAuto := True;
+  Result.Top := TSvgLength.Create(suAuto);
+  Result.Right := TSvgLength.Create(suAuto);
+  Result.Bottom := TSvgLength.Create(suAuto);
+  Result.Left := TSvgLength.Create(suAuto);
+end;
+
+class function TSvgClipRect.Parse(const AStr: TValuePUtf8Char): TSvgClipRect;
+
+  function TryParseClipLength(const AToken: TValuePUtf8Char; out ALength: TSvgLength): Boolean;
+  var
+    Temp: TValuePUtf8Char;
+  begin
+    Temp := AToken;
+    Temp.Trim;
+    Temp.TrimEnd;
+    if (Temp.Len = 0) then
+      Exit(False);
+
+    if Temp.CompareText('auto') then
+    begin
+      ALength := TSvgLength.Create(suAuto);
+      Exit(True);
+    end;
+
+    ALength := TSvgLength.ParseAndSkip(Temp);
+    // Valid only if the entire token was consumed as a length
+    Result := (Temp.Len = 0);
+  end;
+
+var
+  s, Token: TValuePUtf8Char;
+  Values: array[0..3] of TSvgLength;
+  i: Integer;
+begin
+  Result := TSvgClipRect.Auto;
+
+  s := AStr;
+  s.Trim;
+  s.TrimEnd;
+  if (s.Len = 0) or s.CompareText('auto') then
+    Exit;
+
+  // Expect rect(<top>, <right>, <bottom>, <left>) or whitespace-separated rect(<top> <right> <bottom> <left>)
+  if not s.StartsText('rect', True) then
+    Exit;
+
+  s.Trim;
+  if (s.Len < 2) or (s.Text^ <> '(') or (s.LastChar <> ')') then
+    Exit;
+
+  // Strip outer '(' and ')'
+  s.Skip(1);
+  Dec(s.Len);
+  s.Trim;
+  s.TrimEnd;
+
+  for i := 0 to 3 do
+  begin
+    s.Trim;
+    if (s.Len = 0) then
+      Exit;
+
+    Token := s.Split(sListSeparators, False);
+    if not TryParseClipLength(Token, Values[i]) then
+      Exit;
+    s.Skip(Token.Len);
+
+    // Skip optional whitespace and at most one comma separator between values
+    if (i < 3) then
+    begin
+      s.Trim;
+      if (s.Len > 0) and (s.Text^ = ',') then
+        s.Skip(1);
+    end;
+  end;
+
+  // Reject trailing tokens after the 4th value
+  s.Trim;
+  if (s.Len <> 0) then
+    Exit;
+
+  Result.IsAuto := False;
+  Result.Top := Values[0];
+  Result.Right := Values[1];
+  Result.Bottom := Values[2];
+  Result.Left := Values[3];
+end;
+
+{$if defined(UNIT_TEST)}
+class function TSvgClipRect.Parse(const AStr: UTF8String): TSvgClipRect;
 begin
   Result := Parse(TValuePUtf8Char.FromString(AStr));
 end;
