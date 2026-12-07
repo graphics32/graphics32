@@ -103,6 +103,9 @@ type
   end;
 
   TGlyphStringMetrics32 = TArray<TGlyphMetrics32>;
+  TGlyphString = TArray<Cardinal>;
+  TCodepointString = TArray<Cardinal>;
+  TGlyphStringKerning = TArray<Single>;
 
 
 

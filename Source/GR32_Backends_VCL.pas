@@ -61,6 +61,7 @@ type
       IDeviceContextSupport,
       ITextSupport,
       IFontSupport,
+      IFontKerningSupport,
       ICanvasSupport,
       ITextToPathSupport,
       ITextToPathSupport2,
@@ -132,6 +133,12 @@ type
     procedure UpdateFont;
     property Font: TFont read GetFont write SetFont;
     property OnFontChange: TNotifyEvent read FOnFontChange write FOnFontChange;
+
+    { IFontKerningSupport }
+    function GetCodepointKerningPair(FirstCodepoint, SecondCodepoint: Cardinal): Single;
+    function GetCodepointKerningPairs(const Codepoints: TCodepointString): TGlyphStringKerning;
+    function GetGlyphKerningPair(FirstGlyph, SecondGlyph: Cardinal): Single;
+    function GetGlyphKerningPairs(const Glyphs: TGlyphString): TGlyphStringKerning;
 
     { ITextToPathSupport }
     procedure TextToPath(Path: TCustomPath; const X, Y: TFloat; const Text: string; Flags: Cardinal = 0); overload;
@@ -330,6 +337,26 @@ procedure TGDIBackend.FontChanged;
 begin
   if Assigned(FOnFontChange) then
     FOnFontChange(Self);
+end;
+
+function TGDIBackend.GetCodepointKerningPair(FirstCodepoint, SecondCodepoint: Cardinal): Single;
+begin
+  Result := TextToolsWin.GetCodepointKerningPair(Font.Handle, FirstCodepoint, SecondCodepoint);
+end;
+
+function TGDIBackend.GetCodepointKerningPairs(const Codepoints: TCodepointString): TGlyphStringKerning;
+begin
+  Result := TextToolsWin.GetCodepointKerningPairs(Font.Handle, Codepoints);
+end;
+
+function TGDIBackend.GetGlyphKerningPair(FirstGlyph, SecondGlyph: Cardinal): Single;
+begin
+  Result := TextToolsWin.GetGlyphKerningPair(Font.Handle, FirstGlyph, SecondGlyph);
+end;
+
+function TGDIBackend.GetGlyphKerningPairs(const Glyphs: TGlyphString): TGlyphStringKerning;
+begin
+  Result := TextToolsWin.GetGlyphKerningPairs(Font.Handle, Glyphs);
 end;
 
 function TGDIBackend.GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
