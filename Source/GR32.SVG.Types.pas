@@ -253,6 +253,31 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TSvgWhiteSpace
+//
+//------------------------------------------------------------------------------
+// TSvgWhiteSpace defines CSS Text Level 3 / SVG 2 white-space handling modes:
+//
+// - wsNormal:      Collapse whitespace sequences and source newlines; wrap text.
+// - wsNoWrap:      Collapse whitespace sequences and source newlines; do not wrap.
+// - wsPre:         Preserve whitespace and line breaks; do not wrap.
+// - wsPreWrap:     Preserve whitespace and line breaks; wrap text.
+// - wsPreLine:     Collapse spaces/tabs, preserve line breaks; wrap text.
+// - wsBreakSpaces: Preserve whitespace and line breaks; wrap text.
+//------------------------------------------------------------------------------
+type
+  TSvgWhiteSpace = (
+    wsNormal,
+    wsNoWrap,
+    wsPre,
+    wsPreWrap,
+    wsPreLine,
+    wsBreakSpaces
+  );
+
+
+//------------------------------------------------------------------------------
+//
 //      TSvgTextAlignmentHorizontal
 //
 //------------------------------------------------------------------------------
@@ -375,6 +400,9 @@ function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations; 
 function TryParseSvgColorInterpolation(const AName: TValuePUtf8Char; out AValue: TSvgColorInterpolation): Boolean;
 function ParseSvgColorInterpolation(const AName: TValuePUtf8Char; ADefault: TSvgColorInterpolation = ciLinearRGB): TSvgColorInterpolation;
 function ParseSvgVectorEffect(const AName: TValuePUtf8Char): TSvgVectorEffect;
+function TryParseSvgWhiteSpace(const AName: TValuePUtf8Char; out AValue: TSvgWhiteSpace): Boolean;
+function ParseSvgWhiteSpace(const AName: TValuePUtf8Char; ADefault: TSvgWhiteSpace = wsNormal): TSvgWhiteSpace; overload;
+function ParseSvgWhiteSpace(const AName: UTF8String; ADefault: TSvgWhiteSpace = wsNormal): TSvgWhiteSpace; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 
 //------------------------------------------------------------------------------
 //
@@ -398,6 +426,7 @@ function SvgPaintOrderToString(const AOrder: TSvgPaintOrder): string;
 function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
 function SvgColorInterpolationToString(AValue: TSvgColorInterpolation): string;
 function SvgVectorEffectToString(AEffect: TSvgVectorEffect): string;
+function SvgWhiteSpaceToString(AWhiteSpace: TSvgWhiteSpace): string;
 
 
 //------------------------------------------------------------------------------
@@ -1791,6 +1820,63 @@ begin
     laSpacingAndGlyphs: Result := 'spacingAndGlyphs';
   else
     Result := 'spacing';
+  end;
+end;
+
+function TryParseSvgWhiteSpace(const AName: TValuePUtf8Char; out AValue: TSvgWhiteSpace): Boolean;
+var
+  Val: TValuePUtf8Char;
+begin
+  Val := AName;
+  Val.Trim;
+  Val.TrimEnd;
+  Result := True;
+  if Val.CompareText('normal') then
+    AValue := wsNormal
+  else
+  if Val.CompareText('nowrap') then
+    AValue := wsNoWrap
+  else
+  if Val.CompareText('pre') then
+    AValue := wsPre
+  else
+  if Val.CompareText('pre-wrap') then
+    AValue := wsPreWrap
+  else
+  if Val.CompareText('pre-line') then
+    AValue := wsPreLine
+  else
+  if Val.CompareText('break-spaces') then
+    AValue := wsBreakSpaces
+  else
+    Result := False;
+end;
+
+function ParseSvgWhiteSpace(const AName: TValuePUtf8Char; ADefault: TSvgWhiteSpace): TSvgWhiteSpace;
+begin
+  if not TryParseSvgWhiteSpace(AName, Result) then
+    Result := ADefault;
+end;
+
+function ParseSvgWhiteSpace(const AName: UTF8String; ADefault: TSvgWhiteSpace): TSvgWhiteSpace;
+var
+  Name: TValuePUtf8Char;
+begin
+  Name.Text := pointer(AName);
+  Name.Len := Length(AName);
+  Result := ParseSvgWhiteSpace(Name, ADefault);
+end;
+
+function SvgWhiteSpaceToString(AWhiteSpace: TSvgWhiteSpace): string;
+begin
+  case AWhiteSpace of
+    wsNoWrap:      Result := 'nowrap';
+    wsPre:         Result := 'pre';
+    wsPreWrap:     Result := 'pre-wrap';
+    wsPreLine:     Result := 'pre-line';
+    wsBreakSpaces: Result := 'break-spaces';
+  else
+    Result := 'normal';
   end;
 end;
 

@@ -419,7 +419,9 @@ type
     attrPath,
     attrPathLength,
     attrVectorEffect,
-    attrColorInterpolationFilters
+    attrColorInterpolationFilters,
+    attrWhiteSpace,
+    attrXmlSpace
   );
 
 //------------------------------------------------------------------------------
@@ -436,7 +438,7 @@ type
 
   TSvgNode = class abstract(TObject)
   private type
-    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility);
+    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility, npWhiteSpace);
     TSvgNodeState = set of (nsResolving, nsRendering);
   private
     FSpecified: TSvgNodeProperties;
@@ -482,6 +484,7 @@ type
     FLetterSpacing: TSvgLength;
     FVectorEffect: TSvgVectorEffect;
     FColorInterpolationFilters: TSvgColorInterpolation;
+    FWhiteSpace: TSvgWhiteSpace;
     function GetFontSize: TSvgLength;
     procedure SetFontSize(const Value: TSvgLength);
     function GetColorInterpolationFilters: TSvgColorInterpolation;
@@ -594,6 +597,7 @@ type
     property LetterSpacing: TSvgLength read FLetterSpacing write FLetterSpacing;
     property VectorEffect: TSvgVectorEffect read FVectorEffect write FVectorEffect;
     property ColorInterpolationFilters: TSvgColorInterpolation read GetColorInterpolationFilters write SetColorInterpolationFilters;
+    property WhiteSpace: TSvgWhiteSpace read FWhiteSpace write FWhiteSpace;
     property IsRenderable: Boolean read GetIsRenderable;
     property ElementTag: UTF8String read GetElementTag;
   end;
@@ -2093,7 +2097,7 @@ type
 
   TSvgTextPositioningNode = class(TSvgCustomGroupNode)
   private type
-    TSvgTextProperties = set of (tpTextLength);
+    TSvgTextProperties = set of (tpTextLength, tpAnonymous);
   private
     FSpecified: TSvgTextProperties;
   private
@@ -2429,51 +2433,296 @@ begin
   end;
 end;
 
-procedure NormalizeControlCharsInline(var Text: UnicodeString);
+//------------------------------------------------------------------------------
+//
+//      NormalizeTextWhitespace
+//
+//------------------------------------------------------------------------------
+// Performs tree-order (document-order) SVG/CSS whitespace normalization across
+// a root text positioning subtree (<text>, <textArea>, etc.) after all raw
+// text fragments and child <tspan>/<textPath> nodes have been parsed.
+//
+// Handles mixed white-space / xml:space modes across parent and child nodes,
+// collapsing across element boundaries, trimming leading/trailing collapsible
+// spaces per text chunk, and pruning empty parser-synthesized anonymous spans.
+//------------------------------------------------------------------------------
+procedure NormalizeTextWhitespace(ARoot: TSvgTextPositioningNode);
 var
-  i: integer;
-begin
-  for i := 1 to Length(Text) do
+  IsTextArea: Boolean;
+  PrevWasSpace: Boolean;
+  LastNode: TSvgTextPositioningNode;
+  LastWasCollapsibleSpace: Boolean;
+
+  procedure TrimTrailingCollapsibleSpace;
+  var
+    S: UnicodeString;
   begin
-    case Text[i] of
-      #13: Text[i] := #10;
-      #9:  Text[i] := #32;
-    end;
-  end;
-end;
-
-procedure CollapseWhitespaceInline(var Text: UnicodeString);
-var
-  InIndex, OutIndex: Integer;
-  InSpace: Boolean;
-  Ch: Char;
-begin
-  if Length(Text) = 0 then
-    Exit;
-
-  OutIndex := 1;
-  InSpace := False;
-
-  for InIndex := 1 to Length(Text) do
-  begin
-    Ch := Text[InIndex];
-    if (Ord(Ch) <= 32) and (Byte(Ord(Ch)) in [9, 10, 13, 32]) then
+    if LastWasCollapsibleSpace and (LastNode <> nil) then
     begin
-      if not InSpace then
+      S := LastNode.FTextContent;
+      if (Length(S) > 0) and (S[Length(S)] = ' ') then
       begin
-        Text[OutIndex] := ' ';
-        Inc(OutIndex);
-        InSpace := True;
+        SetLength(S, Length(S) - 1);
+        LastNode.FTextContent := S;
       end;
-    end else
-    begin
-      Text[OutIndex] := Ch;
-      Inc(OutIndex);
-      InSpace := False;
+      LastWasCollapsibleSpace := False;
     end;
   end;
 
-  SetLength(Text, OutIndex - 1);
+  procedure ProcessNode(ANode: TSvgTextPositioningNode);
+  var
+    Src, Dst: UnicodeString;
+    i, OutLen: Integer;
+    Ch: Char;
+    Mode: TSvgWhiteSpace;
+    Child: TSvgNode;
+  begin
+    if (ANode <> ARoot) and ANode.IsDisplayNone then
+      Exit;
+
+    // A child positioning node with explicit x or y starts a new text chunk.
+    // Trim any trailing collapsible space from the previous chunk and reset collapsing state.
+    if (not IsTextArea) and (ANode <> ARoot) and (ANode.HasX or ANode.HasY) then
+    begin
+      TrimTrailingCollapsibleSpace;
+      PrevWasSpace := True;
+      LastNode := nil;
+      LastWasCollapsibleSpace := False;
+    end;
+
+    Src := ANode.FTextContent;
+    if (Src <> '') then
+    begin
+      Mode := ANode.WhiteSpace;
+      SetLength(Dst, Length(Src));
+      OutLen := 0;
+
+      case Mode of
+        wsPre, wsPreWrap, wsBreakSpaces:
+          begin
+            for i := 1 to Length(Src) do
+            begin
+              Ch := Src[i];
+              if IsTextArea then
+              begin
+                case Ch of
+                  #10, #11, #13:
+                    begin
+                      Inc(OutLen);
+                      Dst[OutLen] := #10;
+                      PrevWasSpace := False;
+                      LastWasCollapsibleSpace := False;
+                    end;
+
+                  #9, ' ':
+                    begin
+                      Inc(OutLen);
+                      Dst[OutLen] := ' ';
+                      PrevWasSpace := True;
+                      LastWasCollapsibleSpace := False;
+                    end;
+                else
+                  Inc(OutLen);
+                  Dst[OutLen] := Ch;
+                  PrevWasSpace := False;
+                  LastWasCollapsibleSpace := False;
+                end;
+              end else
+              begin
+                // In SVG <text>/<tspan>/<textPath>, preserved newlines and tabs map to single spaces,
+                // while explicit <tbreak/> (#11) always emits a line break (#10).
+                if (Ch = #11) then
+                begin
+                  Inc(OutLen);
+                  Dst[OutLen] := #10;
+                  PrevWasSpace := False;
+                  LastWasCollapsibleSpace := False;
+                end else
+                if (Ord(Ch) <= 32) and (Byte(Ord(Ch)) in [9, 10, 13, 32]) then
+                begin
+                  Inc(OutLen);
+                  Dst[OutLen] := ' ';
+                  PrevWasSpace := True;
+                  LastWasCollapsibleSpace := False;
+                end else
+                begin
+                  Inc(OutLen);
+                  Dst[OutLen] := Ch;
+                  PrevWasSpace := False;
+                  LastWasCollapsibleSpace := False;
+                end;
+              end;
+            end;
+          end;
+
+        wsPreLine:
+          begin
+            if IsTextArea then
+            begin
+              for i := 1 to Length(Src) do
+              begin
+                Ch := Src[i];
+                if (Ch = #10) or (Ch = #11) or (Ch = #13) then
+                begin
+                  // Trim any collapsible space immediately preceding a preserved line break
+                  if LastWasCollapsibleSpace then
+                  begin
+                    if (OutLen > 0) and (Dst[OutLen] = ' ') then
+                    begin
+                      Dec(OutLen);
+                      LastWasCollapsibleSpace := False;
+                    end else
+                      TrimTrailingCollapsibleSpace;
+                  end;
+                  Inc(OutLen);
+                  Dst[OutLen] := #10;
+                  PrevWasSpace := True;
+                  LastWasCollapsibleSpace := False;
+                end else
+                if (Ch = ' ') or (Ch = #9) then
+                begin
+                  if not PrevWasSpace then
+                  begin
+                    Inc(OutLen);
+                    Dst[OutLen] := ' ';
+                    PrevWasSpace := True;
+                    LastWasCollapsibleSpace := True;
+                  end;
+                end else
+                begin
+                  Inc(OutLen);
+                  Dst[OutLen] := Ch;
+                  PrevWasSpace := False;
+                  LastWasCollapsibleSpace := False;
+                end;
+              end;
+            end else
+            begin
+              // In SVG <text>/<tspan>/<textPath>, pre-line collapses whitespace sequences;
+              // explicit <tbreak/> (#11) always produces a line break (#10).
+              for i := 1 to Length(Src) do
+              begin
+                Ch := Src[i];
+                if (Ch = #11) then
+                begin
+                  if LastWasCollapsibleSpace then
+                  begin
+                    if (OutLen > 0) and (Dst[OutLen] = ' ') then
+                    begin
+                      Dec(OutLen);
+                      LastWasCollapsibleSpace := False;
+                    end else
+                      TrimTrailingCollapsibleSpace;
+                  end;
+                  Inc(OutLen);
+                  Dst[OutLen] := #10;
+                  PrevWasSpace := True;
+                  LastWasCollapsibleSpace := False;
+                end else
+                if (Ord(Ch) <= 32) and (Byte(Ord(Ch)) in [9, 10, 13, 32]) then
+                begin
+                  if not PrevWasSpace then
+                  begin
+                    Inc(OutLen);
+                    Dst[OutLen] := ' ';
+                    PrevWasSpace := True;
+                    LastWasCollapsibleSpace := True;
+                  end;
+                end else
+                begin
+                  Inc(OutLen);
+                  Dst[OutLen] := Ch;
+                  PrevWasSpace := False;
+                  LastWasCollapsibleSpace := False;
+                end;
+              end;
+            end;
+          end;
+
+      else // wsNormal, wsNoWrap
+
+        for i := 1 to Length(Src) do
+        begin
+          Ch := Src[i];
+
+          if (Ch = #11) then
+          begin
+            // Explicit <tbreak/> always produces a line break (#10)
+            if LastWasCollapsibleSpace then
+            begin
+              if (OutLen > 0) and (Dst[OutLen] = ' ') then
+              begin
+                Dec(OutLen);
+                LastWasCollapsibleSpace := False;
+              end else
+                TrimTrailingCollapsibleSpace;
+            end;
+            Inc(OutLen);
+            Dst[OutLen] := #10;
+            PrevWasSpace := True;
+            LastWasCollapsibleSpace := False;
+          end else
+          if (Ord(Ch) <= 32) and (Byte(Ord(Ch)) in [9, 10, 13, 32]) then
+          begin
+            if not PrevWasSpace then
+            begin
+              Inc(OutLen);
+              Dst[OutLen] := ' ';
+              PrevWasSpace := True;
+              LastWasCollapsibleSpace := True;
+            end;
+          end else
+          begin
+            Inc(OutLen);
+            Dst[OutLen] := Ch;
+            PrevWasSpace := False;
+            LastWasCollapsibleSpace := False;
+          end;
+        end;
+
+      end;
+
+      SetLength(Dst, OutLen);
+      ANode.FTextContent := Dst;
+      if (OutLen > 0) then
+        LastNode := ANode;
+    end;
+
+    for Child in ANode.Children do
+      if Child is TSvgTextPositioningNode then
+        ProcessNode(TSvgTextPositioningNode(Child));
+  end;
+
+  procedure PruneEmptyAnonymousSpans(ANode: TSvgTextPositioningNode);
+  var
+    i: Integer;
+    Child: TSvgNode;
+  begin
+    for i := ANode.Children.Count - 1 downto 0 do
+    begin
+      Child := ANode.Children[i];
+
+      if (Child is TSvgTextPositioningNode) then
+      begin
+        PruneEmptyAnonymousSpans(TSvgTextPositioningNode(Child));
+        if (Child is TSvgTSpanNode) and
+           (tpAnonymous in TSvgTSpanNode(Child).FSpecified) and
+           (TSvgTSpanNode(Child).FTextContent = '') and
+           (TSvgTSpanNode(Child).Children.Count = 0) then
+          ANode.Children.Delete(i);
+      end;
+    end;
+  end;
+
+begin
+  IsTextArea := (ARoot is TSvgTextAreaNode);
+  PrevWasSpace := True;
+  LastNode := nil;
+  LastWasCollapsibleSpace := False;
+
+  ProcessNode(ARoot);
+  TrimTrailingCollapsibleSpace;
+  PruneEmptyAnonymousSpans(ARoot);
 end;
 
 //------------------------------------------------------------------------------
@@ -2675,7 +2924,9 @@ const
     'path',
     'pathLength',
     'vector-effect',
-    'color-interpolation-filters'
+    'color-interpolation-filters',
+    'white-space',
+    'xml:space'
   );
 
 var
@@ -3062,6 +3313,7 @@ begin
     FTextAlign := FParent.TextAlign;
     FTextDecoration := FParent.TextDecoration;
     FLetterSpacing := FParent.LetterSpacing;
+    FWhiteSpace := FParent.WhiteSpace;
     FFill.FSpecified := [];
     FStroke.FSpecified := [];
 
@@ -3083,6 +3335,7 @@ begin
     FTextAlign := taHorNone;
     FTextDecoration := cDefaultTextDecorations;
     FLetterSpacing := TSvgLength.Create(0.0, suPx);
+    FWhiteSpace := wsNormal;
   end;
 end;
 
@@ -3246,6 +3499,7 @@ begin
   Result.FTextAlign := FTextAlign;
   Result.FTextDecoration := FTextDecoration;
   Result.FLetterSpacing := FLetterSpacing;
+  Result.FWhiteSpace := FWhiteSpace;
 
   FFill.ApplySpecified(Result.FFill);
   FStroke.ApplySpecified(Result.FStroke);
@@ -3872,6 +4126,7 @@ var
   Color: TSvgColor;
   s: UTF8String;
   Val: TValuePUtf8Char;
+  WhiteSpaceValue: TSvgWhiteSpace;
 begin
   case AKeyword of
     attrId:
@@ -4118,6 +4373,41 @@ begin
 
     attrLetterSpacing:
       FLetterSpacing := TSvgLength.Parse(AValue);
+
+    attrWhiteSpace:
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if FParent <> nil then
+            FWhiteSpace := FParent.WhiteSpace
+          else
+            FWhiteSpace := wsNormal;
+          Include(FSpecified, npWhiteSpace);
+        end else
+        if TryParseSvgWhiteSpace(Val, WhiteSpaceValue) then
+        begin
+          FWhiteSpace := WhiteSpaceValue;
+          Include(FSpecified, npWhiteSpace);
+        end;
+      end;
+
+    attrXmlSpace:
+      // XML 1.0 / SVG 1.1 xml:space attribute (not a CSS property).
+      // Per SVG 2 §11.5, explicit white-space on the same element takes precedence over xml:space.
+      if (not AFromCss) and (not (npWhiteSpace in FSpecified)) then
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('preserve') then
+          FWhiteSpace := wsPre
+        else
+        if Val.CompareText('default') then
+          FWhiteSpace := wsNormal;
+      end;
 
     attrStyle:
       // Defer inline style parsing so stylesheet rules (classes/IDs) apply first during cascade evaluation
@@ -11393,8 +11683,6 @@ var
     Color: TSvgColor;
     ElementColor: TSvgColor;
     TextPosNode: TSvgTextPositioningNode;
-    i: Integer;
-    c: Char;
   begin
     Result := nil;
     node := nil;
@@ -11928,20 +12216,26 @@ var
 
         tagTbreak:
           begin
-            // Just insert a linebreak. No need to represent node in DOM
+            // Insert an explicit line break sentinel (#11) that NormalizeTextWhitespace
+            // converts to #10 regardless of white-space mode (trimming surrounding collapsible spaces).
             if AParent is TSvgTextPositioningNode then
             begin
-              // Trim trailing spaces from existing text
-              UnicodeText := TSvgTextPositioningNode(AParent).TextContent;
-              i := Length(UnicodeText);
-              while (i > 0) and (UnicodeText[i] = ' ') do
-                Dec(i);
-
-              Inc(i); // +1 to make room for #10
-              SetLength(UnicodeText, i); // Grow (if none found) or shrink (if > 1 found)
-              UnicodeText[i] := #10;
-
-              TSvgTextPositioningNode(AParent).TextContent := UnicodeText;
+              TextPosNode := TSvgTextPositioningNode(AParent);
+              if TextPosNode.Children.Count = 0 then
+                TextPosNode.FTextContent := TextPosNode.FTextContent + #11
+              else
+              begin
+                childNode := TextPosNode.Children.Last;
+                if (childNode is TSvgTSpanNode) and (tpAnonymous in TSvgTSpanNode(childNode).FSpecified) then
+                  TSvgTSpanNode(childNode).FTextContent := TSvgTSpanNode(childNode).FTextContent + #11
+                else
+                begin
+                  childNode := TSvgTSpanNode.Create(AParent);
+                  Include(TSvgTSpanNode(childNode).FSpecified, tpAnonymous);
+                  TSvgTSpanNode(childNode).FTextContent := #11;
+                  TextPosNode.AddChild(childNode);
+                end;
+              end;
             end;
 
             // Consumes any attributes, advances past xtElementEnd if present,
@@ -12055,39 +12349,8 @@ var
 
         if (AParser.Kind = xtElementEnd) and (AParser.Depth < startDepth) then
         begin
-          if node is TSvgTextPositioningNode then
-          begin
-            (*
-            ** Trim trailing white-space.
-            **
-            ** When a text node contains child elements (e.g., <text>Word1 <tspan>Word2</tspan></text>),
-            ** the space after "Word1" is followed by a child element and should not be treated as
-            ** trailing whitespace of the entire text block.
-            ** Thus trailing whitespace is only trimmed from the parent node if it has no children,
-            ** or from the last child node if it does have children.
-            *)
-
-            TextPosNode := TSvgTextPositioningNode(node);
-            if (TextPosNode.Children.Count > 0) then
-            begin
-              // Trim trailing white-space from last child if it is a text positioning node
-              childNode := TextPosNode.Children.Last;
-              if (childNode is TSvgTextPositioningNode) then
-                TextPosNode := TSvgTextPositioningNode(childNode)
-              else
-                TextPosNode := nil;
-            end;
-
-            if (TextPosNode <> nil) then
-            begin
-              UnicodeText := TextPosNode.TextContent;
-              i := Length(UnicodeText);
-              while (i > 0) and ((UnicodeText[i] = ' ') or (UnicodeText[i] = #9)) do
-                Dec(i);
-              SetLength(UnicodeText, i);
-              TextPosNode.TextContent := UnicodeText;
-            end;
-          end;
+          if (node is TSvgTextPositioningNode) and not (AParent is TSvgTextPositioningNode) then
+            NormalizeTextWhitespace(TSvgTextPositioningNode(node));
           AParser.ParseNext;
           Break;
         end;
@@ -12115,81 +12378,27 @@ var
 
           if (UnicodeText <> '') then
           begin
+            // XML 1.0 §2.11 end-of-line normalization (#13#10 -> #10)
+            NormalizeLinebreaksInline(UnicodeText);
 
             TextPosNode := TSvgTextPositioningNode(node);
-
-            if (AParser.Kind <> xtCData) then
+            if TextPosNode.Children.Count = 0 then
+              TextPosNode.FTextContent := TextPosNode.FTextContent + UnicodeText
+            else
             begin
-              if node is TSvgTextAreaNode then
+              // Append to trailing anonymous tspan if present, otherwise create a new one
+              // to preserve exact document order for tree-order whitespace normalization.
+              childNode := TextPosNode.Children.Last;
+              if (childNode is TSvgTSpanNode) and (tpAnonymous in TSvgTSpanNode(childNode).FSpecified) then
+                TSvgTSpanNode(childNode).FTextContent := TSvgTSpanNode(childNode).FTextContent + UnicodeText
+              else
               begin
-                NormalizeLinebreaksInline(UnicodeText);
-                NormalizeControlCharsInline(UnicodeText);
-              end else
-              begin
-                // If the raw text ended with a newline (and optional trailing whitespace)
-                // before a tag, the whitespace after the word was introduced by
-                // the newline and indentation.
-                // In xml:space="default", trailing newlines in a text chunk are removed.
-                i := Length(UnicodeText);
-                while (i > 0) and ((UnicodeText[i] = ' ') or (UnicodeText[i] = #9)) do
-                  Dec(i);
-                if (i > 0) and ((UnicodeText[i] = #10) or (UnicodeText[i] = #13)) then
-                begin
-                  CollapseWhitespaceInline(UnicodeText);
-                  i := Length(UnicodeText);
-                  while (i > 0) and (UnicodeText[i] = ' ') do
-                    Dec(i);
-                  if (i <> Length(UnicodeText)) then
-                    SetLength(UnicodeText, i);
-                end else
-                  CollapseWhitespaceInline(UnicodeText);
-              end;
-            end;
-
-            // Strip leading spaces, tabs, and newlines from UnicodeText when starting, right after a line break (#10), or after a child element
-            if (TextPosNode.TextContent = '') or
-               ((Length(TextPosNode.TextContent) > 0) and (TextPosNode.TextContent[Length(TextPosNode.TextContent)] = #10)) or
-               (TextPosNode.Children.Count > 0) then
-            begin
-              i := 1;
-              while (i <= Length(UnicodeText)) and ((UnicodeText[i] = ' ') or (UnicodeText[i] = #9) or (UnicodeText[i] = #10)) do
-                Inc(i);
-              if (i > 1) then
-                Delete(UnicodeText, 1, i - 1);
-            end;
-
-            if (UnicodeText <> '') then
-            begin
-              if TextPosNode.Children.Count = 0 then
-              begin
-                if (Length(TextPosNode.TextContent) = 0) then
-                  // No existing content; Assign
-                  TextPosNode.TextContent := UnicodeText
-                else
-                begin
-                  c := TextPosNode.TextContent[Length(TextPosNode.TextContent)];
-
-                  if (c = #10) then
-                    // Starting on a new line; Append
-                    TextPosNode.TextContent := TextPosNode.TextContent + UnicodeText
-                  else
-                  if (c = ' ') or (UnicodeText[1] = ' ') then
-                    // Appending to white-space or adding white-space
-                    TextPosNode.TextContent := TextPosNode.TextContent + UnicodeText
-                  else
-                    // Appending; Sperate with white-space
-                    TextPosNode.TextContent := TextPosNode.TextContent + ' ' + UnicodeText;
-                end;
-              end else
-              begin
-                // Create an anonymous tspan child for text fragments when children exist
-                // to preserve document order.
                 childNode := TSvgTSpanNode.Create(node);
-                TSvgTSpanNode(childNode).TextContent := UnicodeText;
+                Include(TSvgTSpanNode(childNode).FSpecified, tpAnonymous);
+                TSvgTSpanNode(childNode).FTextContent := UnicodeText;
                 TextPosNode.AddChild(childNode);
               end;
             end;
-
           end;
           AParser.ParseNext;
 
@@ -12224,8 +12433,7 @@ begin
     Exit;
   end;
 
-  // TODO : Add xpoKeepWhiteSpace when we implement proper handling of white-space
-  Parser.Init(AText.Text, AText.Len, [xpoNoException, xpoStripNamespacePrefix]);
+  Parser.Init(AText.Text, AText.Len, [xpoNoException, xpoStripNamespacePrefix, xpoKeepWhiteSpace]);
 
   cssStyleSheet := TSvgCssStyleSheet.Create;
   try
@@ -12357,6 +12565,9 @@ begin
   SvgAttributeKeywordDictionary.Add('a', attrAngle);
   SvgAttributeKeywordDictionary.Add('from', attrStartAngle);
   SvgAttributeKeywordDictionary.Add('to', attrEndAngle);
+
+  // Alias for xml:space when TXmlParser strips the 'xml:' namespace prefix (xpoStripNamespacePrefix)
+  SvgAttributeKeywordDictionary.Add('space', attrXmlSpace);
 end;
 
 initialization

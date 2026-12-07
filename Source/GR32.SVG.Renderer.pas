@@ -4929,7 +4929,7 @@ begin
       Canvas.Font.Style := FontInfo.Style;
 
       TextLayout := DefaultSvgTextLayout;
-      TextLayout.WordWrap := True;
+      TextLayout.WordWrap := not (ATextAreaNode.WhiteSpace in [wsNoWrap, wsPre]);
       TextLayout.SingleLine := False;
       TextLayout.TrimSideBearings := True;
 

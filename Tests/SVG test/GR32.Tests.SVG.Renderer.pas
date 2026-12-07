@@ -133,6 +133,7 @@ type
     procedure TestStrokeLinejoinArcsNearStraightCubicBeziers;
     procedure TestVisibilityHiddenOnGroupWithVisibleChild;
     procedure TestVisibilityInheritanceThroughUse;
+    procedure TestMixedXmlSpaceRendering;
   end;
 
 implementation
@@ -4969,6 +4970,59 @@ begin
       finally
         renderer.Free;
       end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestMixedXmlSpaceRendering;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  x, y, RedPixels: Integer;
+  C: TColor32Entry;
+begin
+  // Mirrors resvg text/tspan/mixed-xml-space-1.svg:
+  // text1 (red, xml:space="preserve") must be completely covered by text2 (black + green),
+  // leaving zero strongly red pixels exposed.
+  xml :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="24">' +
+    '  <text id="text1" x="20" y="100" xml:space="preserve" fill="red">Text   Text  Text</text>' +
+    '  <text id="text2" x="20" y="100">'#10 +
+    '    Text  <tspan id="tspan1" fill="green" xml:space="preserve">  Text  </tspan>  Text'#10 +
+    '  </text>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'docNode should not be nil');
+  try
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+
+      RedPixels := 0;
+      for y := 0 to bmp.Height - 1 do
+        for x := 0 to bmp.Width - 1 do
+        begin
+          C.ARGB := bmp.Pixel[x, y];
+          // Detect any uncovered red glyph core pixels (R >> G and R >> B)
+          if (C.R > 200) and (C.G < 80) and (C.B < 80) then
+            Inc(RedPixels);
+        end;
+
+      CheckEquals(0, RedPixels, 'Mixed xml:space text2 should completely cover preserved red text1');
     finally
       bmp.Free;
     end;

@@ -92,6 +92,9 @@ type
     procedure TestPathEmLengthInheritedFontSize;
     procedure TestSmallRadiusCirclePolygonization;
     procedure TestVisibilityInheritanceAndCss;
+    procedure TestWhiteSpaceParsingAndInheritance;
+    procedure TestXmlSpaceAndMixedTSpanWhitespace;
+    procedure TestTextAreaWhiteSpaceModes;
   end;
 
 implementation
@@ -791,7 +794,7 @@ begin
     CheckEquals('bold', textNode.FontWeight);
     CheckEquals('italic', textNode.FontStyle);
     CheckEquals(Ord(taMiddle), Ord(textNode.TextAnchor));
-    CheckEquals('Hello', textNode.TextContent);
+    CheckEquals('Hello ', textNode.TextContent);
     CheckEquals(1, textNode.Children.Count, 'textNode should contain 1 tspan child');
 
     tspanNode := TSvgTSpanNode(textNode.Children[0]);
@@ -1804,7 +1807,7 @@ begin
     CheckEquals('Word1 ', textNode3.TextContent);
     CheckEquals(2, textNode3.Children.Count, 't3 should contain 2 tspan children (1 explicit, 1 anonymous for trailing text)');
     CheckEquals('Word2', TSvgTextNode(textNode3.Children[0]).TextContent);
-    CheckEquals('Word3', TSvgTextNode(textNode3.Children[1]).TextContent);
+    CheckEquals(' Word3', TSvgTextNode(textNode3.Children[1]).TextContent);
 
     textAreaNode := TSvgTextAreaNode(docNode.FindNodeById('ta1'));
     Check(textAreaNode <> nil, 'ta1 should exist');
@@ -2039,6 +2042,228 @@ begin
     CheckFalse(clonedInnerG.Children[0].Visible, 'Cloned circle with visibility="inherit" should inherit hidden');
     CheckTrue(clonedInnerG.Children[1].Visible, 'Cloned circle with visibility="visible" should stay visible');
     CheckFalse(clonedInnerG.Children[2].Visible, 'Cloned circle with visibility="hidden" should stay hidden');
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestWhiteSpaceParsingAndInheritance;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  tDefault, tPre, tCss, tInline, tInherit, tPrecedence1, tPrecedence2, tPreLine, tChildOverride: TSvgTextNode;
+  ws: TSvgWhiteSpace;
+begin
+  // Direct type parser tests
+  CheckTrue(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString('normal'), ws));
+  CheckEquals(Ord(wsNormal), Ord(ws));
+  CheckTrue(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString(' nowrap '), ws));
+  CheckEquals(Ord(wsNoWrap), Ord(ws));
+  CheckTrue(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString('PRE'), ws));
+  CheckEquals(Ord(wsPre), Ord(ws));
+  CheckTrue(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString('pre-wrap'), ws));
+  CheckEquals(Ord(wsPreWrap), Ord(ws));
+  CheckTrue(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString('pre-line'), ws));
+  CheckEquals(Ord(wsPreLine), Ord(ws));
+  CheckTrue(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString('break-spaces'), ws));
+  CheckEquals(Ord(wsBreakSpaces), Ord(ws));
+  CheckFalse(TryParseSvgWhiteSpace(TValuePUtf8Char.FromString('invalid'), ws));
+
+  CheckEquals('normal', SvgWhiteSpaceToString(wsNormal));
+  CheckEquals('nowrap', SvgWhiteSpaceToString(wsNoWrap));
+  CheckEquals('pre', SvgWhiteSpaceToString(wsPre));
+  CheckEquals('pre-wrap', SvgWhiteSpaceToString(wsPreWrap));
+  CheckEquals('pre-line', SvgWhiteSpaceToString(wsPreLine));
+  CheckEquals('break-spaces', SvgWhiteSpaceToString(wsBreakSpaces));
+
+  xml :=
+    '<svg width="300" height="100" xmlns="http://www.w3.org/2000/svg">' +
+    '  <style>' +
+    '    .ws-pre { white-space: pre; }' +
+    '  </style>' +
+    '  <text id="tDefault">   A   B   </text>' +
+    '  <text id="tPre" white-space="pre">   A   B   </text>' +
+    '  <text id="tCss" class="ws-pre">  A   B  </text>' +
+    '  <text id="tInline" class="ws-pre" style="white-space: normal">  A   B  </text>' +
+    '  <g white-space="pre-wrap">' +
+    '    <text id="tInherit">  Inherited   spaces  </text>' +
+    '    <text id="tChildOverride" xml:space="default">  Overridden   spaces  </text>' +
+    '  </g>' +
+    '  <text id="tPrecedence1" white-space="normal" xml:space="preserve">  A   B  </text>' +
+    '  <text id="tPrecedence2" xml:space="preserve" white-space="normal">  A   B  </text>' +
+    '  <text id="tPreLine" x="150" y="30" white-space="pre-line" text-anchor="middle">' +
+    'This multi-line text is<tspan x="150" y="55">anchored to the middle.</tspan></text>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'Document node should be parsed');
+  try
+    tDefault := TSvgTextNode(docNode.FindNodeById('tDefault'));
+    CheckEquals(Ord(wsNormal), Ord(tDefault.WhiteSpace));
+    CheckEquals('A B', tDefault.TextContent);
+
+    tPre := TSvgTextNode(docNode.FindNodeById('tPre'));
+    CheckEquals(Ord(wsPre), Ord(tPre.WhiteSpace));
+    CheckEquals('   A   B   ', tPre.TextContent);
+
+    tCss := TSvgTextNode(docNode.FindNodeById('tCss'));
+    CheckEquals(Ord(wsPre), Ord(tCss.WhiteSpace));
+    CheckEquals('  A   B  ', tCss.TextContent);
+
+    tInline := TSvgTextNode(docNode.FindNodeById('tInline'));
+    CheckEquals(Ord(wsNormal), Ord(tInline.WhiteSpace));
+    CheckEquals('A B', tInline.TextContent);
+
+    tInherit := TSvgTextNode(docNode.FindNodeById('tInherit'));
+    CheckEquals(Ord(wsPreWrap), Ord(tInherit.WhiteSpace));
+    CheckEquals('  Inherited   spaces  ', tInherit.TextContent);
+
+    tChildOverride := TSvgTextNode(docNode.FindNodeById('tChildOverride'));
+    CheckEquals(Ord(wsNormal), Ord(tChildOverride.WhiteSpace));
+    CheckEquals('Overridden spaces', tChildOverride.TextContent);
+
+    // Explicit white-space must win over xml:space regardless of attribute order
+    tPrecedence1 := TSvgTextNode(docNode.FindNodeById('tPrecedence1'));
+    CheckEquals(Ord(wsNormal), Ord(tPrecedence1.WhiteSpace));
+    CheckEquals('A B', tPrecedence1.TextContent);
+
+    tPrecedence2 := TSvgTextNode(docNode.FindNodeById('tPrecedence2'));
+    CheckEquals(Ord(wsNormal), Ord(tPrecedence2.WhiteSpace));
+    CheckEquals('A B', tPrecedence2.TextContent);
+
+    // SVGWG text-anchor-middle.svg pattern
+    tPreLine := TSvgTextNode(docNode.FindNodeById('tPreLine'));
+    CheckEquals(Ord(wsPreLine), Ord(tPreLine.WhiteSpace));
+    CheckEquals('This multi-line text is', tPreLine.TextContent);
+    CheckEquals(1, tPreLine.Children.Count);
+    CheckEquals('anchored to the middle.', TSvgTSpanNode(tPreLine.Children[0]).TextContent);
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestXmlSpaceAndMixedTSpanWhitespace;
+
+  function FlattenText(ANode: TSvgTextPositioningNode): UnicodeString;
+  var
+    Child: TSvgNode;
+  begin
+    Result := ANode.TextContent;
+    for Child in ANode.Children do
+      if Child is TSvgTextPositioningNode then
+        Result := Result + FlattenText(TSvgTextPositioningNode(Child));
+  end;
+
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  tPreserve, tMix1, tMix2, tMix3, tNested, tAdjacent, tChunks: TSvgTextNode;
+begin
+  xml :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+    // resvg text/text/xml-space.svg
+    '  <text id="tPreserve" xml:space="preserve">A   lot     of'#10#10#10'        spaces</text>' +
+    // resvg text/tspan/mixed-xml-space-1.svg
+    '  <text id="tMix1">'#10 +
+    '    Text  <tspan xml:space="preserve">  Text  </tspan>  Text'#10 +
+    '  </text>' +
+    // resvg text/tspan/mixed-xml-space-2.svg
+    '  <text id="tMix2" xml:space="preserve">  Text  <tspan xml:space="default">  Text  </tspan>  Text  </text>' +
+    // resvg text/tspan/mixed-xml-space-3.svg
+    '  <text id="tMix3" xml:space="preserve">'#10 +
+    '    <tspan xml:space="default">'#10 +
+    '      Text'#10 +
+    '      <tspan xml:space="preserve">'#10 +
+    '        Text'#10 +
+    '      </tspan>'#10 +
+    '    </tspan>'#10 +
+    '  </text>' +
+    // resvg text/tspan/nested-whitespaces.svg
+    '  <text id="tNested">'#10 +
+    '    <tspan>'#10 +
+    '      <tspan>'#10 +
+    '        <tspan>'#10 +
+    '          Text'#10 +
+    '        </tspan>'#10 +
+    '      </tspan>'#10 +
+    '    </tspan>'#10 +
+    '  </text>' +
+    // Space between adjacent tspans (requires xpoKeepWhiteSpace)
+    '  <text id="tAdjacent"><tspan>Hello</tspan> <tspan>World</tspan></text>' +
+    // Multiple text chunks (pseudo-multi-line.svg)
+    '  <text id="tChunks">'#10 +
+    '    <tspan x="40" y="60">'#10'      Line 1'#10'    </tspan>'#10 +
+    '    <tspan x="40" y="100">'#10'      Line 2'#10'    </tspan>'#10 +
+    '  </text>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'Document node should be parsed');
+  try
+    tPreserve := TSvgTextNode(docNode.FindNodeById('tPreserve'));
+    CheckEquals('A   lot     of           spaces', tPreserve.TextContent,
+      'xml:space="preserve" should preserve spaces and convert each newline to a space');
+
+    tMix1 := TSvgTextNode(docNode.FindNodeById('tMix1'));
+    CheckEquals('Text   Text  Text', FlattenText(tMix1),
+      'mixed-xml-space-1 should resolve to 3 spaces then 2 spaces');
+
+    tMix2 := TSvgTextNode(docNode.FindNodeById('tMix2'));
+    CheckEquals('  Text  Text   Text  ', FlattenText(tMix2),
+      'mixed-xml-space-2 should resolve to 2 leading, 2, 3, 2 trailing spaces');
+
+    tMix3 := TSvgTextNode(docNode.FindNodeById('tMix3'));
+    // 5 leading spaces (1 newline + 4 spaces) + "Text " + 9 spaces (1 newline + 8 spaces) + "Text" + 7 spaces + 3 trailing spaces
+    CheckEquals('     Text          Text          ', FlattenText(tMix3),
+      'mixed-xml-space-3 should preserve outer and inner spaces while collapsing middle default tspan');
+
+    tNested := TSvgTextNode(docNode.FindNodeById('tNested'));
+    CheckEquals('Text', FlattenText(tNested),
+      'nested-whitespaces should resolve to "Text" with no leading or trailing spaces');
+
+    tAdjacent := TSvgTextNode(docNode.FindNodeById('tAdjacent'));
+    CheckEquals('Hello World', FlattenText(tAdjacent),
+      'Whitespace-only text between adjacent tspans should be preserved as a single space');
+
+    tChunks := TSvgTextNode(docNode.FindNodeById('tChunks'));
+    CheckEquals(2, tChunks.Children.Count, 'Empty anonymous spans between chunks should be pruned');
+    CheckEquals('Line 1', TSvgTSpanNode(tChunks.Children[0]).TextContent);
+    CheckEquals('Line 2', TSvgTSpanNode(tChunks.Children[1]).TextContent);
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestTextAreaWhiteSpaceModes;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  taNormal, taPre, taPreLine: TSvgTextAreaNode;
+begin
+  xml :=
+    '<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <textArea id="taNormal" x="0" y="0" width="100" height="100">'#10 +
+    '    Hello   world'#10 +
+    '    next   line'#10 +
+    '  </textArea>' +
+    '  <textArea id="taPre" x="0" y="0" width="100" height="100" white-space="pre">  A   B'#10'  C  </textArea>' +
+    '  <textArea id="taPreLine" x="0" y="0" width="100" height="100" white-space="pre-line">  A   B  '#10'  C   D  </textArea>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'Document node should be parsed');
+  try
+    taNormal := TSvgTextAreaNode(docNode.FindNodeById('taNormal'));
+    CheckEquals('Hello world next line', taNormal.TextContent,
+      'textArea with white-space="normal" should collapse spaces and source newlines');
+
+    taPre := TSvgTextAreaNode(docNode.FindNodeById('taPre'));
+    CheckEquals('  A   B'#10'  C  ', taPre.TextContent,
+      'textArea with white-space="pre" should preserve both spaces and newlines');
+
+    taPreLine := TSvgTextAreaNode(docNode.FindNodeById('taPreLine'));
+    CheckEquals('A B'#10'C D', taPreLine.TextContent,
+      'textArea with white-space="pre-line" should preserve newlines while collapsing spaces');
   finally
     docNode.Free;
   end;
