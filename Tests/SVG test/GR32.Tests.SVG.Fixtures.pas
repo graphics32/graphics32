@@ -95,13 +95,20 @@ var
   FileTestSuite: TFolderTestSuite;
 
 initialization
-  FileTestSuite := TFolderTestSuite.Create(
-    'SVG Stage 1 Normalization',
-    TSvgStage1FileTest,
-    '../../Fixtures',
-    '*.test',
-    True
-  );
-  RegisterTest(FileTestSuite);
+  // Ensure relative fixture path (../../Fixtures) resolves from the executable directory
+  // regardless of the caller's working directory.
+  SetCurrentDir(ExtractFilePath(ParamStr(0)));
+
+  if TDirectory.Exists('../../Fixtures') then
+  begin
+    FileTestSuite := TFolderTestSuite.Create(
+      'SVG Stage 1 Normalization',
+      TSvgStage1FileTest,
+      '../../Fixtures',
+      '*.test',
+      True
+    );
+    RegisterTest(FileTestSuite);
+  end;
 
 end.

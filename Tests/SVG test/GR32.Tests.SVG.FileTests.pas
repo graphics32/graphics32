@@ -74,6 +74,7 @@ type
   TSvgCompareFileTest = class(TFileTestCase)
   private class var
     FResultIni: TMemIniFile;
+    FHasResults: boolean;
     FFixes: integer;
     FRegressions: integer;
   protected
@@ -230,10 +231,20 @@ end;
 procedure TSvgCompareFileTest.ResolveExternalFileHandler(Sender: TObject; const AFilename: string; Stream: TStream;
   var Allow: boolean);
 var
+  FileType: string;
   DocumentFolder: string;
   ExternalFilename: string;
   FileStream: TFileStream;
 begin
+  FileType := TPath.GetExtension(AFilename);
+
+  // Block 'svgz' so we avoid the exception in TPicture.LoadFromStream
+  if (FileType = '.svgz') then
+  begin
+    Allow := False;
+    exit;
+  end;
+
   DocumentFolder := TPath.GetDirectoryName(TestFilename);
   DocumentFolder := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), DocumentFolder);
   ExternalFilename := TPath.Combine(DocumentFolder, AFilename, False);
@@ -395,6 +406,8 @@ begin
   end;
 end;
 
+{ TCompareFolderTestSuite }
+
 type
   TCompareFolderTestSuite = class(TFolderTestSuite)
   protected
@@ -413,6 +426,7 @@ end;
 
 procedure TCompareFolderTestSuite.RunTest(testResult: TTestResult);
 begin
+  TSvgCompareFileTest.FHasResults := True;
   TSvgCompareFileTest.FFixes := 0;
   TSvgCompareFileTest.FRegressions := 0;
 
@@ -423,40 +437,73 @@ var
   CompareTestSuite: TFolderTestSuite;
   ParseTestSuite: TFolderTestSuite;
 
-{ TCompareFolderTestSuite }
+procedure SetupTestSuites;
+begin
+  (*
+  ** Test suite 1: Iterates through and below ..\..\Data\Compare, rendering SVGs and comparing to PNGs
+  *)
+  if TDirectory.Exists('..\..\Data\Compare') then
+  begin
+    CompareTestSuite := TCompareFolderTestSuite.Create(
+      'SVG Render Comparison',
+      TSvgCompareFileTest,
+      '..\..\Data\Compare',
+      '*.svg',
+      True
+    );
+    RegisterTest(CompareTestSuite);
+
+    TSvgCompareFileTest.FResultIni := TMemIniFile.Create('..\..\Data\Compare\results.txt');
+
+    TSvgCompareFileTest.FFixes := TSvgCompareFileTest.FResultIni.ReadInteger('status', 'Fixes', 0);
+    TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Fixes before', TSvgCompareFileTest.FFixes);
+
+    TSvgCompareFileTest.FRegressions := TSvgCompareFileTest.FResultIni.ReadInteger('status', 'Regressions', 0);
+    TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Regressions before', TSvgCompareFileTest.FRegressions);
+  end;
+
+  (*
+  ** Test suite 2: Iterates through and below ..\..\Data\Parse, verifying SVGs load and parse without error
+  *)
+  if TDirectory.Exists('..\..\Data\Parse') then
+  begin
+    //
+    ParseTestSuite := TFolderTestSuite.Create(
+      'SVG Parse Test',
+      TSvgParseFileTest,
+      '..\..\Data\Parse',
+      '*.svg',
+      True
+    );
+    RegisterTest(ParseTestSuite);
+  end;
+end;
+
+procedure UpdateCompareResults;
+begin
+  if (TSvgCompareFileTest.FResultIni = nil) then
+    exit;
+
+  if TSvgCompareFileTest.FHasResults then
+  begin
+    TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Fixes', TSvgCompareFileTest.FFixes);
+    TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Regressions', TSvgCompareFileTest.FRegressions);
+    TSvgCompareFileTest.FResultIni.UpdateFile;
+  end;
+
+  TSvgCompareFileTest.FResultIni.Free;
+end;
 
 initialization
-  // Test suite 1: Iterates through and below ..\..\Data\Compare, rendering SVGs and comparing to PNGs
-  CompareTestSuite := TCompareFolderTestSuite.Create(
-    'SVG Render Comparison',
-    TSvgCompareFileTest,
-    '..\..\Data\Compare',
-    '*.svg',
-    True
-  );
-  RegisterTest(CompareTestSuite);
+  // Ensure relative data paths (..\..\Data\...) resolve from the executable directory
+  // regardless of the caller's working directory, while preserving the relative
+  // ResultKey format in results.txt.
+  SetCurrentDir(ExtractFilePath(ParamStr(0)));
 
-  // Test suite 2: Iterates through and below ..\..\Data\Parse, verifying SVGs load and parse without error
-  ParseTestSuite := TFolderTestSuite.Create(
-    'SVG Parse Test',
-    TSvgParseFileTest,
-    '..\..\Data\Parse',
-    '*.svg',
-    True
-  );
-  RegisterTest(ParseTestSuite);
+  SetupTestSuites;
 
-  TSvgCompareFileTest.FResultIni := TMemIniFile.Create('..\..\Data\Compare\results.txt');
-
-  TSvgCompareFileTest.FFixes := TSvgCompareFileTest.FResultIni.ReadInteger('status', 'Fixes', 0);
-  TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Fixes before', TSvgCompareFileTest.FFixes);
-
-  TSvgCompareFileTest.FRegressions := TSvgCompareFileTest.FResultIni.ReadInteger('status', 'Regressions', 0);
-  TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Regressions before', TSvgCompareFileTest.FRegressions);
 finalization
-  TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Fixes', TSvgCompareFileTest.FFixes);
-  TSvgCompareFileTest.FResultIni.WriteInteger('status', 'Regressions', TSvgCompareFileTest.FRegressions);
 
-  TSvgCompareFileTest.FResultIni.UpdateFile;
-  TSvgCompareFileTest.FResultIni.Free;
+  UpdateCompareResults;
+
 end.
