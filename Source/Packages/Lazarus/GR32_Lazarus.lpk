@@ -27,8 +27,8 @@
     <Description Value="Graphics32 is a library designed for fast 32-bit graphics handling on Delphi and Lazarus."/>
     <License Value="GNU Library or Lesser General Public License (LGPL 2.1 with linking exception)
 Mozilla Public License 1.1 (MPL 1.1)"/>
-    <Version Major="3"/>
-    <Files Count="110">
+    <Version Major="4"/>
+    <Files Count="111">
       <Item1>
         <Filename Value="..\..\GR32.pas"/>
         <UnitName Value="GR32"/>
@@ -475,6 +475,10 @@ Mozilla Public License 1.1 (MPL 1.1)"/>
         <Filename Value="..\..\GR32.Platform.pas"/>
         <UnitName Value="GR32.Platform"/>
       </Item110>
+      <Item111>
+        <Filename Value="..\..\GR32.SVG.Stroke.pas"/>
+        <UnitName Value="GR32.SVG.Stroke"/>
+      </Item111>
     </Files>
     <CompatibilityMode Value="True"/>
     <RequiredPkgs Count="2">

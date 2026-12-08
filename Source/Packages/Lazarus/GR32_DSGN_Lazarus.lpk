@@ -29,7 +29,7 @@
     <Description Value="Graphics32 is a library designed for fast 32-bit graphics handling on Delphi and Lazarus."/>
     <License Value="GNU Library or Lesser General Public License (LGPL 2.1 with linking exception)
 Mozilla Public License 1.1 (MPL 1.1)"/>
-    <Version Major="3"/>
+    <Version Major="4"/>
     <Files Count="5">
       <Item1>
         <Filename Value="../../Design/GR32.Design.Reg.pas"/>

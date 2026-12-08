@@ -133,6 +133,7 @@ contains
   GR32.SVG.Renderer.Filters in '..\..\GR32.SVG.Renderer.Filters.pas',
   GR32.SVG.Renderer.PaintServers in '..\..\GR32.SVG.Renderer.PaintServers.pas',
   GR32.SVG.Renderer in '..\..\GR32.SVG.Renderer.pas',
+  GR32.SVG.Stroke in '..\..\GR32.SVG.Stroke.pas',
   GR32.SVG.Tree in '..\..\GR32.SVG.Tree.pas',
   GR32.SVG.Types in '..\..\GR32.SVG.Types.pas',
   GR32.SVG.Utf8 in '..\..\GR32.SVG.Utf8.pas',

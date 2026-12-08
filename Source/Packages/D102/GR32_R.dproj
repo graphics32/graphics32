@@ -185,6 +185,7 @@
         <DCCReference Include="..\..\GR32.SVG.Renderer.Filters.pas"/>
         <DCCReference Include="..\..\GR32.SVG.Renderer.PaintServers.pas"/>
         <DCCReference Include="..\..\GR32.SVG.Renderer.pas"/>
+        <DCCReference Include="..\..\GR32.SVG.Stroke.pas"/>
         <DCCReference Include="..\..\GR32.SVG.Tree.pas"/>
         <DCCReference Include="..\..\GR32.SVG.Types.pas"/>
         <DCCReference Include="..\..\GR32.SVG.Utf8.pas"/>
