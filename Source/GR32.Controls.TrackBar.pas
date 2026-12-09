@@ -263,8 +263,8 @@ type
     // due to a DPI change.
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); virtual;
 
-    // UpdatePaintPaintInfo is called to have the element fill in any information that depends on it.
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); virtual;
+    // UpdatePaintInfo is called to have the element fill in any information that depends on it.
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); virtual;
 
     property Trackbar: TCustomTrackBar32 read FTrackBar;
     // ActualOrientation resolves the relative element orientation, specified by the
@@ -421,7 +421,7 @@ type
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function GetElementSize: TElementSize; override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
   published
     property Visible default True;
@@ -517,7 +517,7 @@ type
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function GetElementSize: TElementSize; override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
     procedure GetSizes(var Sizes: TRect); virtual;
 
@@ -658,7 +658,7 @@ type
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function GetElementSize: TElementSize; override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
     procedure GetSizes(var Sizes: TRect); virtual;
 
@@ -872,7 +872,7 @@ type
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function GetElementSize: TElementSize; override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
     procedure GetSizes(var Sizes: TRect); virtual;
 
@@ -948,7 +948,7 @@ type
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function GetElementSize: TElementSize; override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
   published
     property Visible default True;
@@ -1262,7 +1262,7 @@ type
     procedure InvalidateTicksPaintData;
     procedure InvalidatePaintInfo; overload;
     procedure InvalidatePaintInfo(PaintInfoState: TTrackBarPaintInfoState); overload; virtual;
-    procedure UpdatePaintPaintInfo(PaintInfoState: TTrackBarPaintInfoState); overload; virtual;
+    procedure UpdatePaintInfo(PaintInfoState: TTrackBarPaintInfoState); overload; virtual;
     procedure UpdateElementSizeMetrics(var APaintInfo: TTrackBarPaintInfo);
     procedure UpdateClientRectMetrics(var APaintInfo: TTrackBarPaintInfo);
     procedure UpdateButtonRectMetrics(var APaintInfo: TTrackBarPaintInfo);
@@ -1706,7 +1706,7 @@ type
 
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
     procedure GetSizes(var Sizes: TRect); override;
 
@@ -1761,7 +1761,7 @@ type
 
     procedure Assign(Source: TPersistent); override;
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
-    procedure UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
 
     procedure GetSizes(var Sizes: TRect); override;
 
@@ -3126,7 +3126,7 @@ var
   i: integer;
   PaintData: TTrackBarButtonPaintData;
 begin
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonRects);
+  UpdatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
 
   for i := 0 to High(FPaintInfo.ButtonRects) do
   begin
@@ -3139,7 +3139,7 @@ procedure TCustomTrackBar32.PaintTrack;
 var
   PaintData: TTrackBarTrackPaintData;
 begin
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.Track);
+  UpdatePaintInfo(TTrackBarPaintInfoState.Track);
 
   Track.Paint(Buffer, FPaintInfo, PaintData);
 end;
@@ -3150,8 +3150,8 @@ begin
   if ((not Ticks.Visible) or (Ticks.Position = [])) and ((not Labels.Visible) or (Labels.Position = [])) then
     exit;
 
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.Ticks);
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.Labels);
+  UpdatePaintInfo(TTrackBarPaintInfoState.Ticks);
+  UpdatePaintInfo(TTrackBarPaintInfoState.Labels);
 
   // Cache tick/label paint data across frames so thumb dragging (which only
   // invalidates ButtonRects) does not recompute NiceScale, Format, and TextExtent.
@@ -3173,7 +3173,7 @@ end;
 
 procedure TCustomTrackBar32.PaintCaptions;
 begin
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.Captions);
+  UpdatePaintInfo(TTrackBarPaintInfoState.Captions);
 
   FCaptions.Paint(Buffer, FPaintInfo);
 (* TODO
@@ -3229,7 +3229,7 @@ var
   TrackRect: TRect;
   Offset: integer;
 begin
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonTracks);
+  UpdatePaintInfo(TTrackBarPaintInfoState.ButtonTracks);
 
   ButtonSize := Buttons[Index].ActualButtonSize;
   TrackRect := FPaintInfo.ButtonTrackRects[Index];
@@ -3380,7 +3380,7 @@ begin
   end;
 end;
 
-procedure TCustomTrackBar32.UpdatePaintPaintInfo(PaintInfoState: TTrackBarPaintInfoState);
+procedure TCustomTrackBar32.UpdatePaintInfo(PaintInfoState: TTrackBarPaintInfoState);
 begin
   if (PaintInfoState in FPaintInfo.Valid) then
     exit;
@@ -3393,7 +3393,7 @@ begin
       UpdateClientRectMetrics(FPaintInfo);
 
     TTrackBarPaintInfoState.Track:
-      Track.UpdatePaintPaintInfo(FPaintInfo);
+      Track.UpdatePaintInfo(FPaintInfo);
 
     TTrackBarPaintInfoState.ButtonRects:
       UpdateButtonRectMetrics(FPaintInfo);
@@ -3402,19 +3402,19 @@ begin
       UpdateButtonTrackRectsMetrics(FPaintInfo);
 
     TTrackBarPaintInfoState.Ticks:
-      Ticks.UpdatePaintPaintInfo(FPaintInfo);
+      Ticks.UpdatePaintInfo(FPaintInfo);
 
     TTrackBarPaintInfoState.Labels:
-      Labels.UpdatePaintPaintInfo(FPaintInfo);
+      Labels.UpdatePaintInfo(FPaintInfo);
 
     TTrackBarPaintInfoState.Captions:
-      Captions.UpdatePaintPaintInfo(FPaintInfo);
+      Captions.UpdatePaintInfo(FPaintInfo);
   end;
 end;
 
 procedure TCustomTrackBar32.GetTrackRectForButton(Index: integer; var APaintInfo: TTrackBarPaintInfo; var ARect: TRect);
 begin
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.Track);
+  UpdatePaintInfo(TTrackBarPaintInfoState.Track);
   ARect := FPaintInfo.TrackRect;
 end;
 
@@ -3429,7 +3429,7 @@ begin
   for i := 0 to ButtonCount-1 do
     if (Buttons[i].Visible) and (Buttons[i].Enabled) then
     begin
-      UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonRects);
+      UpdatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
 
       if (GR32.PtInRect(FPaintInfo.ButtonRects[i], APoint)) then
       begin
@@ -3441,7 +3441,7 @@ begin
 
   if (AHitTest.Element = TTrackBarHitTestElement.None) then
   begin
-    UpdatePaintPaintInfo(TTrackBarPaintInfoState.Track);
+    UpdatePaintInfo(TTrackBarPaintInfoState.Track);
 
     if (GR32.PtInRect(FPaintInfo.TrackRect, APoint)) then
     begin
@@ -3452,7 +3452,7 @@ begin
 
   if (AHitTest.Element = TTrackBarHitTestElement.None) then
   begin
-    UpdatePaintPaintInfo(TTrackBarPaintInfoState.ClientRect);
+    UpdatePaintInfo(TTrackBarPaintInfoState.ClientRect);
 
     if (GR32.PtInRect(FPaintInfo.ClientRect, APoint)) then
     begin
@@ -3644,7 +3644,7 @@ begin
       begin
         // Save the offset from the mouse to the center of the button.
         // We maintain this offset when the button is moved.
-        UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonRects);
+        UpdatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
         r := FPaintInfo.ButtonRects[FHitTest.Button.Index];
         FMouseTrackingOffset.X := (r.Left + r.Right) div 2 - X;
         FMouseTrackingOffset.Y := (r.Top + r.Bottom) div 2 - Y;
@@ -3847,7 +3847,7 @@ begin
   for i := 0 to ButtonCount-1 do
     Buttons[i].ApplyAutoSize;
 
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.ElementSize);
+  UpdatePaintInfo(TTrackBarPaintInfoState.ElementSize);
 
   if (FOrientation = TTrackBarOrientation.Horizontal) then
   begin
@@ -3937,11 +3937,11 @@ begin
 
   if (Index <> -1) then
   begin
-    UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonTracks);
+    UpdatePaintInfo(TTrackBarPaintInfoState.ButtonTracks);
     TrackRect := FPaintInfo.ButtonTrackRects[Index];
   end else
   begin
-    UpdatePaintPaintInfo(TTrackBarPaintInfoState.Track);
+    UpdatePaintInfo(TTrackBarPaintInfoState.Track);
     TrackRect := FPaintInfo.TrackRect;
   end;
 
@@ -4004,7 +4004,7 @@ begin
            |<-------PositionRange--------->|
   *)
   ButtonSize := Buttons[Index].ActualButtonSize;
-  UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonTracks);
+  UpdatePaintInfo(TTrackBarPaintInfoState.ButtonTracks);
   TrackRect := FPaintInfo.ButtonTrackRects[Index];
 
   // Adjust for difference between the two halves of the button when its size
@@ -4656,7 +4656,7 @@ procedure TCustomTrackBar32.DisplayToolTip;
     HintRect := ToolTipWindow.CalcHintRect(ScaleValue(200), Msg, nil);
     HintRect := ClientToScreen(HintRect);
 
-    UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonRects);
+    UpdatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
     r := ClientToScreen(FPaintInfo.ButtonRects[FActiveButton]);
 
     ToolTipPoint := GetToolTipPoint(FToolTip.Position, FPaintInfo.ButtonRects[FActiveButton], HintRect, False);
@@ -4697,7 +4697,7 @@ procedure TCustomTrackBar32.DisplayToolTip;
     // so we have to handle that externally.
     if (Pos('.*', FormatText) > 0) then
     begin
-      UpdatePaintPaintInfo(TTrackBarPaintInfoState.Ticks);
+      UpdatePaintInfo(TTrackBarPaintInfoState.Ticks);
 
       // We don't look at the actual number of ticks. Instead we calculate the max possible ticks;
       // one per position or one per pixel, whichever is smaller.
@@ -5273,7 +5273,7 @@ begin
   Changed(True);
 end;
 
-procedure TTrackBarElement.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TTrackBarElement.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 begin
 end;
 
@@ -5420,7 +5420,7 @@ begin
     Result := ClassName;
 end;
 
-procedure TTrackBarTrackStyle.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TTrackBarTrackStyle.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 var
   FirstButton, LastButton: TTrackBarButtonStyle;
   FirstButtonSize, LastButtonSize: TSize;
@@ -5430,8 +5430,8 @@ var
 begin
   inherited;
 
-  TrackBar.UpdatePaintPaintInfo(TTrackBarPaintInfoState.ElementSize);
-  TrackBar.UpdatePaintPaintInfo(TTrackBarPaintInfoState.ClientRect);
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.ElementSize);
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.ClientRect);
 
   (*
      +-------------------------------------------+
@@ -7935,13 +7935,13 @@ begin
   end;
 end;
 
-procedure TCustomTrackBarLabels.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TCustomTrackBarLabels.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 var
   Sizes: TRect;
 begin
   inherited;
 
-  TrackBar.UpdatePaintPaintInfo(TTrackBarPaintInfoState.Ticks);
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.Ticks);
   PaintInfo.LabelsRect := PaintInfo.OuterTicksRect;
 
   Include(PaintInfo.Valid, TTrackBarPaintInfoState.Labels);
@@ -8326,7 +8326,7 @@ begin
     TextSize.cx := Max(MinTextSize.cx, MaxTextSize.cx);
     TextSize.cy := Max(MinTextSize.cy, MaxTextSize.cy);
 
-    // Note: Pure size; Margin is added in GetElementSize and UpdatePaintPaintInfo
+    // Note: Pure size; Margin is added in GetElementSize and UpdatePaintInfo
     if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
     begin
       if (TTrackBarPosition.TopLeft in Position) then
@@ -8495,13 +8495,13 @@ begin
   inherited;
 end;
 
-procedure TTrackBarTicksStyle.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TTrackBarTicksStyle.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 var
   FirstButton, LastButton: TTrackBarButtonStyle;
 begin
   inherited;
 
-  TrackBar.UpdatePaintPaintInfo(TTrackBarPaintInfoState.Track);
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.Track);
   PaintInfo.InnerTicksRect := PaintInfo.TrackRect;
 
   FirstButton := TrackBar.FirstButton;
@@ -8961,7 +8961,7 @@ begin
   Changed(True);
 end;
 
-procedure TTrackBarTicksStyleSimple.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TTrackBarTicksStyleSimple.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 begin
   inherited;
 
@@ -9329,7 +9329,7 @@ begin
 end;
 
 
-procedure TTrackBarTicksStyleAdvanced.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TTrackBarTicksStyleAdvanced.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 begin
   inherited;
 
@@ -9563,7 +9563,7 @@ begin
   TextSizeMin := FCaptionMin.GetSize;
   TextSizeMax := FCaptionMax.GetSize;
 
-  // Note: Pure size; Margin is added in GetElementSize and UpdatePaintPaintInfo
+  // Note: Pure size; Margin is added in GetElementSize and UpdatePaintInfo
     if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
   begin
     TextSize := GR32_LowLevel.Max(TextSizeMin.cy, TextSizeMax.cy, TextSizeValue.cy);
@@ -9725,14 +9725,14 @@ begin
   Changed(True);
 end;
 
-procedure TCustomTrackBarCaptions.UpdatePaintPaintInfo(var PaintInfo: TTrackBarPaintInfo);
+procedure TCustomTrackBarCaptions.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 var
   Sizes: TRect;
   ActualMargin: integer;
 begin
   inherited;
 
-  TrackBar.UpdatePaintPaintInfo(TTrackBarPaintInfoState.Labels);
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.Labels);
 
   GetSizes(Sizes);
 
