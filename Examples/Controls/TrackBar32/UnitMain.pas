@@ -80,8 +80,14 @@ type
     CheckBoxCaptionsVisible: TCheckBox;
     Label1: TLabel;
     ComboBoxTickStyle: TComboBox;
+    RangeBar: TRangeBar32;
+    PanelRangebar: TPanel;
+    PanelTest: TPanel;
+    Splitter1: TSplitter;
+    CheckBoxParentColor: TCheckBox;
+    PanelTrackbarHeader: TPanel;
+    PanelRangebarHeader: TPanel;
     procedure FormCreate(Sender: TObject);
-    procedure TrackBar325Click(Sender: TObject);
     procedure ComboBoxAlignChange(Sender: TObject);
     procedure CheckBoxAutoSizeClick(Sender: TObject);
     procedure ComboBoxOrientationChange(Sender: TObject);
@@ -116,6 +122,7 @@ type
     procedure RadioButtonCaptionsBelowRightClick(Sender: TObject);
     procedure ComboBoxCaptionsDisplayFormatChange(Sender: TObject);
     procedure ComboBoxTickStyleChange(Sender: TObject);
+    procedure CheckBoxParentColorClick(Sender: TObject);
   private
     FChangeCount: integer;
     procedure BeginChange;
@@ -138,7 +145,11 @@ implementation
 uses
   Math,
   TypInfo,
+{$ifndef FPC}
   IOUtils,
+{$else}
+  GR32.Platform,
+{$endif}
   GR32.Examples,
   GR32_Paths,
   GR32_Brushes;
@@ -189,21 +200,27 @@ end;
 
 procedure TFormMain.ResetTrackBarSize;
 begin
-  if (not TrackBar.AutoSize) then
-  begin
-    case TrackBar.Orientation of
-      TTrackBarOrientation.Horizontal:
-        begin
-          TrackBar.Width := 200;
-          TrackBar.Height := 60;
-        end;
+  if (TrackBar.AutoSize) then
+    exit;
 
-      TTrackBarOrientation.Vertical:
-        begin
-          TrackBar.Width := 60;
-          TrackBar.Height := 200;
-        end;
-    end;
+  case TrackBar.Orientation of
+    TTrackBarOrientation.Horizontal:
+      begin
+        TrackBar.Width := 200;
+        TrackBar.Height := 60;
+
+        RangeBar.Width := 200;
+        RangeBar.Height := 60;
+      end;
+
+    TTrackBarOrientation.Vertical:
+      begin
+        TrackBar.Width := 60;
+        TrackBar.Height := 200;
+
+        RangeBar.Width := 60;
+        RangeBar.Height := 200;
+      end;
   end;
 end;
 
@@ -293,6 +310,8 @@ begin
     begin
       SpinEditButtonSize1.Value := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Width;
       SpinEditButtonSize2.Value := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height;
+      SpinEditButtonSize2.Enabled := True;
+      LabelButtonSizeX.Enabled := True;
     end else
     begin
       ComboBoxButtonBorder.ItemIndex := -1;
@@ -302,6 +321,8 @@ begin
       else
         SpinEditButtonSize1.Text := '';
       SpinEditButtonSize2.Text := '';
+      SpinEditButtonSize2.Enabled := False;
+      LabelButtonSizeX.Enabled := False;
     end;
     PropInfo := GetPropInfo(TrackBar.Button, 'BorderStyle', []);
     if (PropInfo <> nil) then
@@ -326,6 +347,9 @@ procedure TFormMain.CenterTrackBar;
 begin
   TrackBar.Left := (TrackBar.Parent.Width - TrackBar.Width) div 2;
   TrackBar.Top := (TrackBar.Parent.Height - TrackBar.Height) div 2;
+
+  RangeBar.Left := (RangeBar.Parent.Width - RangeBar.Width) div 2;
+  RangeBar.Top := (RangeBar.Parent.Height - RangeBar.Height) div 2;
 end;
 
 //------------------------------------------------------------------------------
@@ -335,12 +359,22 @@ end;
 //------------------------------------------------------------------------------
 procedure TFormMain.TrackBarChange(Sender: TObject);
 begin
-  StatusBar.SimpleText := Format('Changed - Position: %d; Value: %.2n', [TrackBar.Position, TrackBar.Value]);
+  if (Sender is TTrackBar32) then
+    StatusBar.SimpleText := Format('Changed - Position: %d; Value: %.2n', [TTrackBar32(Sender).Position, TTrackBar32(Sender).Value])
+  else
+  if (Sender is TRangeBar32) then
+    StatusBar.SimpleText := Format('Changed - Position: [%d - %d]; Value: [%.2n - %.2n]',
+      [TRangeBar32(Sender).PositionLow, TRangeBar32(Sender).PositionHigh, TRangeBar32(Sender).ValueLow, TRangeBar32(Sender).ValueHigh]);
 end;
 
 procedure TFormMain.TrackBarChanging(Sender: TObject);
 begin
-  StatusBar.SimpleText := Format('Changing - Position: %d; Value: %.2n', [TrackBar.Position, TrackBar.Value]);
+  if (Sender is TTrackBar32) then
+    StatusBar.SimpleText := Format('Changing - Position: %d; Value: %.2n', [TTrackBar32(Sender).Position, TTrackBar32(Sender).Value])
+  else
+  if (Sender is TRangeBar32) then
+    StatusBar.SimpleText := Format('Changing - Position: [%d - %d]; Value: [%.2n - %.2n]',
+      [TRangeBar32(Sender).PositionLow, TRangeBar32(Sender).PositionHigh, TRangeBar32(Sender).ValueLow, TRangeBar32(Sender).ValueHigh]);
 end;
 
 //------------------------------------------------------------------------------
@@ -356,9 +390,9 @@ begin
   try
 
     TrackBar.AutoSize := TCheckBox(Sender).Checked;
+    RangeBar.AutoSize := TCheckBox(Sender).Checked;
 
     ResetTrackBarSize;
-
 
   finally
     EndChange;
@@ -368,11 +402,13 @@ end;
 procedure TFormMain.CheckBoxEnabledClick(Sender: TObject);
 begin
   TrackBar.Enabled := TCheckBox(Sender).Checked;
+  RangeBar.Enabled := TCheckBox(Sender).Checked;
 end;
 
 procedure TFormMain.CheckBoxReverseClick(Sender: TObject);
 begin
   TrackBar.Reverse := TCheckBox(Sender).Checked;
+  RangeBar.Reverse := TCheckBox(Sender).Checked;
 end;
 
 procedure TFormMain.ComboBoxAlignChange(Sender: TObject);
@@ -387,6 +423,7 @@ begin
     OldAlign := TrackBar.Align;
 
     TrackBar.Align := TAlign(TComboBox(Sender).ItemIndex);
+    RangeBar.Align := TAlign(TComboBox(Sender).ItemIndex);
 
     if (OldAlign = alClient) then
       ResetTrackBarSize;
@@ -400,6 +437,10 @@ begin
                 if (not TrackBar.AutoSize) then
                   TrackBar.Height := 60;
                 TrackBar.Width := 200;
+
+                if (not RangeBar.AutoSize) then
+                  RangeBar.Height := 60;
+                RangeBar.Width := 200;
               end;
 
             TTrackBarOrientation.Vertical:
@@ -408,11 +449,9 @@ begin
                   TrackBar.Width := 60;
                 TrackBar.Height := 200;
 
-                if (TrackBar.Align = alLeft) then
-                  TrackBar.Align := alTop
-                else
-                if (TrackBar.Align = alRight) then
-                  TrackBar.Align := alBottom;
+                if (not RangeBar.AutoSize) then
+                  RangeBar.Width := 60;
+                RangeBar.Height := 200;
               end;
           end;
 
@@ -422,11 +461,13 @@ begin
       alLeft, alRight:
         begin
           TrackBar.Orientation := TTrackBarOrientation.Vertical;
+          RangeBar.Orientation := TTrackBarOrientation.Vertical;
         end;
 
       alTop, alBottom:
         begin
           TrackBar.Orientation := TTrackBarOrientation.Horizontal;
+          RangeBar.Orientation := TTrackBarOrientation.Horizontal;
         end;
     end;
 
@@ -450,6 +491,7 @@ begin
     OldAlign := TrackBar.Align;
 
     TrackBar.Orientation := TTrackBarOrientation(TComboBox(Sender).ItemIndex);
+    RangeBar.Orientation := TTrackBarOrientation(TComboBox(Sender).ItemIndex);
 
     case TrackBar.Orientation of
       TTrackBarOrientation.Horizontal:
@@ -464,6 +506,18 @@ begin
           begin
             TrackBar.Height := OldWidth;
             TrackBar.Width := OldHeight;
+          end;
+
+          if (RangeBar.Align = alLeft) then
+            RangeBar.Align := alTop
+          else
+          if (RangeBar.Align = alRight) then
+            RangeBar.Align := alBottom;
+
+          if (OldAlign in [alNone, alLeft, alRight]) then
+          begin
+            RangeBar.Height := OldWidth;
+            RangeBar.Width := OldHeight;
           end;
         end;
 
@@ -480,7 +534,30 @@ begin
             TrackBar.Width := OldHeight;
             TrackBar.Height := OldWidth;
           end;
+
+          if (RangeBar.Align = alTop) then
+            RangeBar.Align := alLeft
+          else
+          if (RangeBar.Align = alBottom) then
+            RangeBar.Align := alRight;
+
+          if (OldAlign in [alNone, alTop, alBottom]) then
+          begin
+            RangeBar.Width := OldHeight;
+            RangeBar.Height := OldWidth;
+          end;
         end;
+    end;
+
+    if (TrackBar.Align = alNone) then
+    begin
+      TrackBar.Left := (TrackBar.Parent.Width - TrackBar.Width) div 2;
+      TrackBar.Top := (TrackBar.Parent.Height - TrackBar.Height) div 2;
+    end;
+    if (RangeBar.Align = alNone) then
+    begin
+      RangeBar.Left := (RangeBar.Parent.Width - RangeBar.Width) div 2;
+      RangeBar.Top := (RangeBar.Parent.Height - RangeBar.Height) div 2;
     end;
 
   finally
@@ -500,7 +577,10 @@ begin
   BeginChange;
   try
 
-    TTrackBarButtonCracker(TrackBar.Button).Enabled := TCheckBox(Sender).Checked;
+    TrackBar.Button.Enabled := TCheckBox(Sender).Checked;
+
+    RangeBar.ButtonLow.Enabled := TCheckBox(Sender).Checked;
+    RangeBar.ButtonHigh.Enabled := TCheckBox(Sender).Checked;
 
   finally
     EndChange;
@@ -515,6 +595,9 @@ begin
   try
 
     TTrackBarButtonCracker(TrackBar.Button).FocusRect := TCheckBox(Sender).Checked;
+
+    TTrackBarButtonCracker(RangeBar.ButtonLow).FocusRect := TCheckBox(Sender).Checked;
+    TTrackBarButtonCracker(RangeBar.ButtonHigh).FocusRect := TCheckBox(Sender).Checked;
 
   finally
     EndChange;
@@ -534,6 +617,9 @@ begin
 
     TrackBar.ButtonStyle := TTrackBarButtonStyleClass(TComboBox(Sender).Items.Objects[TComboBox(Sender).ItemIndex]);
 
+    RangeBar.ButtonStyleLow := TrackBar.ButtonStyle;
+    RangeBar.ButtonStyleHigh := TrackBar.ButtonStyle;
+
     CheckBoxButtonFocusRect.Enabled := IsPublishedProp(TrackBar.Button, 'FocusRect');
     ComboBoxButtonOrientation.Enabled := IsPublishedProp(TrackBar.Button, 'Orientation');
     ComboBoxButtonBorder.Enabled := IsPublishedProp(TrackBar.Button, 'BorderStyle');
@@ -550,9 +636,25 @@ begin
         TTrackBarButtonStyleBitmap(TrackBar.Button).Transparent := True;
       end;
     end else
+    if (TrackBar.ButtonStyle = TTrackBarButtonStylePeepHole) then
+      TTrackBarButtonStylePeepHole(TrackBar.Button).Margin := 4
+    else
     if (TrackBar.ButtonStyle = TTrackBarButtonStyleColor) or (TrackBar.ButtonStyle = TTrackBarButtonStyleColorRound) then
       SetOrdProp(TrackBar.Button, 'Color', NativeInt(clDeepPink32));
 
+    RangeBar.ButtonLow.Assign(TrackBar.Button);
+    RangeBar.ButtonHigh.Assign(TrackBar.Button);
+
+    if (RangeBar.ButtonStyleLow = TTrackBarButtonStyleArrow) then
+    begin
+      TTrackBarButtonStyleArrow(RangeBar.ButtonLow).Direction := TArrowDirection.DownRight;
+      TTrackBarButtonStyleArrow(RangeBar.ButtonHigh).Direction := TArrowDirection.UpLeft;
+    end else
+    if (RangeBar.ButtonStyleLow = TTrackBarButtonStyleRangeThumb) then
+    begin
+      TTrackBarButtonStyleRangeThumb(RangeBar.ButtonLow).RangeThumb := TRangeThumb.Lower;
+      TTrackBarButtonStyleRangeThumb(RangeBar.ButtonHigh).RangeThumb := TRangeThumb.Upper;
+    end;
   finally
     EndChange;
   end;
@@ -568,12 +670,21 @@ begin
   try
 
     if (TrackBar.Button is TCustomTrackBarButtonStyleSimple) then
-      TCustomTrackBarButtonStyleSimple(TrackBar.Button).Width := TSpinEdit(Sender).Value
-    else
+    begin
+      TCustomTrackBarButtonStyleSimple(TrackBar.Button).Width := TSpinEdit(Sender).Value;
+
+      TCustomTrackBarButtonStyleSimple(RangeBar.ButtonLow).Width := TSpinEdit(Sender).Value;
+      TCustomTrackBarButtonStyleSimple(RangeBar.ButtonHigh).Width := TSpinEdit(Sender).Value;
+    end else
     begin
       PropInfo := GetPropInfo(TrackBar.Button, 'Size', []);
       if (PropInfo <> nil) then
+      begin
         SetPropValue(TrackBar.Button, PropInfo, TSpinEdit(Sender).Value);
+
+        SetPropValue(RangeBar.ButtonLow, PropInfo, TSpinEdit(Sender).Value);
+        SetPropValue(RangeBar.ButtonHigh, PropInfo, TSpinEdit(Sender).Value);
+      end;
     end;
 
   finally
@@ -589,7 +700,12 @@ begin
   try
 
     if (TrackBar.Button is TCustomTrackBarButtonStyleSimple) then
-      TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height := TSpinEdit(Sender).Value
+    begin
+      TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height := TSpinEdit(Sender).Value;
+
+      TCustomTrackBarButtonStyleSimple(RangeBar.ButtonLow).Height := TSpinEdit(Sender).Value;
+      TCustomTrackBarButtonStyleSimple(RangeBar.ButtonHigh).Height := TSpinEdit(Sender).Value;
+    end;
 
   finally
     EndChange;
@@ -609,6 +725,11 @@ begin
     TCustomTrackBarButtonStyleSimple(TrackBar.Button).Width := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height;
     TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height := n;
 
+    TCustomTrackBarButtonStyleSimple(RangeBar.ButtonLow).Width := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Width;
+    TCustomTrackBarButtonStyleSimple(RangeBar.ButtonLow).Height := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height;
+    TCustomTrackBarButtonStyleSimple(RangeBar.ButtonHigh).Width := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Width;
+    TCustomTrackBarButtonStyleSimple(RangeBar.ButtonHigh).Height := TCustomTrackBarButtonStyleSimple(TrackBar.Button).Height;
+
   finally
     EndChange;
   end;
@@ -624,9 +745,17 @@ begin
   try
 
     TTrackBarButtonSimpleCracker(TrackBar.Button).BorderStyle := TTrackBarBorderStyle(TComboBox(Sender).ItemIndex);
+    TTrackBarButtonSimpleCracker(RangeBar.ButtonLow).BorderStyle := TTrackBarButtonSimpleCracker(TrackBar.Button).BorderStyle;
+    TTrackBarButtonSimpleCracker(RangeBar.ButtonHigh).BorderStyle := TTrackBarButtonSimpleCracker(TrackBar.Button).BorderStyle;
+
     PropInfo := GetPropInfo(TrackBar.Button, 'InnerBorderStyle', []);
     if (PropInfo <> nil) then
-      SetPropValue(TrackBar.Button, PropInfo, TComboBox(Sender).ItemIndex)
+    begin
+      SetPropValue(TrackBar.Button, PropInfo, TComboBox(Sender).ItemIndex);
+
+      SetPropValue(RangeBar.ButtonLow, PropInfo, TComboBox(Sender).ItemIndex);
+      SetPropValue(RangeBar.ButtonHigh, PropInfo, TComboBox(Sender).ItemIndex);
+    end;
 
   finally
     EndChange;
@@ -641,6 +770,9 @@ begin
   try
 
     TTrackBarButtonCracker(TrackBar.Button).Orientation := TTrackBarElementOrientation(TComboBox(Sender).ItemIndex);
+
+    TTrackBarButtonCracker(RangeBar.ButtonLow).Orientation := TTrackBarButtonCracker(TrackBar.Button).Orientation;
+    TTrackBarButtonCracker(RangeBar.ButtonHigh).Orientation := TTrackBarButtonCracker(TrackBar.Button).Orientation;
 
   finally
     EndChange;
@@ -666,19 +798,15 @@ begin
     SaveVisible := TrackBar.Ticks.Visible;
 
     case ComboBoxTickStyle.ItemIndex of
-      0:
-        begin
-          TrackBar.TicksStyle := TTrackBarTicksStyleSimple;
-        end;
-
-      1:
-        begin
-          TrackBar.TicksStyle := TTrackBarTicksStyleAdvanced;
-        end;
+      0: TrackBar.TicksStyle := TTrackBarTicksStyleSimple;
+      1: TrackBar.TicksStyle := TTrackBarTicksStyleAdvanced;
     end;
 
     TTrackBarTicksCracker(TrackBar.Ticks).Position := SavePosition;
     TrackBar.Ticks.Visible := SaveVisible;
+
+    RangeBar.TicksStyle := TrackBar.TicksStyle;
+    RangeBar.Ticks.Assign(TrackBar.Ticks);
 
   finally
     EndChange;
@@ -704,6 +832,8 @@ begin
     TTrackBarTicksCracker(TrackBar.Ticks).Position := Positions;
     TTrackBarTicksCracker(TrackBar.Ticks).Visible := (Positions <> []);
 
+    RangeBar.Ticks.Assign(TrackBar.Ticks);
+
   finally
     EndChange;
   end;
@@ -728,6 +858,8 @@ begin
     TTrackBarTicksCracker(TrackBar.Ticks).Position := Positions;
     TTrackBarTicksCracker(TrackBar.Ticks).Visible := (Positions <> []);
 
+    RangeBar.Ticks.Assign(TrackBar.Ticks);
+
   finally
     EndChange;
   end;
@@ -741,13 +873,12 @@ begin
   try
 
     if (TrackBar.TicksStyle = TTrackBarTicksStyleSimple) then
-    begin
-      TTrackBarTicksStyleSimple(TrackBar.Ticks).Frequency := TSpinEdit(Sender).Value;
-    end else
+      TTrackBarTicksStyleSimple(TrackBar.Ticks).Frequency := TSpinEdit(Sender).Value
+    else
     if (TrackBar.TicksStyle = TTrackBarTicksStyleAdvanced) then
-    begin
       TTrackBarTicksStyleAdvanced(TrackBar.Ticks).Levels := TSpinEdit(Sender).Value;
-    end;
+
+    RangeBar.Ticks.Assign(TrackBar.Ticks);
 
   finally
     EndChange;
@@ -778,6 +909,8 @@ begin
     TTrackBarLabelsCracker(TrackBar.Labels).Position := Positions;
     TTrackBarLabelsCracker(TrackBar.Labels).Visible := (Positions <> []);
 
+    RangeBar.Labels.Assign(TrackBar.Labels);
+
   finally
     EndChange;
   end;
@@ -802,6 +935,29 @@ begin
     TTrackBarLabelsCracker(TrackBar.Labels).Position := Positions;
     TTrackBarLabelsCracker(TrackBar.Labels).Visible := (Positions <> []);
 
+    RangeBar.Labels.Assign(TrackBar.Labels);
+
+  finally
+    EndChange;
+  end;
+end;
+
+procedure TFormMain.CheckBoxParentColorClick(Sender: TObject);
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    TrackBar.ParentColor := TCheckBox(Sender).Checked;
+    RangeBar.ParentColor := TCheckBox(Sender).Checked;
+
+    // Change control color so its background becomes visible
+    if (not TrackBar.ParentColor) then
+      TrackBar.Color := clWhite;
+    if (not RangeBar.ParentColor) then
+      RangeBar.Color := clWhite;
+
   finally
     EndChange;
   end;
@@ -815,6 +971,8 @@ begin
   try
 
     TTrackBarLabelsCracker(TrackBar.Labels).Levels := TSpinEdit(Sender).Value;
+
+    RangeBar.Labels.Assign(TrackBar.Labels);
 
   finally
     EndChange;
@@ -832,6 +990,8 @@ begin
 
     if (TTrackBarLabelsCracker(TrackBar.Labels).DisplayFormat = TTrackBarDisplayFormat.Custom) then
       TTrackBarLabelsCracker(TrackBar.Labels).FormatString := '[%1:.*n]';
+
+    RangeBar.Labels.Assign(TrackBar.Labels);
 
   finally
     EndChange;
@@ -851,6 +1011,7 @@ begin
   try
 
     TrackBar.ToolTip.Enabled := (ComboBoxToolTip.ItemIndex <> 0);
+
     if (TrackBar.ToolTip.Enabled) then
     begin
       TrackBar.ToolTip.DisplayFormat := TTrackBarDisplayFormat(ComboBoxToolTip.ItemIndex-1);
@@ -858,6 +1019,8 @@ begin
       if (TrackBar.ToolTip.DisplayFormat = TTrackBarDisplayFormat.Custom) then
         TrackBar.ToolTip.FormatString := 'The value is: %1:.*n';
     end;
+
+    RangeBar.ToolTip.Assign(TrackBar.ToolTip);
 
   finally
     EndChange;
@@ -872,6 +1035,7 @@ end;
 procedure TFormMain.CheckBoxTrackVisibleClick(Sender: TObject);
 begin
   TrackBar.Track.Visible := TCheckBox(Sender).Checked;
+  RangeBar.Track.Assign(TrackBar.Track);
 end;
 
 procedure TFormMain.ComboBoxTrackBorderChange(Sender: TObject);
@@ -882,6 +1046,7 @@ begin
   try
 
     TTrackBarTrackCracker(TrackBar.Track).BorderStyle := TTrackBarBorderStyle(TComboBox(Sender).ItemIndex);
+    RangeBar.Track.Assign(TrackBar.Track);
 
   finally
     EndChange;
@@ -896,18 +1061,14 @@ begin
   try
 
     case ComboBoxTrackStyle.ItemIndex of
-      0:
-        begin
-          TrackBar.TrackStyle := TTrackBarTrackStyleSimple;
-        end;
-
-      1:
-        begin
-          TrackBar.TrackStyle := TTrackBarTrackStyleGradient;
-        end;
+      0: TrackBar.TrackStyle := TTrackBarTrackStyleSimple;
+      1: TrackBar.TrackStyle := TTrackBarTrackStyleGradient;
     end;
 
     TrackBar.Track.Visible := CheckBoxTrackVisible.Checked;
+
+    RangeBar.TrackStyle := TrackBar.TrackStyle;
+    RangeBar.Track.Assign(TrackBar.Track);
 
   finally
     EndChange;
@@ -922,6 +1083,7 @@ begin
   try
 
     TTrackBarTrackCracker(TrackBar.Track).Size := TSpinEdit(Sender).Value;
+    RangeBar.Track.Assign(TrackBar.Track);
 
   finally
     EndChange;
@@ -938,6 +1100,7 @@ begin
   try
 
     TTrackBarTrackCracker(TrackBar.Track).Color := Color32(ColorDialog.Color);
+    RangeBar.Track.Assign(TrackBar.Track);
 
   finally
     EndChange;
@@ -954,6 +1117,7 @@ begin
   try
 
     TTrackBarTrackStyleGradient(TrackBar.Track).EndColor := Color32(ColorDialog.Color);
+    RangeBar.Track.Assign(TrackBar.Track);
 
   finally
     EndChange;
@@ -968,16 +1132,19 @@ end;
 procedure TFormMain.CheckBoxCaptionsVisibleClick(Sender: TObject);
 begin
   TrackBar.Captions.Visible := TCheckBox(Sender).Checked;
+  RangeBar.Captions.Assign(TrackBar.Captions);
 end;
 
 procedure TFormMain.RadioButtonCaptionsAboveLeftClick(Sender: TObject);
 begin
   TrackBar.Captions.Position := TTrackBarCaptionPosition.AboveLeft;
+  RangeBar.Captions.Assign(TrackBar.Captions);
 end;
 
 procedure TFormMain.RadioButtonCaptionsBelowRightClick(Sender: TObject);
 begin
   TrackBar.Captions.Position := TTrackBarCaptionPosition.BelowRight;
+  RangeBar.Captions.Assign(TrackBar.Captions);
 end;
 
 procedure TFormMain.ComboBoxCaptionsDisplayFormatChange(Sender: TObject);
@@ -1022,20 +1189,12 @@ begin
 
     end;
 
+    RangeBar.Captions.Assign(TrackBar.Captions);
+
   finally
     EndChange;
   end;
 
-end;
-
-procedure TFormMain.TrackBar325Click(Sender: TObject);
-begin
-(*
-  if (TrackBar325.Captions.Position = TTrackBarCaptionPosition.AboveLeft) then
-    TrackBar325.Captions.Position := TTrackBarCaptionPosition.BelowRight
-  else
-    TrackBar325.Captions.Position := TTrackBarCaptionPosition.AboveLeft;
-*)
 end;
 
 end.

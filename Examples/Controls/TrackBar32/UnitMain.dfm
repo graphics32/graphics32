@@ -24,7 +24,6 @@ object FormMain: TFormMain
     Width = 198
     Height = 495
     HorzScrollBar.Visible = False
-    VertScrollBar.Position = 276
     VertScrollBar.Smooth = True
     Align = alRight
     BevelInner = bvNone
@@ -36,7 +35,7 @@ object FormMain: TFormMain
     UseWheelForScrolling = True
     object PanelGenral: TPanel
       Left = 0
-      Top = -276
+      Top = 0
       Width = 181
       Height = 160
       Align = alTop
@@ -89,9 +88,11 @@ object FormMain: TFormMain
       object CheckBoxAutoSize: TCheckBox
         Left = 6
         Top = 87
-        Width = 97
+        Width = 78
         Height = 17
         Caption = 'A&utoSize'
+        Checked = True
+        State = cbChecked
         TabOrder = 1
         OnClick = CheckBoxAutoSizeClick
       end
@@ -110,9 +111,9 @@ object FormMain: TFormMain
           'Vertical')
       end
       object CheckBoxEnabled: TCheckBox
-        Left = 6
-        Top = 110
-        Width = 97
+        Left = 96
+        Top = 87
+        Width = 81
         Height = 17
         Caption = '&Enabled'
         Checked = True
@@ -122,7 +123,7 @@ object FormMain: TFormMain
       end
       object CheckBoxReverse: TCheckBox
         Left = 6
-        Top = 133
+        Top = 110
         Width = 97
         Height = 17
         Caption = '&Reverse'
@@ -145,10 +146,19 @@ object FormMain: TFormMain
           'Position'
           'Value')
       end
+      object CheckBoxParentColor: TCheckBox
+        Left = 6
+        Top = 133
+        Width = 95
+        Height = 17
+        Caption = 'Parent color'
+        TabOrder = 6
+        OnClick = CheckBoxParentColorClick
+      end
     end
     object GroupBoxTrack: TGroupBox
       Left = 0
-      Top = 90
+      Top = 366
       Width = 181
       Height = 165
       Align = alTop
@@ -261,7 +271,7 @@ object FormMain: TFormMain
     end
     object GroupBoxTicks: TGroupBox
       Left = 0
-      Top = 255
+      Top = 531
       Width = 181
       Height = 134
       Align = alTop
@@ -329,7 +339,7 @@ object FormMain: TFormMain
     end
     object GroupBoxButton: TGroupBox
       Left = 0
-      Top = -116
+      Top = 160
       Width = 181
       Height = 206
       Align = alTop
@@ -467,13 +477,12 @@ object FormMain: TFormMain
     end
     object GroupBoxLabels: TGroupBox
       Left = 0
-      Top = 389
+      Top = 665
       Width = 181
       Height = 136
       Align = alTop
       Caption = '&Labels'
       TabOrder = 4
-      ExplicitTop = 357
       object LabelLabelsLevels: TLabel
         Left = 10
         Top = 73
@@ -535,13 +544,12 @@ object FormMain: TFormMain
     end
     object GroupBoxCaptions: TGroupBox
       Left = 0
-      Top = 525
+      Top = 801
       Width = 181
       Height = 147
       Align = alTop
       Caption = '&Captions'
       TabOrder = 5
-      ExplicitTop = 493
       object LabelCaptionsDisplayFormat: TLabel
         Left = 10
         Top = 98
@@ -592,36 +600,123 @@ object FormMain: TFormMain
       end
     end
   end
-  object PanelTrackbar: TPanel
+  object PanelTest: TPanel
     Left = 0
     Top = 0
     Width = 504
     Height = 495
     Align = alClient
+    BevelOuter = bvNone
     TabOrder = 2
-    object TrackBar: TTrackBar32
-      Left = 160
-      Top = 136
-      Width = 200
-      Height = 33
-      ParentColor = False
-      Color = clWhite
+    ExplicitLeft = 40
+    ExplicitTop = 64
+    ExplicitWidth = 261
+    ExplicitHeight = 189
+    object Splitter1: TSplitter
+      Left = 0
+      Top = 249
+      Width = 504
+      Height = 3
+      Cursor = crVSplit
+      Align = alBottom
+      ExplicitLeft = -6
+      ExplicitTop = 198
+    end
+    object PanelTrackbar: TPanel
+      Left = 0
+      Top = 22
+      Width = 504
+      Height = 227
+      Align = alClient
       TabOrder = 0
-      Captions.Visible = True
-      Captions.CaptionMin.Visible = True
-      Captions.CaptionMax.Visible = True
-      ToolTip.Enabled = False
-      Ticks.Position = []
-      ValueMin = -1.000000000000000000
-      ValueMax = 1.000000000000000000
-      ButtonStyleName = 'TTrackBarButtonStyleDots'
-      OnChanging = TrackBarChanging
-      OnChange = TrackBarChange
+      ExplicitHeight = 224
+      object TrackBar: TTrackBar32
+        Left = 160
+        Top = 48
+        Width = 200
+        Height = 35
+        ParentColor = False
+        Color = clWhite
+        AutoSize = True
+        TabOrder = 0
+        Captions.Visible = True
+        Captions.CaptionMin.Visible = True
+        Captions.CaptionMax.Visible = True
+        ToolTip.Enabled = False
+        Ticks.Position = []
+        ValueMin = -1.000000000000000000
+        ValueMax = 1.000000000000000000
+        ButtonStyleName = 'TTrackBarButtonStyleDots'
+        OnChanging = TrackBarChanging
+        OnChange = TrackBarChange
+      end
+    end
+    object PanelRangebar: TPanel
+      Left = 0
+      Top = 274
+      Width = 504
+      Height = 221
+      Align = alBottom
+      TabOrder = 1
+      object RangeBar: TRangeBar32
+        Left = 160
+        Top = 51
+        Width = 200
+        Height = 17
+        ParentColor = False
+        Color = clWhite
+        AutoSize = True
+        TabOrder = 0
+        ValueMax = 1.000000000000000000
+        ButtonLow.Direction = DownRight
+        OnChanging = TrackBarChanging
+        OnChange = TrackBarChange
+      end
+    end
+    object PanelTrackbarHeader: TPanel
+      Left = 0
+      Top = 0
+      Width = 504
+      Height = 22
+      Align = alTop
+      BevelOuter = bvNone
+      Caption = 'TTrackBar32'
+      Color = clHotLight
+      Font.Charset = DEFAULT_CHARSET
+      Font.Color = clHighlightText
+      Font.Height = -12
+      Font.Name = 'Segoe UI'
+      Font.Style = [fsBold]
+      ParentBackground = False
+      ParentFont = False
+      TabOrder = 2
+      ExplicitLeft = 1
+      ExplicitTop = 1
+      ExplicitWidth = 502
+    end
+    object PanelRangebarHeader: TPanel
+      Left = 0
+      Top = 252
+      Width = 504
+      Height = 22
+      Align = alBottom
+      BevelOuter = bvNone
+      Caption = 'TRangeBar32'
+      Color = clHotLight
+      Font.Charset = DEFAULT_CHARSET
+      Font.Color = clHighlightText
+      Font.Height = -12
+      Font.Name = 'Segoe UI'
+      Font.Style = [fsBold]
+      ParentBackground = False
+      ParentFont = False
+      TabOrder = 3
+      ExplicitTop = 248
     end
   end
   object ColorDialog: TColorDialog
     Options = [cdFullOpen, cdPreventFullOpen]
-    Left = 180
-    Top = 336
+    Left = 92
+    Top = 388
   end
 end
