@@ -3093,9 +3093,9 @@ begin
 
   // Shift to position and center around track
   if (FOrientation = TTrackBarOrientation.Horizontal) then
-    GR32.OffsetRect(ARect, Offset, Max(0, (TrackRect.Top + TrackRect.Bottom) div 2) - ButtonSize.cy div 2)
+    GR32.OffsetRect(ARect, Offset, (TrackRect.Top + TrackRect.Bottom - ButtonSize.cy) div 2)
   else
-    GR32.OffsetRect(ARect, Max(0, (TrackRect.Left + TrackRect.Right) div 2 - ButtonSize.cx div 2), Offset);
+    GR32.OffsetRect(ARect, (TrackRect.Left + TrackRect.Right - ButtonSize.cx) div 2, Offset);
 
   // Offset for button center
   Offset := Buttons[Index].CenterOffsetY;
