@@ -1118,6 +1118,7 @@ type
     FReverse: boolean;
 {$ifdef FPC}
     FPadding: TPadding;
+    FAutoAdjustingLayout: boolean;
 {$endif}
     FOnChanging: TNotifyEvent;
     FOnChange: TNotifyEvent;
@@ -4097,7 +4098,10 @@ end;
 procedure TCustomTrackBar32.ChangeScale(Multiplier, Divider: Integer);
 begin
   inherited;
-  DoChangeScale(Multiplier, Divider);
+
+  // Skip if already scaling inside AutoAdjustLayout to prevent double-scaling on LCL
+  if (not FAutoAdjustingLayout) and (Multiplier <> Divider) and (Divider <> 0) then
+    DoChangeScale(Multiplier, Divider);
 end;
 
 procedure TCustomTrackBar32.ShouldAutoAdjust(var AWidth, AHeight: Boolean);
@@ -4108,8 +4112,17 @@ end;
 
 procedure TCustomTrackBar32.AutoAdjustLayout(AMode: TLayoutAdjustmentPolicy; const AFromPPI, AToPPI, AOldFormWidth, ANewFormWidth: Integer);
 begin
-  inherited;
-  DoChangeScale(AToPPI, AFromPPI);
+  // Guard against LCL calling ChangeScale inside inherited AutoAdjustLayout
+  FAutoAdjustingLayout := True;
+  try
+    inherited;
+  finally
+    FAutoAdjustingLayout := False;
+  end;
+
+  if (AMode in [lapAutoAdjustForDPI, lapAutoAdjustWithoutHorizontalScrolling]) and
+     (AFromPPI <> AToPPI) and (AFromPPI > 0) then
+    DoChangeScale(AToPPI, AFromPPI);
 end;
 {$endif FPC}
 
