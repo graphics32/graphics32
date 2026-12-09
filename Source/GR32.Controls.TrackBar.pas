@@ -4501,12 +4501,35 @@ procedure TCustomTrackBar32.DisplayToolTip;
   end;
 
   function GetToolTipRect(ToolTipWindow: THintWindow; const Msg: string): TRect;
+
+    procedure ClampToMonitor(var ARect: TRect);
+    var
+      Monitor: TMonitor;
+      Width, Height: integer;
+    begin
+      // Ensure rect is within screen.
+      // The following logic was adapted from THintWindow.ActivateHint
+      Monitor := Screen.MonitorFromPoint(Types.Point(ARect.Left, ARect.Top));
+      if (Monitor = nil) then
+        exit;
+      Width := Min(ARect.Width, Monitor.Width);
+      Height := Min(ARect.Height, Monitor.Height);
+      if ARect.Top + Height > Monitor.Top + Monitor.Height then
+        ARect.Top := (Monitor.Top + Monitor.Height) - Height;
+      if ARect.Left + Width > Monitor.Left + Monitor.Width then
+        ARect.Left := (Monitor.Left + Monitor.Width) - Width;
+      if ARect.Left < Monitor.Left then
+        ARect.Left := Monitor.Left;
+      if ARect.Top < Monitor.Top then
+        ARect.Top := Monitor.Top;
+      ARect.Right := ARect.Left + Width;
+      ARect.Bottom := ARect.Top + Height;
+    end;
+
   var
     HintRect: TRect;
-    Monitor: TMonitor;
     ToolTipPoint: TPoint;
     r: TRect;
-    Width, Height: integer;
   begin
     HintRect := ToolTipWindow.CalcHintRect(ScaleValue(200), Msg, nil);
     HintRect := ClientToScreen(HintRect);
@@ -4518,21 +4541,7 @@ procedure TCustomTrackBar32.DisplayToolTip;
     Result := HintRect;
     GR32.OffsetRect(Result, ToolTipPoint.X, ToolTipPoint.Y);
 
-    // Ensure rect is within screen.
-    // The following logic was adapted from THintWindow.ActivateHint
-    Monitor := Screen.MonitorFromPoint(Types.Point(Result.Left, Result.Top));
-    Width := Min(Result.Width, Monitor.Width);
-    Height := Min(Result.Height, Monitor.Height);
-    if Result.Top + Height > Monitor.Top + Monitor.Height then
-      Result.Top := (Monitor.Top + Monitor.Height) - Height;
-    if Result.Left + Width > Monitor.Left + Monitor.Width then
-      Result.Left := (Monitor.Left + Monitor.Width) - Width;
-    if Result.Left < Monitor.Left then
-      Result.Left := Monitor.Left;
-    if Result.Bottom < Monitor.Top then
-      Result.Top := Monitor.Top;
-    Result.Right := Result.Left + Width;
-    Result.Bottom := Result.Top + Height;
+    ClampToMonitor(Result);
 
     // If tool tip overlaps button (likely because trackbar is edge-aligned) then swap it to the other side and try again.
     if (GR32.IntersectRect(r, Result, r)) then
@@ -4540,6 +4549,8 @@ procedure TCustomTrackBar32.DisplayToolTip;
       ToolTipPoint := GetToolTipPoint(FToolTip.Position, FPaintInfo.ButtonRects[FActiveButton], HintRect, True);
       Result := HintRect;
       GR32.OffsetRect(Result, ToolTipPoint.X, ToolTipPoint.Y);
+      // Re-clamp after swapping so the tooltip cannot extend off-screen on the opposite side
+      ClampToMonitor(Result);
     end;
   end;
 
