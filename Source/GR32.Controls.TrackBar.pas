@@ -3451,8 +3451,33 @@ procedure TCustomTrackBar32.KeyDown(var Key: Word; Shift: TShiftState);
 var
   Delta: integer;
   NewPosition: integer;
+  Step, NextButton, i: integer;
 begin
   inherited; // Give event handler a chance first
+
+  // Allow keyboard users to cycle between visible, enabled buttons with Space
+  // (e.g. switching between ButtonLow and ButtonHigh in TRangeBar32).
+  if (Key = VK_SPACE) and (ButtonCount > 1) then
+  begin
+    if (ssShift in Shift) then
+      Step := -1
+    else
+      Step := 1;
+
+    NextButton := FActiveButton;
+    for i := 1 to ButtonCount do
+    begin
+      NextButton := (NextButton + Step + ButtonCount) mod ButtonCount;
+      if (Buttons[NextButton].Visible) and (Buttons[NextButton].Enabled) then
+      begin
+        SetActiveButton(NextButton);
+        break;
+      end;
+    end;
+
+    Key := 0;
+    exit;
+  end;
 
   if (FActiveButton = -1) then
     exit;
