@@ -8750,7 +8750,9 @@ procedure TTrackBarTicksStyleAdvanced.GetTicks(const APaintInfo: TTrackBarPaintI
 var
   i: integer;
   PositionRange: integer;
-  TickInterval: integer;
+  Scale: Int64; // Int64 to guard against overflows in the while loop
+  ScaleFactor: Int64; // ditto
+  TickInterval: Int64; // ditto
   TickCount: Cardinal;
   PixelsPerPosition: Single;
   NegativeTickCount, PositiveTickCount: integer;
@@ -8759,8 +8761,6 @@ var
   ExtremeMin, ExtremeMax: boolean;
   Tick: integer;
   Scaling: TTrackBarTicksScaling;
-  Scale: integer;
-  ScaleFactor: integer;
   NextScaleFactorFactor: integer;
 const
   Scales: array[TTrackBarTicksScaling] of Single = (2.5, 5, 10, 25, 50, 100);
@@ -8781,7 +8781,7 @@ begin
   if (PixelsPerPosition <= 0) then
     exit;
 
-  TickInterval := Abs(TrackBar.SmallChange);
+  TickInterval := Max(1, Abs(TrackBar.SmallChange));
   ScaleFactor := 1;
 
   while (PixelsPerPosition * TickInterval < FMinSpacing) do
@@ -8794,7 +8794,9 @@ begin
 
       if (PixelsPerPosition * TickInterval * Scale >= FMinSpacing) then
       begin
-        TickInterval := TickInterval * Scale;
+        TickInterval := Max(1, TickInterval * Scale);
+        if (TickInterval >= PositionRange) then
+          exit; // No ticks possible
         break;
       end;
 
