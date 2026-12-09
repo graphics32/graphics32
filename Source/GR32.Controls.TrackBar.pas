@@ -2299,43 +2299,43 @@ var
     // Control colors
 
     // - Default
-    (Default: clBtnFace),
+    (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
 
     // Track colors
 
     // - Track
-    (Default: clBlack;          Disabled: clBtnShadow),
+    (Default: clBlack;          Disabled: clBtnShadow;  Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - TrackFlat
-    (Default: cl3DDkShadow),
+    (Default: cl3DDkShadow;     Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - TrackHighlight
-    (Default: clBtnHighlight),
+    (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - TrackShadow
-    (Default: clBtnShadow),
+    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - TrackThemeHighlight
-    (Default: clBtnShadow),
+    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - TrackThemeShadow,
-    (Default: clBtnShadow),
+    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
 
     // Button colors
 
     // - ButtonFlat
-    (Default: cl3DDkShadow;     Disabled: clBtnShadow),
+    (Default: cl3DDkShadow;     Disabled: clBtnShadow;  Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - ButtonHighlight
-    (Default: clBtnHighlight;                                                                           Pressed: clBtnShadow),
+    (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clBtnShadow),
     // - ButtonShadow
-    (Default: clBtnShadow;                                                                              Pressed: clBtnHighlight),
+    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clBtnHighlight),
     // - ButtonThemeHighlight
-    (Default: clBtnShadow;                              Focused: clHighlight;   Hot: clHotLight),
+    (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: clNone;         Hot: clHotLight;        Pressed: clNone),
     // - ButtonThemeShadow
-    (Default: clBtnShadow;                              Focused: clHighlight;   Hot: clHotLight),
+    (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: clNone;         Hot: clHotLight;        Pressed: clNone),
     // - Button
-    (Default: clBtnFace;                                                        Hot: clBtnFace;         Pressed: clBtnFace),
+    (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clBtnFace;         Pressed: clBtnFace),
     // - ButtonGrip
-    (Default: cl3DDkShadow;     Disabled: clBtnShadow),
+    (Default: cl3DDkShadow;     Disabled: clBtnShadow;  Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - ButtonGripHighlight
-    (Default: clBtnHighlight),
+    (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
     // - ButtonFocusRect
-    (Default: 0) // Synthesized from TTrackBarColor.Button
+    (Default: clNone;           Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone) // Synthesized from TTrackBarColor.Button
   );
 
 //------------------------------------------------------------------------------
@@ -2672,19 +2672,22 @@ function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarIt
   begin
     if (TTrackBarItemState.Disabled in AState) then
     begin
-      if (AColorItem.Disabled <> 0) then
-        Result := Color32(AColorItem.Disabled)
+      if (AColorItem.Disabled <> clNone) and (AColorItem.Disabled <> clDefault) then
+        Result := GetColor(AColorItem.Disabled)
       else
         Result := Desaturate(AColorItem.Default);
     end else
-    if (TTrackBarItemState.Pressed in AState) and (AColorItem.Pressed <> 0) then
+    if (TTrackBarItemState.Pressed in AState) and (AColorItem.Pressed <> clNone) and (AColorItem.Pressed <> clDefault) then
       Result := GetColor(AColorItem.Pressed)
     else
-    if (TTrackBarItemState.Focused in AState) and (AColorItem.Focused <> 0) then
+    if (TTrackBarItemState.Focused in AState) and (AColorItem.Focused <> clNone) and (AColorItem.Focused <> clDefault) then
       Result := GetColor(AColorItem.Focused)
     else
-    if (TTrackBarItemState.Hot in State) and (AColorItem.Hot <> 0) then
+    if (TTrackBarItemState.Hot in AState) and (AColorItem.Hot <> clNone) and (AColorItem.Hot <> clDefault) then
       Result := GetColor(AColorItem.Hot)
+    else
+    if (TTrackBarItemState.Active in AState) and (AColorItem.Active <> clNone) and (AColorItem.Active <> clDefault) then
+      Result := GetColor(AColorItem.Active)
     else
       Result := GetColor(AColorItem.Default);
   end;
@@ -2696,7 +2699,7 @@ begin
 
   if (Default <> clDefault32) then
   begin
-    // Default is user supplied custom color; Use that if supplied
+    // Default is user-supplied custom color; Use that if specified
 
     if (TTrackBarItemState.Disabled in State) then
       Result := Desaturate(Default)
