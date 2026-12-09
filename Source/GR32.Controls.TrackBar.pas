@@ -3449,6 +3449,9 @@ var
 begin
   inherited;
 
+  if (Button <> mbLeft) then
+    exit;
+
   GetHitTest(GR32.Point(X, Y), Shift, FHitTest);
 
   case FHitTest.Element of
@@ -3536,6 +3539,9 @@ var
   ClickScroll: boolean;
 begin
   inherited;
+
+  if (Button <> mbLeft) then
+    exit;
 
   FHitTest := Default(TTrackBarHitTest);
   HideToolTip;
