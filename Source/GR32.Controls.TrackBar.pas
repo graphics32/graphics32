@@ -4032,7 +4032,7 @@ begin
   Result := (ScaleFactor <> 1);
 {$else}
   ParentForm := GetParentForm(Self, False);
-  Result := (ParentForm.PixelsPerInch <> ParentForm.DesignTimePPI);
+  Result := (ParentForm <> nil) and (ParentForm.PixelsPerInch <> ParentForm.DesignTimePPI);
 {$endif}
 end;
 
