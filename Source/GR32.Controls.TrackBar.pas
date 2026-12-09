@@ -1512,6 +1512,8 @@ type
   published
     property ParentColor;
     property Color;
+    property Font;
+    property ParentFont;
     property OnClick;
     property Padding;
     property Align;
