@@ -5402,7 +5402,8 @@ class procedure TTrackBarTrackStyle.RegisterTrackStyle(ATrackStyle: TTrackBarTra
 begin
   if (FTrackStyles = nil) then
     FTrackStyles := TTrackBarTrackStyleList.Create;
-  FTrackStyles.Add(ATrackStyle);
+  if (FTrackStyles.IndexOf(ATrackStyle) = -1) then
+    FTrackStyles.Add(ATrackStyle);
 end;
 
 class procedure TTrackBarTrackStyle.UnregisterTrackStyle(ATrackStyle: TTrackBarTrackStyleClass);
@@ -5841,7 +5842,8 @@ class procedure TTrackBarButtonStyle.RegisterButtonStyle(AButtonStyle: TTrackBar
 begin
   if (FButtonStyles = nil) then
     FButtonStyles := TTrackBarButtonStyleList.Create;
-  FButtonStyles.Add(AButtonStyle);
+  if (FButtonStyles.IndexOf(AButtonStyle) = -1) then
+    FButtonStyles.Add(AButtonStyle);
 end;
 
 class procedure TTrackBarButtonStyle.UnregisterButtonStyle(AButtonStyle: TTrackBarButtonStyleClass);
@@ -8478,7 +8480,8 @@ class procedure TTrackBarTicksStyle.RegisterTicksStyle(ATicksStyle: TTrackBarTic
 begin
   if (FTicksStyles = nil) then
     FTicksStyles := TTrackBarTicksStyleList.Create;
-  FTicksStyles.Add(ATicksStyle);
+  if (FTicksStyles.IndexOf(ATicksStyle) = -1) then
+    FTicksStyles.Add(ATicksStyle);
 end;
 
 class procedure TTrackBarTicksStyle.UnregisterTicksStyle(ATicksStyle: TTrackBarTicksStyleClass);
