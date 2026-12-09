@@ -1618,6 +1618,8 @@ type
     constructor Create(ATrackbar: TCustomTrackBar32); override;
     destructor Destroy; override;
 
+    procedure Assign(Source: TPersistent); override;
+
   published
     property BorderStyle;
     property Size;
@@ -5526,6 +5528,21 @@ begin
   Changed(True);
 end;
 
+procedure TTrackBarTrackStyleGradient.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarTrackStyleGradient) then
+    begin
+      EndColor := TTrackBarTrackStyleGradient(Source).EndColor;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
 
 //------------------------------------------------------------------------------
 //
@@ -7702,6 +7719,7 @@ begin
       Margin := TCustomTrackBarLabels(Source).Margin;
       MinSpacing := TCustomTrackBarLabels(Source).MinSpacing;
       Levels := TCustomTrackBarLabels(Source).Levels;
+      OnPaint := TCustomTrackBarLabels(Source).OnPaint;
     end;
   finally
     EndUpdate;
@@ -8401,6 +8419,9 @@ begin
     begin
       Position := TTrackBarTicksStyle(Source).Position;
       Margin := TTrackBarTicksStyle(Source).Margin;
+      MinSpacing := TTrackBarTicksStyle(Source).MinSpacing;
+      Scaling := TTrackBarTicksStyle(Source).Scaling;
+      Options := TTrackBarTicksStyle(Source).Options;
       OnPaint := TTrackBarTicksStyle(Source).OnPaint;
     end;
   finally
@@ -9271,6 +9292,7 @@ begin
       Position := TCustomTrackBarCaptions(Source).Position;
       Margin := TCustomTrackBarCaptions(Source).Margin;
       TextWidth := TCustomTrackBarCaptions(Source).TextWidth;
+      OnPaint := TCustomTrackBarCaptions(Source).OnPaint;
     end;
   finally
     EndUpdate;
