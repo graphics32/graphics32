@@ -6179,6 +6179,14 @@ begin
   if (FBitmap = Value) then
     exit;
 
+  if (Value = nil) then
+  begin
+    FreeAndNil(FBitmap);
+    ApplyAutoSize;
+    Changed;
+    exit;
+  end;
+
   // Must go through GetBitmap to ensure bitmap has been created
   Value.CopyMapTo(GetBitmap);
   // Assign will call Changed via TBitmap32.OnChanged
