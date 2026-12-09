@@ -3217,6 +3217,9 @@ begin
         InvalidatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
         InvalidatePaintInfo(TTrackBarPaintInfoState.ButtonTracks);
       end;
+
+    TTrackBarPaintInfoState.ButtonTracks:
+      InvalidatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
   end;
 end;
 
@@ -4828,6 +4831,7 @@ begin
 
   FButtonSpace := Value;
 
+  InvalidatePaintInfo(TTrackBarPaintInfoState.ButtonTracks);
   Invalidate;
 end;
 
