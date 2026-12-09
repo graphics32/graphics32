@@ -2647,6 +2647,13 @@ begin
   Color := clRed;
 {$ifend}
 
+  // Validation was inhibited during load. Apply it now instead.
+  FSmallChange := Max(1, FSmallChange);
+  FLargeChange := Max(FSmallChange, FLargeChange);
+  FPositionMax := Max(FPositionMin, FPositionMax);
+  FValueMax := Max(FValueMin, FValueMax);
+  SanitizePositions;
+
   if (Visible) then
     AdjustBounds;
 end;
