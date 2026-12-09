@@ -7678,12 +7678,12 @@ begin
 
   if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
   begin
-    Result.Above := Sizes.Top;
-    Result.Below := Sizes.Bottom;
+    Result.Above := Sizes.Top + FMargin;
+    Result.Below := Sizes.Bottom + FMargin;
   end else
   begin
-    Result.Above := Sizes.Left;
-    Result.Below := Sizes.Right;
+    Result.Above := Sizes.Left + Margin;
+    Result.Below := Sizes.Right + FMargin;
   end;
 end;
 
@@ -7986,20 +7986,21 @@ begin
     TextSize.cx := Max(MinTextSize.cx, MaxTextSize.cx);
     TextSize.cy := Max(MinTextSize.cy, MaxTextSize.cy);
 
+    // Note: Pure size; Margin is added in GetElementSize and UpdatePaintPaintInfo
     if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
     begin
       if (TTrackBarPosition.TopLeft in Position) then
-        Sizes.Top := Margin + TextSize.cy;
+        Sizes.Top := {Margin +} TextSize.cy;
 
       if (TTrackBarPosition.BottomRight in Position) then
-        Sizes.Bottom := Margin + TextSize.cy;
+        Sizes.Bottom := {Margin +} TextSize.cy;
     end else
     begin
       if (TTrackBarPosition.TopLeft in Position) then
-        Sizes.Left := Margin + TextSize.cx;
+        Sizes.Left := {Margin +} TextSize.cx;
 
       if (TTrackBarPosition.BottomRight in Position) then
-        Sizes.Right := Margin + TextSize.cx;
+        Sizes.Right := {Margin +} TextSize.cx;
     end;
   end;
 end;
@@ -9218,15 +9219,16 @@ begin
   TextSizeMin := FCaptionMin.GetSize;
   TextSizeMax := FCaptionMax.GetSize;
 
-  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+  // Note: Pure size; Margin is added in GetElementSize and UpdatePaintPaintInfo
+    if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
   begin
     TextSize := GR32_LowLevel.Max(TextSizeMin.cy, TextSizeMax.cy, TextSizeValue.cy);
 
     // TODO : Rotate
     if (Position = TTrackBarCaptionPosition.AboveLeft) then
-      Inc(Sizes.Top, TextSize + Margin)
+      Inc(Sizes.Top, TextSize {+ Margin})
     else
-      Inc(Sizes.Bottom, TextSize + Margin);
+      Inc(Sizes.Bottom, TextSize {+ Margin});
   end else
   begin
     if (FTextWidth <> 0) then
@@ -9235,9 +9237,9 @@ begin
       TextSize := GR32_LowLevel.Max(TextSizeMin.cx, TextSizeMax.cx, TextSizeValue.cx);
 
     if (Position = TTrackBarCaptionPosition.AboveLeft) then
-      Inc(Sizes.Left, TextSize + Margin)
+      Inc(Sizes.Left, TextSize {+ Margin})
     else
-      Inc(Sizes.Right, TextSize + Margin);
+      Inc(Sizes.Right, TextSize {+ Margin});
   end;
 end;
 
