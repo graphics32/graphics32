@@ -7979,7 +7979,7 @@ begin
       MaxTextSize := TrackBar.Buffer.TextExtent(s);
 
     except
-      TrackBar.Visible := False; // Prevent exception flood
+      Visible := False; // Prevent exception flood
       raise;
     end;
 
