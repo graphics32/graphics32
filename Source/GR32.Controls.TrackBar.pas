@@ -4173,7 +4173,10 @@ procedure TCustomTrackBar32.SetTrack(const Value: TTrackBarTrackStyle);
 begin
   BeginUpdate;
   try
-    if (Value = nil) or (FTrack.ClassType <> Value.ClassType) then
+    if (Value = nil) then
+      SetTrackStyle(nil)
+    else
+    if (FTrack.ClassType <> Value.ClassType) then
       SetTrackStyle(TTrackBarTrackStyleClass(Value.ClassType));
 
     if (Value <> nil) then
@@ -4240,7 +4243,10 @@ procedure TCustomTrackBar32.SetTicks(const Value: TTrackBarTicksStyle);
 begin
   BeginUpdate;
   try
-    if (Value = nil) or (FTicks.ClassType <> Value.ClassType) then
+    if (Value = nil) then
+      SetTicksStyle(nil)
+    else
+    if (FTicks.ClassType <> Value.ClassType) then
       SetTicksStyle(TTrackBarTicksStyleClass(Value.ClassType));
 
     if (Value <> nil) then
@@ -4622,7 +4628,10 @@ procedure TCustomButtonTrackBar32.SetButton(Index: integer; const Value: TTrackB
 begin
   BeginUpdate;
   try
-    if (Value = nil) or (FButtons[Index].ClassType <> Value.ClassType) then
+    if (Value = nil) then
+      SetButtonStyle(Index, nil)
+    else
+    if (FButtons[Index].ClassType <> Value.ClassType) then
       SetButtonStyle(Index, TTrackBarButtonStyleClass(Value.ClassType));
 
     if (Value <> nil) then
