@@ -1088,6 +1088,7 @@ type
     procedure SetHotButton(Index: integer);
     procedure BeginTracking;
     procedure EndTracking;
+    procedure CancelTracking;
 
   protected
     property ActiveButton: integer read FActiveButton write SetActiveButton;
@@ -1207,6 +1208,12 @@ type
     procedure CMColorChanged(var Message: TMessage); message CM_COLORCHANGED;
     procedure CMFontChanged(var Message: TMessage); message CM_FONTCHANGED;
     procedure CMWantSpecialKey(var Msg: TWMKey); message CM_WANTSPECIALKEY;
+    procedure CMCancelMode(var Message: TCMCancelMode); message CM_CANCELMODE;
+{$if (not defined(FPC))}
+    procedure WMCancelMode(var Message: TWMCancelMode); message WM_CANCELMODE;
+    procedure WMCaptureChanged(var Message: TMessage); message WM_CAPTURECHANGED;
+    procedure WMKillFocus(var Message: TWMKillFocus); message WM_KILLFOCUS;
+{$ifend}
 {$if defined(USE_WM_SETCURSOR)}
     procedure WMSetCursor(var Msg: TWMSetCursor); message WM_SETCURSOR;
 {$else}
@@ -2811,6 +2818,16 @@ begin
   Result := GetItemColor(Item, State, Default);
 end;
 
+procedure TCustomTrackBar32.CMCancelMode(var Message: TCMCancelMode);
+begin
+  inherited;
+
+  if (Message.Sender = Self) then
+    exit;
+
+  CancelTracking;
+end;
+
 procedure TCustomTrackBar32.CMColorChanged(var Message: TMessage);
 begin
   inherited;
@@ -2849,6 +2866,33 @@ begin
   if (Msg.Result <> 1) then
     inherited;
 end;
+
+{$if (not defined(FPC))}
+procedure TCustomTrackBar32.WMCancelMode(var Message: TWMCancelMode);
+begin
+  inherited;
+
+  // Sent by Windows when modal dialogs, menus, or task switching cancel capture
+  CancelTracking;
+end;
+
+procedure TCustomTrackBar32.WMCaptureChanged(var Message: TMessage);
+begin
+  inherited;
+
+  // Sent by Windows whenever mouse capture is lost (e.g. Alt+Tab while dragging)
+  if (FTracking) and (HWND(Message.LParam) <> Handle) then
+    CancelTracking;
+end;
+
+procedure TCustomTrackBar32.WMKillFocus(var Message: TWMKillFocus);
+begin
+  inherited;
+
+  // Also cancel tracking/tooltip when focus leaves the control
+  CancelTracking;
+end;
+{$ifend}
 
 procedure TCustomTrackBar32.DoPositionChanged;
 begin
@@ -3084,6 +3128,15 @@ begin
     DoPositionChanged;
     FPositionChanged := False;
   end;
+end;
+
+procedure TCustomTrackBar32.CancelTracking;
+begin
+  // Reset hit-test state, stop auto-scroll timer, hide tooltip, and end tracking
+  FHitTest := Default(TTrackBarHitTest);
+  StopScroll;
+  HideToolTip;
+  EndTracking;
 end;
 
 procedure TCustomTrackBar32.CalculateButtonRect(Index: integer; var ARect: TRect);
