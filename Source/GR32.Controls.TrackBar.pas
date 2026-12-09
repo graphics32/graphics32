@@ -4780,8 +4780,11 @@ end;
 procedure TRangeBar32.GetTrackRectForButton(Index: integer; var APaintInfo: TTrackBarPaintInfo; var ARect: TRect);
 var
   ButtonSize: TSize;
+  OtherButton: TTrackBarButtonStyle;
 begin
   inherited;
+
+  OtherButton := Buttons[1 - Index];
 
   if (Reverse) then
     Index := -Index + 1; // 0 <-> 1
@@ -4794,7 +4797,7 @@ begin
   case Index of
     0:
       begin
-        ButtonSize := Buttons[1].ActualButtonSize;
+        ButtonSize := OtherButton.ActualButtonSize;
         if (FOrientation = TTrackBarOrientation.Horizontal) then
           Dec(ARect.Right, ButtonSize.cx + FButtonSpace)
         else
@@ -4803,7 +4806,7 @@ begin
 
     1:
       begin
-        ButtonSize := Buttons[0].ActualButtonSize;
+        ButtonSize := OtherButton.ActualButtonSize;
         if (FOrientation = TTrackBarOrientation.Horizontal) then
           Inc(ARect.Left, ButtonSize.cx + FButtonSpace)
         else
