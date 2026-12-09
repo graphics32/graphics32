@@ -5116,14 +5116,6 @@ begin
 end;
 
 
-procedure TTrackBarElement.Changed(ADimensionsChanged: boolean);
-begin
-  if (ADimensionsChanged) then
-    InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
-
-  inherited Changed;
-end;
-
 //------------------------------------------------------------------------------
 //
 //      TTrackBarElement
@@ -5145,6 +5137,14 @@ begin
   FTrackBar.RemoveElement(Self);
 
   inherited;
+end;
+
+procedure TTrackBarElement.Changed(ADimensionsChanged: boolean);
+begin
+  if (ADimensionsChanged) then
+    InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
+
+  inherited Changed;
 end;
 
 procedure TTrackBarElement.Assign(Source: TPersistent);
@@ -6363,6 +6363,21 @@ begin
   FColor := clNone32;
 end;
 
+procedure TTrackBarButtonStyleColor.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarButtonStyleColor) then
+    begin
+      Color := TTrackBarButtonStyleColor(Source).Color;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
 procedure TTrackBarButtonStyleColor.PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarButtonPaintData);
 var
   r: TRect;
@@ -6793,27 +6808,6 @@ begin
     end;
   finally
     FApplyingAutoSize := False;
-  end;
-end;
-
-
-//------------------------------------------------------------------------------
-//
-//      TTrackBarButtonStyleColor
-//
-//------------------------------------------------------------------------------
-procedure TTrackBarButtonStyleColor.Assign(Source: TPersistent);
-begin
-  BeginUpdate;
-  try
-    inherited;
-
-    if (Source is TTrackBarButtonStyleColor) then
-    begin
-      Color := TTrackBarButtonStyleColor(Source).Color;
-    end;
-  finally
-    EndUpdate;
   end;
 end;
 
