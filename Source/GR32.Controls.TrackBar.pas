@@ -3832,6 +3832,10 @@ begin
   if (FOrientation = TTrackBarOrientation.Horizontal) then
   begin
     TrackSize := TrackRect.Width;
+    // Mirror the odd button-size adjustment from PositionToClient so client<->position
+    // mapping stays symmetrical when dragging a button.
+    if (Index <> -1) then
+      Dec(TrackSize, Buttons[Index].ActualButtonSize.cx and 1);
     if (TrackSize <= 0) then
       Exit(FPositionMin);
 
@@ -3839,6 +3843,9 @@ begin
   end else
   begin
     TrackSize := TrackRect.Height;
+    // Mirror the odd button-size adjustment from PositionToClient
+    if (Index <> -1) then
+      Dec(TrackSize, Buttons[Index].ActualButtonSize.cy and 1);
     if (TrackSize <= 0) then
       Exit(FPositionMin);
 
@@ -3884,14 +3891,15 @@ begin
   UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonTracks);
   TrackRect := FPaintInfo.ButtonTrackRects[Index];
 
+  // Adjust for difference between the two halves of the button when its size
+  // along the track axis is odd (cx for horizontal, cy for vertical).
   if (Orientation = TTrackBarOrientation.Horizontal) then
-    TrackSize := TrackRect.Width
+    TrackSize := TrackRect.Width - (ButtonSize.cx and 1)
   else
-    TrackSize := TrackRect.Height;
+    TrackSize := TrackRect.Height - (ButtonSize.cy and 1);
 
-  // Adjust for difference between left and right part of button half when size is odd
-  // TODO : Why aren't we also doing this in ClientToPosition?
-  Dec(TrackSize, ButtonSize.cx and 1);
+  if (TrackSize < 0) then
+    TrackSize := 0;
 
   PositionValue := AValue - FPositionMin;
   if (FReverse) then
