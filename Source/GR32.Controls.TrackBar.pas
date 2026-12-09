@@ -4195,6 +4195,8 @@ begin
 
   SanitizePositions;
 
+  // Range changes affect button placement, ticks, and label/caption widths (and AutoSize)
+  InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
   Invalidate;
 end;
 
@@ -4211,6 +4213,8 @@ begin
       FValueMin := FValueMax;
   end;
 
+  // Value range changes can affect label/caption formatted widths (and AutoSize)
+  InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
   Invalidate;
 end;
 
@@ -4229,6 +4233,8 @@ begin
 
   SanitizePositions;
 
+  // Range changes affect button placement, ticks, and label/caption widths (and AutoSize)
+  InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
   Invalidate;
 end;
 
@@ -4245,6 +4251,8 @@ begin
       FValueMax := FValueMin;
   end;
 
+  // Value range changes can affect label/caption formatted widths (and AutoSize)
+  InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
   Invalidate;
 end;
 
