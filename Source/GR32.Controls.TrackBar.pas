@@ -4284,6 +4284,9 @@ begin
     FTicksStyle := Value;
     FTicks := FTicksStyle.Create(Self);
 
+    // Reassociate labels with the new ticks
+    FTicks.SetLabels(FLabels);
+
     Changed;
     InvalidatePaintInfo(TTrackBarPaintInfoState.Ticks);
 
