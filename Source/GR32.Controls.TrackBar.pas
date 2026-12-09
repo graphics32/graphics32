@@ -9443,15 +9443,55 @@ begin
 end;
 
 function TCustomTrackBarCaption.GetSize: TSize;
+var
+  FormatText: string;
+  SampleText: string;
+  SampleSize: TSize;
 begin
   Result := Default(TSize);
 
   if (not Visible) or (FormatString = '') then
     exit;
 
-  // TODO : This approximation isn't good enough; We need to take the actual values into account
   Trackbar.UpdateFont;
-  Result := Trackbar.Buffer.TextExtent(FormatString);
+
+  if (DisplayFormat = TTrackBarDisplayFormat.Text) then
+  begin
+    Result := Trackbar.Buffer.TextExtent(FormatString);
+    exit;
+  end;
+
+  // Measure formatted min, max, and current display strings rather than the
+  // raw FormatString so vertical auto-sizing accurately reflects actual text width.
+  FormatText := ResolveFormatString(21);
+  try
+    SampleText := Format(FormatText, [
+      TrackBar.PositionMin, TrackBar.ValueMin,
+      TrackBar.PositionMin, TrackBar.ValueMin,
+      TrackBar.PositionMin, TrackBar.ValueMin,
+      TrackBar.PositionMax, TrackBar.ValueMax]);
+    Result := Trackbar.Buffer.TextExtent(SampleText);
+
+    SampleText := Format(FormatText, [
+      TrackBar.PositionMax, TrackBar.ValueMax,
+      TrackBar.PositionMax, TrackBar.ValueMax,
+      TrackBar.PositionMin, TrackBar.ValueMin,
+      TrackBar.PositionMax, TrackBar.ValueMax]);
+    SampleSize := Trackbar.Buffer.TextExtent(SampleText);
+    Result.cx := Max(Result.cx, SampleSize.cx);
+    Result.cy := Max(Result.cy, SampleSize.cy);
+  except
+    Visible := False;
+    raise;
+  end;
+
+  SampleText := GetDisplayValue;
+  if (SampleText <> '') then
+  begin
+    SampleSize := Trackbar.Buffer.TextExtent(SampleText);
+    Result.cx := Max(Result.cx, SampleSize.cx);
+    Result.cy := Max(Result.cy, SampleSize.cy);
+  end;
 end;
 
 { TMinMaxTrackBarCaption }
