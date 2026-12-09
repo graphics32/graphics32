@@ -8031,10 +8031,12 @@ procedure TCustomTrackBarLabels.GetPaintData(const APaintInfo: TTrackBarPaintInf
   var
     DoClear: boolean;
     PrevPixelPos: integer;
+    PrevTextSize, CurTextSize: integer;
     i: integer;
   begin
     DoClear := True;
     PrevPixelPos := APaintData.Ticks[APaintData.ZeroIndex].PixelPos;
+    PrevTextSize := GetTextSize(APaintData.Ticks[APaintData.ZeroIndex].TextSize);
     i := APaintData.ZeroIndex + Direction;
     while (i >= 0) and (i <= High(APaintData.Ticks)) do
     begin
@@ -8045,9 +8047,12 @@ procedure TCustomTrackBarLabels.GetPaintData(const APaintInfo: TTrackBarPaintInf
         else
         if (not Collision) then
         begin
-          if (Abs(PrevPixelPos - APaintData.Ticks[i].PixelPos) - GetTextSize(APaintData.Ticks[i].TextSize) < FMinSpacing) then // Abs() to handle Reverse
+          CurTextSize := GetTextSize(APaintData.Ticks[i].TextSize);
+          // Compare center-to-center distance against the sum of both half-widths
+          if (Abs(PrevPixelPos - APaintData.Ticks[i].PixelPos) - ((PrevTextSize + CurTextSize + 1) div 2) < FMinSpacing) then // Abs() to handle Reverse
             Collision := True;
           PrevPixelPos := APaintData.Ticks[i].PixelPos;
+          PrevTextSize := CurTextSize;
         end;
 
         DoClear := not DoClear;
@@ -8064,7 +8069,9 @@ var
   Done: boolean;
   Position: integer;
   Value: Single;
+  HasPrev: boolean;
   PrevPixelPos: integer;
+  PrevTextSize, CurTextSize: integer;
   Collision: boolean;
 begin
   if (not FVisible) or (FPosition = []) or (Length(APaintData.Ticks) = 0) then
@@ -8097,7 +8104,9 @@ begin
   //   3) If max level is 0 then iteratively clear every 2 labels until we no longer have collisions.
   for Level := 0 to FLevels-1 do
   begin
+    HasPrev := False;
     PrevPixelPos := 0;
+    PrevTextSize := 0;
 
     for i := 0 to High(APaintData.Ticks) do
     begin
@@ -8115,8 +8124,9 @@ begin
       if (APaintData.Ticks[i].Level < Level) then
       begin
         // We have already handled that level
-        if (APaintData.Ticks[i].PixelPos <> 0) then
-          PrevPixelPos := APaintData.Ticks[i].PixelPos;
+        PrevPixelPos := APaintData.Ticks[i].PixelPos;
+        PrevTextSize := GetTextSize(APaintData.Ticks[i].TextSize);
+        HasPrev := True;
         continue;
       end;
 
@@ -8139,8 +8149,11 @@ begin
       end;
 
       APaintData.Ticks[i].TextSize := TrackBar.Buffer.TextExtent(APaintData.Ticks[i].Text);
+      CurTextSize := GetTextSize(APaintData.Ticks[i].TextSize);
 
-      if (i > 0) and (Abs(PrevPixelPos - APaintData.Ticks[i].PixelPos) - GetTextSize(APaintData.Ticks[i].TextSize) < FMinSpacing) then // Abs() to handle Reverse
+      // Compare center-to-center distance against the sum of both half-widths so
+      // adjacent labels of different widths (e.g. "-100" and "0") do not overlap.
+      if (HasPrev) and (Abs(PrevPixelPos - APaintData.Ticks[i].PixelPos) - ((PrevTextSize + CurTextSize + 1) div 2) < FMinSpacing) then // Abs() to handle Reverse
       begin
         // Label collision on this level; Don't go to next level
         MaxLevel := Level-1;
@@ -8150,6 +8163,8 @@ begin
       end;
 
       PrevPixelPos := APaintData.Ticks[i].PixelPos;
+      PrevTextSize := CurTextSize;
+      HasPrev := True;
     end;
 
     if (Done or Collision) then
