@@ -5104,6 +5104,7 @@ begin
   FButtonSpace := Value;
 
   InvalidatePaintInfo(TTrackBarPaintInfoState.ButtonTracks);
+  InvalidatePaintInfo(TTrackBarPaintInfoState.Ticks);
   Invalidate;
 end;
 
@@ -8498,6 +8499,7 @@ end;
 procedure TTrackBarTicksStyle.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
 var
   FirstButton, LastButton: TTrackBarButtonStyle;
+  ButtonSpace, HalfButtonSpace: integer;
 begin
   inherited;
 
@@ -8506,17 +8508,20 @@ begin
 
   FirstButton := TrackBar.FirstButton;
   LastButton := TrackBar.LastButton;
+  // Account for inter-button spacing (e.g. TRangeBar32.ButtonSpace) so ticks
+  // align with the midpoint between rangebar thumbs across the full range.
+  ButtonSpace := TrackBar.ButtonSpace;
+  HalfButtonSpace := ButtonSpace div 2;
 
   // Physical range
-  // TODO : We do not currently take ButtonSpace into account
   if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
   begin
     // TrackRect specifies top/left corner of pixel (i.e. bottom/right exclusive), while
     // TicksRect specifies center of pixel (i.e. bottom/right inclusive).
     Dec(PaintInfo.InnerTicksRect.Right);
 
-    Inc(PaintInfo.InnerTicksRect.Left, FirstButton.CenterOffsetX);
-    Inc(PaintInfo.InnerTicksRect.Right, LastButton.CenterOffsetX);
+    Inc(PaintInfo.InnerTicksRect.Left, FirstButton.CenterOffsetX + HalfButtonSpace);
+    Inc(PaintInfo.InnerTicksRect.Right, LastButton.CenterOffsetX - (ButtonSpace - HalfButtonSpace));
 
     if (Visible) then
     begin
@@ -8537,8 +8542,8 @@ begin
   begin
     Dec(PaintInfo.InnerTicksRect.Bottom);
 
-    Inc(PaintInfo.InnerTicksRect.Top, FirstButton.CenterOffsetX);
-    Inc(PaintInfo.InnerTicksRect.Bottom, LastButton.CenterOffsetX);
+    Inc(PaintInfo.InnerTicksRect.Top, FirstButton.CenterOffsetX + HalfButtonSpace);
+    Inc(PaintInfo.InnerTicksRect.Bottom, LastButton.CenterOffsetX - (ButtonSpace - HalfButtonSpace));
 
     if (Visible) then
     begin
