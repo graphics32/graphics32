@@ -2388,7 +2388,12 @@ var
 implementation
 
 uses
+{$ifdef FPC}
+  LCLType,
+  LCLIntf,
+{$else}
   Windows,
+{$endif}
   Math,
   SysUtils,
   StrUtils,
