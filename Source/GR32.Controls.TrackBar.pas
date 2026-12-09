@@ -7086,39 +7086,41 @@ end;
 
 procedure TTrackBarButtonStylePeepHole.PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarButtonPaintData);
 var
-  r: TRect;
-  HoleBuffer: TBitmap32;
+  OuterRect, HoleRect: TRect;
+  ColorFace: TColor32;
   ColorBottomRight: TColor32;
   ColorTopLeft: TColor32;
 begin
-  r := APaintData.BoundsRect;
+  OuterRect := APaintData.BoundsRect;
+  HoleRect := OuterRect;
 
-  GR32.InflateRect(r, -FMargin, -FMargin);
-  if (r.IsEmpty) then
+  GR32.InflateRect(HoleRect, -FMargin, -FMargin);
+  if (HoleRect.IsEmpty) then
   begin
     // Margin leaves no room for a peep hole; fall back to painting a solid button face
     inherited;
     exit;
   end;
 
-  HoleBuffer := TBitmap32.Create(r.Width, r.Height);
-  try
-    // Make a copy of the area in the hole under the button
-    BlockTransfer(HoleBuffer, 0, 0, HoleBuffer.BoundsRect, Buffer, r, dmOpaque, nil);
-
-    inherited;
-
-    // Restore the area to create the hole
-    BlockTransfer(Buffer, r.Left, r.Top, Buffer.BoundsRect, HoleBuffer, HoleBuffer.BoundsRect, dmOpaque, nil);
-  finally
-    HoleBuffer.Free;
+  // Fill the four rectangular strips around the hole directly instead of allocating
+  // a temporary TBitmap32 to save and restore the hole area.
+  if (FMargin > 0) then
+  begin
+    ColorFace := FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State);
+    // Top strip
+    Buffer.FillRectS(OuterRect.Left, OuterRect.Top, OuterRect.Right, HoleRect.Top, ColorFace);
+    // Bottom strip
+    Buffer.FillRectS(OuterRect.Left, HoleRect.Bottom, OuterRect.Right, OuterRect.Bottom, ColorFace);
+    // Left strip
+    Buffer.FillRectS(OuterRect.Left, HoleRect.Top, HoleRect.Left, HoleRect.Bottom, ColorFace);
+    // Right strip
+    Buffer.FillRectS(HoleRect.Right, HoleRect.Top, OuterRect.Right, HoleRect.Bottom, ColorFace);
   end;
-
 
   if (GetBorderColors(FInnerBorderStyle, ColorBottomRight, ColorTopLeft, APaintData.State)) then
   begin
-    GR32.InflateRect(r, 1, 1);
-    PaintBorder(Buffer, r, ColorTopLeft, ColorBottomRight); // Note: Colors are reversed on purpose
+    GR32.InflateRect(HoleRect, 1, 1);
+    PaintBorder(Buffer, HoleRect, ColorTopLeft, ColorBottomRight); // Note: Colors are reversed on purpose
   end;
 end;
 
