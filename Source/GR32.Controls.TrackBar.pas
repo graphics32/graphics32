@@ -1023,6 +1023,7 @@ type
     public
       constructor Create(ATrackBar: TCustomTrackBar32);
       procedure Assign(Source: TPersistent); override;
+      procedure ScaleForPPI(CurrentPPI, NewPPI: Integer);
     published
       property Left: Cardinal index 0 read GetPadding write SetPadding default 0;
       property Top: Cardinal index 1 read GetPadding write SetPadding default 0;
@@ -4061,6 +4062,11 @@ begin
   end;
 {$ifend}
 
+{$ifdef FPC}
+  // VCL scales TControl.Padding automatically, but under FPC we own a custom TPadding
+  FPadding.ScaleForPPI(Divider, Multiplier);
+{$endif}
+
   FToolTip.ScaleForPPI(Divider, Multiplier);
 
   for i := 0 to ButtonCount-1 do
@@ -4774,6 +4780,15 @@ end;
 function TCustomTrackBar32.TPadding.GetPadding(Index: Integer): Cardinal;
 begin
   Result := FValues[Index];
+end;
+
+procedure TCustomTrackBar32.TPadding.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+var
+  i: Integer;
+begin
+  for i := Low(FValues) to High(FValues) do
+    FValues[i] := MulDiv(FValues[i], NewPPI, CurrentPPI);
+  FTrackBar.AdjustBounds;
 end;
 
 procedure TCustomTrackBar32.TPadding.SetPadding(Index: Integer; Value: Cardinal);
