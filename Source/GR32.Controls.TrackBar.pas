@@ -2378,17 +2378,9 @@ const
 var
   Luminance: byte;
 begin
-{$IFNDEF RGBA_FORMAT}
-  Luminance :=
-    ((Color and $00FF0000 shr 16 * LuminanceMultR +
-      Color and $0000FF00 shr 8 * LuminanceMultG +
-      Color and $000000FF * LuminanceMultB) shr 8);
-{$ELSE RGBA_FORMAT}
-  Luminance :=
-    ((Color and $000000FF shr 16 * LuminanceMultR +
-      Color and $0000FF00 shr 8 * LuminanceMultG +
-      Color and $00FF0000 * LuminanceMultB) shr 8);
-{$ENDIF RGBA_FORMAT}
+  Luminance := ((TColor32Entry(Color).R * LuminanceMultR +
+                 TColor32Entry(Color).G * LuminanceMultG +
+                 TColor32Entry(Color).B * LuminanceMultB) shr 8);
   Result := (Color and $FF000000) or (Luminance shl 16) or (Luminance shl 8) or Luminance;
 end;
 
