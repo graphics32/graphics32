@@ -458,6 +458,7 @@ type
   end;
 
   TTrackBarTicksPaintData = record
+    Valid: boolean;
     ZeroIndex: integer;         // Tick index of position zero
     Ticks: TTrackBarTicks;
     LevelInfo: TArray<TTicksLevelInfo>;
@@ -1134,6 +1135,7 @@ type
     FMouseTrackingOffset: TPoint;
     FFontIsValid: boolean;
     FPaintInfo: TTrackBarPaintInfo;
+    FTicksPaintData: TTrackBarTicksPaintData;
 
   private type
     TScrollState = (None, Start, Scroll);
@@ -1257,6 +1259,7 @@ type
     procedure DoPositionChanged;
 
     function GetElementSize: TElementSize; virtual;
+    procedure InvalidateTicksPaintData;
     procedure InvalidatePaintInfo; overload;
     procedure InvalidatePaintInfo(PaintInfoState: TTrackBarPaintInfoState); overload; virtual;
     procedure UpdatePaintPaintInfo(PaintInfoState: TTrackBarPaintInfoState); overload; virtual;
@@ -3144,25 +3147,30 @@ begin
 end;
 
 procedure TCustomTrackBar32.PaintTicksAndLabels;
-var
-  PaintData: TTrackBarTicksPaintData;
 begin
   // Short-circuit if both ticks and labels are hidden
   if ((not Ticks.Visible) or (Ticks.Position = [])) and ((not Labels.Visible) or (Labels.Position = [])) then
     exit;
 
-  // Ticks and labels share the paintdata stucture.
-  // Labels.GetPaintData rely on the data from Ticks.GetPaintData.
-  PaintData := Default(TTrackBarTicksPaintData);
-
   UpdatePaintPaintInfo(TTrackBarPaintInfoState.Ticks);
-  Ticks.GetPaintData(FPaintInfo, PaintData);
-
   UpdatePaintPaintInfo(TTrackBarPaintInfoState.Labels);
-  Labels.GetPaintData(FPaintInfo, PaintData);
 
-  Ticks.Paint(Buffer, FPaintInfo, PaintData);
-  Labels.Paint(Buffer, FPaintInfo, PaintData);
+  // Cache tick/label paint data across frames so thumb dragging (which only
+  // invalidates ButtonRects) does not recompute NiceScale, Format, and TextExtent.
+  if (not FTicksPaintData.Valid) then
+  begin
+    // Ticks and labels share the paintdata stucture.
+    // Labels.GetPaintData rely on the data from Ticks.GetPaintData.
+    FTicksPaintData := Default(TTrackBarTicksPaintData);
+
+    Ticks.GetPaintData(FPaintInfo, FTicksPaintData);
+    Labels.GetPaintData(FPaintInfo, FTicksPaintData);
+
+    FTicksPaintData.Valid := True;
+  end;
+
+  Ticks.Paint(Buffer, FPaintInfo, FTicksPaintData);
+  Labels.Paint(Buffer, FPaintInfo, FTicksPaintData);
 end;
 
 procedure TCustomTrackBar32.PaintCaptions;
@@ -3318,15 +3326,25 @@ begin
   Include(APaintInfo.Valid, TTrackBarPaintInfoState.ButtonTracks);
 end;
 
+procedure TCustomTrackBar32.InvalidateTicksPaintData;
+begin
+  FTicksPaintData.Valid := False;
+end;
+
 procedure TCustomTrackBar32.InvalidatePaintInfo;
 begin
   FPaintInfo.Valid := [];
+  InvalidateTicksPaintData;
 end;
 
 procedure TCustomTrackBar32.InvalidatePaintInfo(PaintInfoState: TTrackBarPaintInfoState);
 var
   Element: TTrackBarElement;
 begin
+  if (PaintInfoState in [TTrackBarPaintInfoState.ElementSize, TTrackBarPaintInfoState.ClientRect,
+    TTrackBarPaintInfoState.Track, TTrackBarPaintInfoState.Ticks, TTrackBarPaintInfoState.Labels]) then
+    InvalidateTicksPaintData;
+
   if (not (PaintInfoState in FPaintInfo.Valid)) then
     exit;
 
@@ -3779,6 +3797,11 @@ end;
 
 procedure TCustomTrackBar32.ElementChanged(Sender: TObject);
 begin
+  // Any property change on ticks or labels (including non-dimensional ones
+  // like color, frequency, or levels) invalidates the cached ticks paint data.
+  if (Sender = FTicks) or (Sender = FLabels) then
+    InvalidateTicksPaintData;
+
   Invalidate;
 end;
 
@@ -4228,6 +4251,8 @@ begin
 
   FSmallChange := AValue;
   FLargeChange := Max(FSmallChange, FLargeChange);
+  // TTrackBarTicksStyleAdvanced derives its tick interval from SmallChange
+  InvalidateTicksPaintData;
 end;
 
 procedure TCustomTrackBar32.SetLargeChange(AValue: integer);
