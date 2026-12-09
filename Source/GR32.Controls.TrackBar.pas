@@ -7134,10 +7134,7 @@ var
 begin
   r := APaintData.BoundsRect;
 
-  Margin := -FMargin;
-  if (Trackbar.IsScaled) then
-    Margin := Trackbar.ScaleValue(Margin);
-
+  Margin := -FMargin; // Note: Already scaled by ScaleForPPI
   GR32.InflateRect(r, Margin, Margin);
 
   // Size = Arrow.Height/2 = Arrow.Width
@@ -8947,11 +8944,8 @@ end;
 procedure TTrackBarTicksStyleAdvanced.ScaleForPPI(CurrentPPI, NewPPI: Integer);
 begin
   inherited;
-
   SetTickSize(0, MulDiv(FSize[0], NewPPI, CurrentPPI));
   SetTickSize(1, MulDiv(FSize[1], NewPPI, CurrentPPI));
-  Margin := MulDiv(FMargin, NewPPI, CurrentPPI);
-  MinSpacing := MulDiv(MinSpacing, NewPPI, CurrentPPI);
 end;
 
 procedure TTrackBarTicksStyleAdvanced.SetColor(Index: integer; const Value: TColor32);
