@@ -1421,10 +1421,15 @@ type
     property Color;
     property ParentFont;
     property Font;
-    property OnClick;
     property Padding;
     property Align;
+    property Anchors;
     property AutoSize;
+    property Constraints;
+    property Hint;
+    property ParentShowHint;
+    property ShowHint;
+    property PopupMenu;
     property TabStop default True;
     property TabOrder;
 
@@ -1452,6 +1457,14 @@ type
 
     property OnChanging;
     property OnChange;
+    property OnClick;
+    property OnContextPopup;
+    property OnDblClick;
+    property OnKeyPress;
+    property OnKeyUp;
+    property OnMouseWheel;
+    property OnMouseWheelDown;
+    property OnMouseWheelUp;
 
 {$ifndef DESIGN_SUBPROPERTY_EVENTS}
     property ButtonEvents: TNotifyEvent read FDummyEvent;
@@ -1514,10 +1527,15 @@ type
     property Color;
     property Font;
     property ParentFont;
-    property OnClick;
     property Padding;
     property Align;
+    property Anchors;
     property AutoSize;
+    property Constraints;
+    property Hint;
+    property ParentShowHint;
+    property ShowHint;
+    property PopupMenu;
     property TabStop default True;
     property TabOrder;
 
@@ -1550,6 +1568,14 @@ type
 
     property OnChanging;
     property OnChange;
+    property OnClick;
+    property OnContextPopup;
+    property OnDblClick;
+    property OnKeyPress;
+    property OnKeyUp;
+    property OnMouseWheel;
+    property OnMouseWheelDown;
+    property OnMouseWheelUp;
 
 {$ifndef DESIGN_SUBPROPERTY_EVENTS}
     property ButtonLowEvents: TNotifyEvent read FDummyEvent;
