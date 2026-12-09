@@ -5992,21 +5992,29 @@ begin
 end;
 
 procedure TCustomTrackBarButtonStyleSimple.SetHeight(const Value: integer);
+var
+  NewValue: integer;
 begin
-  if (FHeight = Value) then
+  // Clamp to at least 1 pixel to avoid inverted button rectangles
+  NewValue := Max(1, Value);
+  if (FHeight = NewValue) then
     exit;
 
-  FHeight := Value;
+  FHeight := NewValue;
 
   Changed(True);
 end;
 
 procedure TCustomTrackBarButtonStyleSimple.SetWidth(const Value: integer);
+var
+  NewValue: integer;
 begin
-  if (FWidth = Value) then
+  // Clamp to at least 1 pixel to avoid inverted button rectangles
+  NewValue := Max(1, Value);
+  if (FWidth = NewValue) then
     exit;
 
-  FWidth := Value;
+  FWidth := NewValue;
 
   Changed(True);
 end;
