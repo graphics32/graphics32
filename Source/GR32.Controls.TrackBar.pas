@@ -998,7 +998,12 @@ type
 //      Tooltip window
 //
 //------------------------------------------------------------------------------
-  TTrackBarToolTipWindow = class(THintWindow);
+  TTrackBarToolTipWindow = class(THintWindow)
+{$if (not defined(FPC))}
+  private
+    procedure WMActivateApp(var Message: TWMActivateApp); message WM_ACTIVATEAPP;
+{$ifend}
+  end;
 
 
 //------------------------------------------------------------------------------
@@ -3203,8 +3208,10 @@ end;
 
 procedure TCustomTrackBar32.CancelTracking;
 begin
-  // Reset hit-test state, stop auto-scroll timer, hide tooltip, and end tracking
+  // Reset hit-test state, release mouse capture, stop auto-scroll timer, hide tooltip, and end tracking
   FHitTest := Default(TTrackBarHitTest);
+  if (MouseCapture) then
+    MouseCapture := False;
   StopScroll;
   HideToolTip;
   EndTracking;
@@ -3679,7 +3686,10 @@ begin
   case FHitTest.Element of
     TTrackBarHitTestElement.Button:
       begin
-        if (ssLeft in FHitTest.Shift) then
+        // Only drag and display the tooltip while actively tracking; otherwise a
+        // stray WM_MOUSEMOVE with ssLeft still down after CancelTracking (e.g.
+        // during Alt+Tab) would immediately re-show the tooltip.
+        if (FTracking) and (ssLeft in FHitTest.Shift) then
         begin
           // Move with mouse button down = Move button position
           Position := ClientToPosition(FHitTest.Button.Index, FHitTest.MousePos);
@@ -4712,12 +4722,27 @@ end;
 
 procedure TCustomTrackBar32.HideToolTip;
 begin
-  if (FToolTipWindow <> nil) and (FToolTipWindow.Visible) then
+  if (FToolTipWindow <> nil) and (FToolTipWindow.Visible or FToolTipWindow.HandleAllocated) then
   begin
     FToolTipWindow.Visible := False;
     FToolTipWindow.ReleaseHandle;
   end;
 end;
+
+{$if (not defined(FPC))}
+procedure TTrackBarToolTipWindow.WMActivateApp(var Message: TWMActivateApp);
+begin
+  inherited;
+
+  // Hide the top-most tooltip window when the application is deactivated
+  // (e.g. Alt+Tab while dragging a trackbar button).
+  if (not Message.Active) and (Visible or HandleAllocated) then
+  begin
+    Visible := False;
+    ReleaseHandle;
+  end;
+end;
+{$ifend}
 
 {$if defined(USE_WM_SETCURSOR)}
 procedure TCustomTrackBar32.WMSetCursor(var Msg: TWMSetCursor);
