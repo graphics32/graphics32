@@ -1537,8 +1537,8 @@ type
     property ValueMin;
     property ValueMax;
 
-    property PositionLow: integer index 0 read GetPosition write SetPosition;
-    property PositionHigh: integer index 1 read GetPosition write SetPosition;
+    property PositionLow: integer index 0 read GetPosition write SetPosition default 25;
+    property PositionHigh: integer index 1 read GetPosition write SetPosition default 75;
     property ValueLow: Double index 0 read GetValue write SetValue stored False;
     property ValueHigh: Double index 1 read GetValue write SetValue stored False;
 
@@ -1959,8 +1959,8 @@ type
     property BorderStyle;
     property FocusRect;
     property Orientation;
-    property CenterOffsetX: integer read GetCenterOffsetX write SetCenterOffsetX;
-    property CenterOffsetY: integer read GetCenterOffsetY write SetCenterOffsetY;
+    property CenterOffsetX: integer read GetCenterOffsetX write SetCenterOffsetX default 0;
+    property CenterOffsetY: integer read GetCenterOffsetY write SetCenterOffsetY default 0;
     property Bitmap: TBitmap32 read GetBitmap write SetBitmap stored IsBitmapStored;
     property DrawMode: TButtonStyleBitmapDrawMode read FDrawMode write SetDrawMode default TButtonStyleBitmapDrawMode.Center;
     property Transparent: boolean read FTransparent write SetTransparent default False;
@@ -2188,7 +2188,7 @@ type
     property Width default DefaultWidth;
     property Height default DefaultHeight;
     property Color: TColor32 read FColor write SetColor default clDodgerBlue32;
-    property Direction: TArrowDirection read FDirection write SetDirection;
+    property Direction: TArrowDirection read FDirection write SetDirection default TArrowDirection.UpLeft;
   end;
 
 
@@ -2241,7 +2241,7 @@ type
     property Height default DefaultHeight;
     property Margin: integer read FMargin write SetMargin default DefaultMargin;
     property Color: TColor32 read FColor write SetColor default clBlack32;
-    property Direction: TArrowDirection read FDirection write SetDirection;
+    property Direction: TArrowDirection read FDirection write SetDirection default TArrowDirection.UpLeft;
   end;
 
 
@@ -2284,7 +2284,7 @@ type
   published
     property Width default DefaultWidth;
     property Height default DefaultHeight;
-    property RangeThumb: TRangeThumb read FRangeThumb write SetRangeThumb;
+    property RangeThumb: TRangeThumb read FRangeThumb write SetRangeThumb default TRangeThumb.Lower;
   end;
 
 
