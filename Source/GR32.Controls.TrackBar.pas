@@ -1023,6 +1023,7 @@ type
     public
       constructor Create(ATrackBar: TCustomTrackBar32);
       procedure Assign(Source: TPersistent); override;
+      procedure ScaleForPPI(CurrentPPI, NewPPI: Integer);
     published
       property Left: Cardinal index 0 read GetPadding write SetPadding default 0;
       property Top: Cardinal index 1 read GetPadding write SetPadding default 0;
@@ -1118,6 +1119,7 @@ type
     FReverse: boolean;
 {$ifdef FPC}
     FPadding: TPadding;
+    FAutoAdjustingLayout: boolean;
 {$endif}
     FOnChanging: TNotifyEvent;
     FOnChange: TNotifyEvent;
@@ -2388,7 +2390,12 @@ var
 implementation
 
 uses
+{$ifdef FPC}
+  LCLType,
+  LCLIntf,
+{$else}
   Windows,
+{$endif}
   Math,
   SysUtils,
   StrUtils,
@@ -4027,7 +4034,7 @@ begin
   Result := (ScaleFactor <> 1);
 {$else}
   ParentForm := GetParentForm(Self, False);
-  Result := (ParentForm.PixelsPerInch <> ParentForm.DesignTimePPI);
+  Result := (ParentForm <> nil) and (ParentForm.PixelsPerInch <> ParentForm.DesignTimePPI);
 {$endif}
 end;
 
@@ -4054,6 +4061,11 @@ begin
       Font.Height := MulDiv(Font.Height, Multiplier, Divider);
   end;
 {$ifend}
+
+{$ifdef FPC}
+  // VCL scales TControl.Padding automatically, but under FPC we own a custom TPadding
+  FPadding.ScaleForPPI(Divider, Multiplier);
+{$endif}
 
   FToolTip.ScaleForPPI(Divider, Multiplier);
 
@@ -4092,7 +4104,10 @@ end;
 procedure TCustomTrackBar32.ChangeScale(Multiplier, Divider: Integer);
 begin
   inherited;
-  DoChangeScale(Multiplier, Divider);
+
+  // Skip if already scaling inside AutoAdjustLayout to prevent double-scaling on LCL
+  if (not FAutoAdjustingLayout) and (Multiplier <> Divider) and (Divider <> 0) then
+    DoChangeScale(Multiplier, Divider);
 end;
 
 procedure TCustomTrackBar32.ShouldAutoAdjust(var AWidth, AHeight: Boolean);
@@ -4103,8 +4118,17 @@ end;
 
 procedure TCustomTrackBar32.AutoAdjustLayout(AMode: TLayoutAdjustmentPolicy; const AFromPPI, AToPPI, AOldFormWidth, ANewFormWidth: Integer);
 begin
-  inherited;
-  DoChangeScale(AToPPI, AFromPPI);
+  // Guard against LCL calling ChangeScale inside inherited AutoAdjustLayout
+  FAutoAdjustingLayout := True;
+  try
+    inherited;
+  finally
+    FAutoAdjustingLayout := False;
+  end;
+
+  if (AMode in [lapAutoAdjustForDPI, lapAutoAdjustWithoutHorizontalScrolling]) and
+     (AFromPPI <> AToPPI) and (AFromPPI > 0) then
+    DoChangeScale(AToPPI, AFromPPI);
 end;
 {$endif FPC}
 
@@ -4756,6 +4780,15 @@ end;
 function TCustomTrackBar32.TPadding.GetPadding(Index: Integer): Cardinal;
 begin
   Result := FValues[Index];
+end;
+
+procedure TCustomTrackBar32.TPadding.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+var
+  i: Integer;
+begin
+  for i := Low(FValues) to High(FValues) do
+    FValues[i] := MulDiv(FValues[i], NewPPI, CurrentPPI);
+  FTrackBar.AdjustBounds;
 end;
 
 procedure TCustomTrackBar32.TPadding.SetPadding(Index: Integer; Value: Cardinal);
