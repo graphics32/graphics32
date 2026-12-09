@@ -2889,6 +2889,9 @@ begin
   if (FActiveButton = -1) then
     exit;
 
+  if (not Buttons[FActiveButton].Enabled) then
+    exit;
+
   if (ssShift in Shift) then
     Delta := LargeChange
   else
@@ -3358,6 +3361,9 @@ begin
   inherited; // Give event handler a chance first
 
   if (FActiveButton = -1) then
+    exit;
+
+  if (not Buttons[FActiveButton].Enabled) then
     exit;
 
   if (ssShift in Shift) then
