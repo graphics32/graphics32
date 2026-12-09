@@ -2411,9 +2411,7 @@ uses
   GR32_Resamplers,
   GR32_Polygons,
   GR32_VectorUtils,
-  GR32_Blend,
-  GR32_Paths,
-  GR32_Brushes;
+  GR32_Blend;
 
 const
   ScrollDelayStart = 400;
@@ -6853,12 +6851,10 @@ end;
 function TTrackBarButtonStyleRound.DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarButtonPaintData): boolean;
 var
   r: TRect;
-  Canvas: TCanvas32;
-  StrokeBrush: TStrokeBrush;
-  FillBrush: TSolidBrush;
   InnerRadius, OuterRadius: Single;
   Center: TFloatPoint;
-  Color: TColor32;
+  OuterCircle: TArrayOfFloatPoint;
+  FillColor, BorderColor, Color: TColor32;
 begin
   Result := inherited;
 
@@ -6870,51 +6866,34 @@ begin
   if (r.IsEmpty) then
     exit;
 
-  Canvas := TCanvas32.Create(Buffer);
-  try
+  FillColor := Trackbar.GetItemColor(TTrackBarColor.Button, APaintData.State);
+  BorderColor := Trackbar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, APaintData.State);
 
-    FillBrush := TSolidBrush.Create(Canvas.Brushes);
-    FillBrush.FillColor := Trackbar.GetItemColor(TTrackBarColor.Button, APaintData.State);
+  Center := GR32.FloatPoint((r.Left + r.Right) * 0.5, (r.Top + r.Bottom) * 0.5);
+  OuterRadius := (Size - FBorderWidth) * 0.5 - 0.5; // 0.5 for AA
+  InnerRadius := OuterRadius - FInnerMargin;
 
-    StrokeBrush := TStrokeBrush.Create(Canvas.Brushes);
-    StrokeBrush.StrokeWidth := FBorderWidth;
-    StrokeBrush.FillColor := Trackbar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, APaintData.State);
-    StrokeBrush.Visible := False;
+  if (OuterRadius > 0) and ((FInnerMargin > 0) or (FBorderWidth > 0)) then
+  begin
+    OuterCircle := Circle(Center, OuterRadius);
 
-    Center := GR32.FloatPoint((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
-    OuterRadius := (Size - FBorderWidth) / 2 - 0.5; // 0.5 for AA
-    InnerRadius := OuterRadius - FInnerMargin;
-
-    // First: Paint the outer filled circle and the border
-    if (FInnerMargin > 0) or (FBorderWidth > 0) then
+    // First: Paint the outer filled circle and (if non-overlapping) the border
+    if (FInnerMargin > 0) then
     begin
-      FillBrush.Visible := (FInnerMargin > 0);
-      StrokeBrush.Visible := (FBorderWidth > 0);
-
-      Canvas.Circle(Center, OuterRadius);
+      PolygonFS(Buffer, OuterCircle, FillColor);
+      if (FBorderWidth > 0) then
+        PolylineFS(Buffer, OuterCircle, BorderColor, True, FBorderWidth);
     end;
-
-    // The inner filled circle
-    Color := GetFillColor(APaintData);
-    if (Color <> clNone32) and (InnerRadius > 0) then
-    begin
-      FillBrush.FillColor := Color;
-      FillBrush.Visible := True;
-      StrokeBrush.Visible := False;
-      Canvas.Circle(Center, InnerRadius);
-    end;
-
-    // Last: Paint the outer border in case it overlaps the inner circle
-    if (FBorderWidth > 0) and (FInnerMargin = 0) then
-    begin
-      FillBrush.Visible := False;
-      StrokeBrush.Visible := True;
-      Canvas.Circle(Center, OuterRadius);
-    end;
-
-  finally
-    Canvas.Free;
   end;
+
+  // The inner filled circle
+  Color := GetFillColor(APaintData);
+  if (Color <> clNone32) and (InnerRadius > 0) then
+    PolygonFS(Buffer, Circle(Center, InnerRadius), Color);
+
+  // Last: Paint the outer border in case it overlaps the inner circle
+  if (OuterRadius > 0) and (FBorderWidth > 0) and (FInnerMargin = 0) then
+    PolylineFS(Buffer, OuterCircle, BorderColor, True, FBorderWidth);
 
   Result := True;
 end;
@@ -7178,8 +7157,7 @@ end;
 function TTrackBarButtonStyleTriangle.DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarButtonPaintData): boolean;
 var
   r: TRect;
-  Canvas: TCanvas32;
-  FillBrush: TSolidBrush;
+  FillColor: TColor32;
   Triangle: TArrayOfFloatPoint;
 begin
   Result := inherited;
@@ -7246,21 +7224,13 @@ begin
 
   end;
 
-  Canvas := TCanvas32.Create(Buffer);
-  try
+  if (TTrackBarItemState.Disabled in APaintData.State) then
+    FillColor := Desaturate(FColor)
+  else
+    FillColor := FColor;
 
-    FillBrush := TSolidBrush.Create(Canvas.Brushes);
-
-    if (TTrackBarItemState.Disabled in APaintData.State) then
-      FillBrush.FillColor := Desaturate(FColor)
-    else
-      FillBrush.FillColor := FColor;
-
-    Canvas.Polygon(Triangle);
-
-  finally
-    Canvas.Free;
-  end;
+  // Render directly with PolygonFS to avoid per-frame TCanvas32/brush allocations
+  PolygonFS(Buffer, Triangle, FillColor);
 
   Result := True;
 end;
@@ -7488,8 +7458,7 @@ var
   Size: Single;
   x, y: Single;
   ColorArrow: TColor32;
-  Canvas: TCanvas32;
-  FillBrush: TSolidBrush;
+  Arrow: TArrayOfFloatPoint;
 begin
   r := APaintData.BoundsRect;
 
@@ -7522,72 +7491,72 @@ begin
       y := y - 0.5;
   end;
 
-  Canvas := TCanvas32.Create(Buffer);
-  try
-    ColorArrow := FColor;
-    if (TTrackBarItemState.Disabled in APaintData.State) then
-      ColorArrow := Desaturate(ColorArrow);
+  ColorArrow := FColor;
+  if (TTrackBarItemState.Disabled in APaintData.State) then
+    ColorArrow := Desaturate(ColorArrow);
 
-    FillBrush := TSolidBrush.Create(Canvas.Brushes);
-    FillBrush.FillColor := ColorArrow;
+  if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+  begin
+    // Note: Only reverse direction if arrow points along track
 
-    if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+    if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation = TrackBar.Orientation)) then
     begin
-      // Note: Only reverse direction if arrow points along track
-
-      if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation = TrackBar.Orientation)) then
-      begin
-        (*
-          +
-          |\
-          |/
-          +
-        *)
-        Canvas.MoveTo(x, y);
-        Canvas.LineTo(x, y + 2*Size);
-        Canvas.LineTo(x + Size, y + Size);
-      end else
-      begin
-        (*
-           +
-          /|
-          \|
-           +
-        *)
-        Canvas.MoveTo(x + Size, y);
-        Canvas.LineTo(x + Size, y + 2*Size);
-        Canvas.LineTo(x, y + Size);
-      end;
+      (*
+        +
+        |\
+        |/
+        +
+      *)
+      Arrow := BuildPolygonF([
+        x, y,
+        x, y + 2*Size,
+        x + Size, y + Size
+      ]);
     end else
     begin
-      // Note: Only reverse direction if arrow points along track
-
-      if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation = TrackBar.Orientation)) then
-      begin
-        (*
-          +--+
-           \/
-        *)
-        Canvas.MoveTo(x, y);
-        Canvas.LineTo(x + 2*Size, y);
-        Canvas.LineTo(x + Size, y + Size);
-      end else
-      begin
-        (*
-           /\
-          +--+
-        *)
-        Canvas.MoveTo(x, y + Size);
-        Canvas.LineTo(x + 2*Size, y + Size);
-        Canvas.LineTo(x + Size, y);
-      end;
+      (*
+         +
+        /|
+        \|
+         +
+      *)
+      Arrow := BuildPolygonF([
+        x + Size, y,
+        x + Size, y + 2*Size,
+        x, y + Size
+      ]);
     end;
+  end else
+  begin
+    // Note: Only reverse direction if arrow points along track
 
-    Canvas.EndPath(True);
-
-  finally
-    Canvas.Free;
+    if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation = TrackBar.Orientation)) then
+    begin
+      (*
+        +--+
+         \/
+      *)
+      Arrow := BuildPolygonF([
+        x, y,
+        x + 2*Size, y,
+        x + Size, y + Size
+      ]);
+    end else
+    begin
+      (*
+         /\
+        +--+
+      *)
+      Arrow := BuildPolygonF([
+        x, y + Size,
+        x + 2*Size, y + Size,
+        x + Size, y
+      ]);
+    end;
   end;
+
+  // Render directly with PolygonFS to avoid per-frame TCanvas32/brush allocations
+  PolygonFS(Buffer, Arrow, ColorArrow);
 end;
 
 procedure TTrackBarButtonStyleArrow.ScaleForPPI(CurrentPPI, NewPPI: Integer);
@@ -7670,8 +7639,7 @@ var
   r: TRect;
   HalfSize: Single;
   ColorArrow: TColor32;
-  Canvas: TCanvas32;
-  FillBrush: TSolidBrush;
+  PointerPoly: TArrayOfFloatPoint;
 begin
   r := APaintData.BoundsRect;
 
@@ -7683,76 +7651,76 @@ begin
     HalfSize := r.Height / 2;
   end;
 
-  Canvas := TCanvas32.Create(Buffer);
-  try
-    ColorArrow := FColor;
-    if (TTrackBarItemState.Disabled in APaintData.State) then
-      ColorArrow := Desaturate(ColorArrow);
+  ColorArrow := FColor;
+  if (TTrackBarItemState.Disabled in APaintData.State) then
+    ColorArrow := Desaturate(ColorArrow);
 
-    FillBrush := TSolidBrush.Create(Canvas.Brushes);
-    FillBrush.FillColor := ColorArrow;
+  if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+  begin
+    // Note: Only reverse direction if arrow points along track
 
-    if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+    if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation <> TrackBar.Orientation)) then
     begin
-      // Note: Only reverse direction if arrow points along track
-
-      if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation <> TrackBar.Orientation)) then
-      begin
-        (*
-          ||
-          \/
-        *)
-        Canvas.MoveTo(r.Left, r.Top);
-        Canvas.LineTo(r.Left, r.Bottom - HalfSize);
-        Canvas.LineTo(r.Left + HalfSize, r.Bottom);
-        Canvas.LineTo(r.Right, r.Bottom - HalfSize);
-        Canvas.LineTo(r.Right, r.Top);
-      end else
-      begin
-        (*
-          /\
-          ||
-        *)
-        Canvas.MoveTo(r.Left, r.Bottom);
-        Canvas.LineTo(r.Left, r.Top + HalfSize);
-        Canvas.LineTo(r.Left + HalfSize, r.Top);
-        Canvas.LineTo(r.Right, r.Top + HalfSize);
-        Canvas.LineTo(r.Right, r.Bottom);
-      end;
+      (*
+        ||
+        \/
+      *)
+      PointerPoly := BuildPolygonF([
+        r.Left, r.Top,
+        r.Left, r.Bottom - HalfSize,
+        r.Left + HalfSize, r.Bottom,
+        r.Right, r.Bottom - HalfSize,
+        r.Right, r.Top
+      ]);
     end else
     begin
-      // Note: Only reverse direction if arrow points along track
-
-      if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation <> TrackBar.Orientation)) then
-      begin
-        (*
-          ---\
-          ---/
-        *)
-        Canvas.MoveTo(r.Left, r.Top);
-        Canvas.LineTo(r.Right - HalfSize, r.Top);
-        Canvas.LineTo(r.Right, r.Top + HalfSize);
-        Canvas.LineTo(r.Right - HalfSize, r.Bottom);
-        Canvas.LineTo(r.Left, r.Bottom);
-      end else
-      begin
-        (*
-          /---
-          \---
-        *)
-        Canvas.MoveTo(r.Right, r.Top);
-        Canvas.LineTo(r.Left + HalfSize, r.Top);
-        Canvas.LineTo(r.Left, r.Top + HalfSize);
-        Canvas.LineTo(r.Left + HalfSize, r.Bottom);
-        Canvas.LineTo(r.Right, r.Bottom);
-      end;
+      (*
+        /\
+        ||
+      *)
+      PointerPoly := BuildPolygonF([
+        r.Left, r.Bottom,
+        r.Left, r.Top + HalfSize,
+        r.Left + HalfSize, r.Top,
+        r.Right, r.Top + HalfSize,
+        r.Right, r.Bottom
+      ]);
     end;
+  end else
+  begin
+    // Note: Only reverse direction if arrow points along track
 
-    Canvas.EndPath(True);
-
-  finally
-    Canvas.Free;
+    if (FDirection = TArrowDirection.DownRight) xor (Trackbar.Reverse and (ActualOrientation <> TrackBar.Orientation)) then
+    begin
+      (*
+        ---\
+        ---/
+      *)
+      PointerPoly := BuildPolygonF([
+        r.Left, r.Top,
+        r.Right - HalfSize, r.Top,
+        r.Right, r.Top + HalfSize,
+        r.Right - HalfSize, r.Bottom,
+        r.Left, r.Bottom
+      ]);
+    end else
+    begin
+      (*
+        /---
+        \---
+      *)
+      PointerPoly := BuildPolygonF([
+        r.Right, r.Top,
+        r.Left + HalfSize, r.Top,
+        r.Left, r.Top + HalfSize,
+        r.Left + HalfSize, r.Bottom,
+        r.Right, r.Bottom
+      ]);
+    end;
   end;
+
+  // Render directly with PolygonFS to avoid per-frame TCanvas32/brush allocations
+  PolygonFS(Buffer, PointerPoly, ColorArrow);
 end;
 
 
@@ -7834,8 +7802,7 @@ var
   Size: Single;
   MinSize, MaxSize: Single;
   ColorArrow: TColor32;
-  Canvas: TCanvas32;
-  FillBrush: TSolidBrush;
+  ThumbPoly: TArrayOfFloatPoint;
 begin
   r := APaintData.BoundsRect;
 
@@ -7844,79 +7811,79 @@ begin
   else
     Size := r.Height;
 
-  Canvas := TCanvas32.Create(Buffer);
-  try
-    ColorArrow := FColor;
-    if (TTrackBarItemState.Disabled in APaintData.State) then
-      ColorArrow := Desaturate(ColorArrow);
+  ColorArrow := FColor;
+  if (TTrackBarItemState.Disabled in APaintData.State) then
+    ColorArrow := Desaturate(ColorArrow);
 
-    FillBrush := TSolidBrush.Create(Canvas.Brushes);
-    FillBrush.FillColor := ColorArrow;
+  MinSize := 0;
+  MaxSize := 0;
+  if (FRangeThumb = TRangeThumb.Lower) xor (Trackbar.Reverse) then
+    MinSize := Size
+  else
+    MaxSize := Size;
 
-    MinSize := 0;
-    MaxSize := 0;
-    if (FRangeThumb = TRangeThumb.Lower) xor (Trackbar.Reverse) then
-      MinSize := Size
-    else
-      MaxSize := Size;
-
-    if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+  if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+  begin
+    if (FDirection = TArrowDirection.DownRight) then
     begin
-      if (FDirection = TArrowDirection.DownRight) then
-      begin
-        (*
-          | |  | |
-          \ |  | /
-           \|  |/
-        *)
-        Canvas.MoveTo(r.Left, r.Top);
-        Canvas.LineTo(r.Left, r.Bottom - MinSize);
-        Canvas.LineTo(r.Right, r.Bottom - MaxSize);
-        Canvas.LineTo(r.Right, r.Top);
-      end else
-      begin
-        (*
-           /|  |\
-          / |  | \
-          | |  | |
-        *)
-        Canvas.MoveTo(r.Right, r.Bottom);
-        Canvas.LineTo(r.Right, r.Top + MaxSize);
-        Canvas.LineTo(r.Left, r.Top + MinSize);
-        Canvas.LineTo(r.Left, r.Bottom);
-      end;
+      (*
+        | |  | |
+        \ |  | /
+         \|  |/
+      *)
+      ThumbPoly := BuildPolygonF([
+        r.Left, r.Top,
+        r.Left, r.Bottom - MinSize,
+        r.Right, r.Bottom - MaxSize,
+        r.Right, r.Top
+      ]);
     end else
     begin
-      if (FDirection = TArrowDirection.DownRight) then
-      begin
-        (*
-          ---+       +---
-              \     /
-          -----+   +-----
-        *)
-        Canvas.MoveTo(r.Left, r.Top);
-        Canvas.LineTo(r.Right - MinSize, r.Top);
-        Canvas.LineTo(r.Right - MaxSize, r.Bottom);
-        Canvas.LineTo(r.Left, r.Bottom);
-      end else
-      begin
-        (*
-           +---   ---+
-          /           \
-         +-----   -----+
-        *)
-        Canvas.MoveTo(r.Right, r.Top);
-        Canvas.LineTo(r.Left + MinSize, r.Top);
-        Canvas.LineTo(r.Left + MaxSize, r.Bottom);
-        Canvas.LineTo(r.Right, r.Bottom);
-      end;
+      (*
+         /|  |\
+        / |  | \
+        | |  | |
+      *)
+      ThumbPoly := BuildPolygonF([
+        r.Right, r.Bottom,
+        r.Right, r.Top + MaxSize,
+        r.Left, r.Top + MinSize,
+        r.Left, r.Bottom
+      ]);
     end;
-
-    Canvas.EndPath(True);
-
-  finally
-    Canvas.Free;
+  end else
+  begin
+    if (FDirection = TArrowDirection.DownRight) then
+    begin
+      (*
+        ---+       +---
+            \     /
+        -----+   +-----
+      *)
+      ThumbPoly := BuildPolygonF([
+        r.Left, r.Top,
+        r.Right - MinSize, r.Top,
+        r.Right - MaxSize, r.Bottom,
+        r.Left, r.Bottom
+      ]);
+    end else
+    begin
+      (*
+         +---   ---+
+        /           \
+       +-----   -----+
+      *)
+      ThumbPoly := BuildPolygonF([
+        r.Right, r.Top,
+        r.Left + MinSize, r.Top,
+        r.Left + MaxSize, r.Bottom,
+        r.Right, r.Bottom
+      ]);
+    end;
   end;
+
+  // Render directly with PolygonFS to avoid per-frame TCanvas32/brush allocations
+  PolygonFS(Buffer, ThumbPoly, ColorArrow);
 end;
 
 
