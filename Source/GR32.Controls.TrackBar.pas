@@ -7896,14 +7896,14 @@ procedure TCustomTrackBarLabels.PaintLabels(Buffer: TBitmap32; const APaintInfo:
         begin
           r.Bottom := APaintInfo.LabelsRect.Top;
           r.Top := r.Bottom - APaintData.Ticks[Index].TextSize.cy;
-          Buffer.Textout(r, TA_BASELINE, APaintData.Ticks[Index].Text);
+          Buffer.Textout(r, DT_SINGLELINE or DT_NOPREFIX or DT_CENTER or DT_VCENTER, APaintData.Ticks[Index].Text);
         end;
 
         if (TTrackBarPosition.BottomRight in FPosition) then
         begin
           r.Top := APaintInfo.LabelsRect.Bottom;
           r.Bottom := r.Top + APaintData.Ticks[Index].TextSize.cy;
-          Buffer.Textout(r, TA_BASELINE, APaintData.Ticks[Index].Text);
+          Buffer.Textout(r, DT_SINGLELINE or DT_NOPREFIX or DT_CENTER or DT_VCENTER, APaintData.Ticks[Index].Text);
         end;
       end;
     end else
@@ -7922,14 +7922,14 @@ procedure TCustomTrackBarLabels.PaintLabels(Buffer: TBitmap32; const APaintInfo:
         begin
           r.Right := APaintInfo.LabelsRect.Left;
           r.Left := r.Right - APaintData.Ticks[Index].TextSize.cx;
-          Buffer.Textout(r, TA_BASELINE, APaintData.Ticks[Index].Text);
+          Buffer.Textout(r, DT_SINGLELINE or DT_NOPREFIX or DT_CENTER or DT_VCENTER, APaintData.Ticks[Index].Text);
         end;
 
         if (TTrackBarPosition.BottomRight in FPosition) then
         begin
           r.Left := APaintInfo.LabelsRect.Right;
           r.Right := r.Left + APaintData.Ticks[Index].TextSize.cx;
-          Buffer.Textout(r, TA_BASELINE, APaintData.Ticks[Index].Text);
+          Buffer.Textout(r, DT_SINGLELINE or DT_NOPREFIX or DT_CENTER or DT_VCENTER, APaintData.Ticks[Index].Text);
         end;
       end;
     end;
