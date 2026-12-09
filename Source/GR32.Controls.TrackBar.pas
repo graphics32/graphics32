@@ -2904,8 +2904,13 @@ begin
   if (Orientation = TTrackBarOrientation.Vertical) xor (Reverse) then
     Delta := -Delta;
 
-  // WheelDelta is expressed as 120 per step
-  Steps := Abs(WheelDelta div 120);
+  // WheelDelta is normall expressed as 120 per step, but can be lower
+  // on high-precision devices.
+  Steps := Max(1, Abs(WheelDelta) div 120);
+
+  // TODO : Iterating fires the OnChanging/OnChange event once per iteration.
+  // I think this is by design, but I can't remember anymore...
+  // Positions[FActiveButton] := Positions[FActiveButton] + Delta * Steps
 
   while (Steps > 0) do
   begin
@@ -2917,6 +2922,8 @@ begin
 
     Dec(Steps);
   end;
+
+  Result := True;
 end;
 
 procedure TCustomTrackBar32.InvalidateFont;
