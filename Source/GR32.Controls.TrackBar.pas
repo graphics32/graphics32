@@ -307,9 +307,13 @@ type
 
     // For DisplayFormat=Custom, Value, or Position, the FormatString value is transformed
     // into a display text using the Format function.
-    // For elements where only one value apply (e.g. a trackbar), only that value
-    // is supplied. For elements where a range of values apply (e.g. a rangebar)
-    // both the low and high values are supplied.
+    //
+    // For Labels (per tick) and ToolTip (active button), only a single position/value
+    // pair is supplied:
+    //   0: Position
+    //   1: Value
+    //
+    // For Captions, the full set of current and min/max values is supplied:
     //
     // Index  | TrackBar      | RangeBar
     // -------+---------------+-------------------------------------
