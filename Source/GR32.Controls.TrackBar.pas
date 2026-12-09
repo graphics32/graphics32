@@ -2620,15 +2620,17 @@ end;
 
 destructor TCustomTrackBar32.Destroy;
 begin
+  HideToolTip;
 {$ifdef FPC}
   FPadding.Free;
 {$endif}
-  FElements.Free;
   FScrollTimer.Free;
   FCaptions.Free;
   FToolTip.Free;
   FTrack.Free;
   FTicks.Free;
+  FLabels.Free;
+  FElements.Free;
   inherited;
 end;
 
@@ -2663,7 +2665,8 @@ end;
 
 procedure TCustomTrackBar32.RemoveElement(Element: TTrackBarElement);
 begin
-  FElements.Remove(Element);
+  if (FElements <> nil) then
+    FElements.Remove(Element);
 end;
 
 function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarItemStates; Default: TColor32): TColor32;
