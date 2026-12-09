@@ -5129,7 +5129,7 @@ end;
 
 function TTrackBarElementWithDisplayFormat.IsFormatStringStored: Boolean;
 begin
-  Result := (FFormatString <> DefaultDisplayFormats[FDisplayFormat]);
+  Result := (GetFormatString <> DefaultDisplayFormats[FDisplayFormat]);
 end;
 
 function TTrackBarElementWithDisplayFormat.DoResolveFormatString(const FormatString: string; MaxTicks: integer): string;
