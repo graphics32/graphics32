@@ -4422,13 +4422,54 @@ procedure TCustomTrackBar32.DisplayToolTip;
     end;
   end;
 
+  function GetToolTipText: string;
+  var
+    NiceScale: TNiceScale;
+    p: integer;
+    v: Single;
+    s, FormatText: string;
+  begin
+    if (FToolTip.DisplayFormat = TTrackBarDisplayFormat.Text) then
+      Exit(FToolTip.FormatString);
+
+    // Get Position and Value values
+    p := Positions[FActiveButton];
+    v := Values[FActiveButton];
+
+    FormatText := FToolTip.FormatString;
+
+    // Handle default number of decimals for Value
+    // Format() is unable to handle positional parameters for the precision parameter
+    // so we have to handle that externally.
+    if (Pos('.*', FormatText) > 0) then
+    begin
+      UpdatePaintPaintInfo(TTrackBarPaintInfoState.Ticks);
+
+      // We don't look at the actual number of ticks. Instead we calculate the max possible ticks;
+      // one per position or one per pixel, whichever is smaller.
+      NiceScale := TNiceScale.New(ValueMin, ValueMax, Min(PositionMax-PositionMin, FPaintInfo.TicksPixelRange));
+
+      s := Format('.%d', [NiceScale.Decimals]);
+      FormatText := StringReplace(FormatText, '.*', s, [rfReplaceAll]);
+    end;
+
+    try
+
+      Result := Format(FormatText, [p, v]);
+
+    except
+      // Since the user can specify an invalid format string, which will cause an
+      // exception, we need to handle that semi-gracefully.
+      ToolTip.Enabled := False;
+      if (FToolTip.DisplayFormat <> TTrackBarDisplayFormat.Custom) then
+        raise; // it's a bug
+      Result := FormatText; // Better than nothing
+    end;
+  end;
+
 var
   ToolTipWindow: THintWindow;
-  NiceScale: TNiceScale;
-  p: integer;
-  v: Single;
-  FormatText: string;
-  s: string;
+  ToolTipText: string;
   ToolTipRect: TRect;
 begin
   if (not ToolTip.CanShow) then
@@ -4441,43 +4482,10 @@ begin
   if (not ToolTipWindow.Visible) then
     ToolTipWindow.Visible := True;
 
-  // Get Position and Value values
-  p := Positions[FActiveButton];
-  v := Values[FActiveButton];
+  ToolTipText := GetToolTipText;
+  ToolTipRect := GetToolTipRect(ToolTipWindow, ToolTipText);
 
-  FormatText := FToolTip.FormatString;
-
-  // Handle default number of decimals for Value
-  // Format() is unable to handle positional parameters for the precision parameter
-  // so we have to handle that externally.
-  if (Pos('.*', FormatText) > 0) then
-  begin
-    UpdatePaintPaintInfo(TTrackBarPaintInfoState.Ticks);
-
-    // We don't look at the actual number of ticks. Instead we calculate the max possible ticks;
-    // one per position or one per pixel, whichever is smaller.
-    NiceScale := TNiceScale.New(ValueMin, ValueMax, Min(PositionMax-PositionMin, FPaintInfo.TicksPixelRange));
-
-    s := Format('.%d', [NiceScale.Decimals]);
-    FormatText := StringReplace(FormatText, '.*', s, [rfReplaceAll]);
-  end;
-
-  try
-
-    s := Format(FormatText, [p, v]);
-
-  except
-    // Since the user can specify an invalid format string, which will cause an
-    // exception, we need to handle that semi-gracefully.
-    ToolTip.Enabled := False;
-    if (FToolTip.DisplayFormat <> TTrackBarDisplayFormat.Custom) then
-      raise;
-    exit;
-  end;
-
-  ToolTipRect := GetToolTipRect(ToolTipWindow, s);
-
-  ToolTipWindow.ActivateHint(ToolTipRect, s);
+  ToolTipWindow.ActivateHint(ToolTipRect, ToolTipText);
   ToolTipWindow.Update;
 end;
 
@@ -7792,16 +7800,20 @@ begin
 
       if (APaintData.Ticks[i].Text = '') then
       begin
-        Position := APaintData.Ticks[i].Position;
-        Value := Trackbar.PositionToValue(0, Position);
-        try
+        if (DisplayFormat <> TTrackBarDisplayFormat.Text) then
+        begin
+          Position := APaintData.Ticks[i].Position;
+          Value := Trackbar.PositionToValue(0, Position);
+          try
 
-          APaintData.Ticks[i].Text := Format(FormatText, [Position, Value]);
+            APaintData.Ticks[i].Text := Format(FormatText, [Position, Value]);
 
-        except
-          Visible := False;
-          raise;
-        end;
+          except
+            Visible := False;
+            raise;
+          end;
+        end else
+          APaintData.Ticks[i].Text := FormatText;
       end;
 
       APaintData.Ticks[i].TextSize := TrackBar.Buffer.TextExtent(APaintData.Ticks[i].Text);
@@ -7970,17 +7982,24 @@ begin
     FormatText := ResolveFormatString(21);
 
     // Create sample texts for min and max values
-    try
+    if (DisplayFormat <> TTrackBarDisplayFormat.Text) then
+    begin
+      try
 
-      s := Format(FormatText, [TrackBar.PositionMin, TrackBar.ValueMin]);
-      MinTextSize := TrackBar.Buffer.TextExtent(s);
+        s := Format(FormatText, [TrackBar.PositionMin, TrackBar.ValueMin]);
+        MinTextSize := TrackBar.Buffer.TextExtent(s);
 
-      s := Format(FormatText, [TrackBar.PositionMax, TrackBar.ValueMax]);
-      MaxTextSize := TrackBar.Buffer.TextExtent(s);
+        s := Format(FormatText, [TrackBar.PositionMax, TrackBar.ValueMax]);
+        MaxTextSize := TrackBar.Buffer.TextExtent(s);
 
-    except
-      Visible := False; // Prevent exception flood
-      raise;
+      except
+        Visible := False; // Prevent exception flood
+        raise;
+      end;
+    end else
+    begin
+      MinTextSize := TrackBar.Buffer.TextExtent(FormatText);
+      MaxTextSize := MinTextSize;
     end;
 
     TextSize.cx := Max(MinTextSize.cx, MaxTextSize.cx);
