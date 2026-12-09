@@ -8866,7 +8866,7 @@ begin
   end;
 
   // Save index of position zero tick
-  APaintData.ZeroIndex := FirstTick - NegativeTickCount;
+  APaintData.ZeroIndex := EnsureRange(FirstTick - NegativeTickCount, 0, High(APaintData.Ticks));
 
   // Add all the ticks that lie on an interval
   Tick := NegativeTickCount * TickInterval;
