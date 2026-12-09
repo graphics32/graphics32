@@ -1605,6 +1605,7 @@ type
   private
     FFiller: TCustomLinearGradientPolygonFiller;
     FFillerReverse: boolean;
+    FFillerDisabled: boolean;
 
     FEndColor: TColor32;
   protected
@@ -1953,6 +1954,7 @@ type
     destructor Destroy; override;
 
     procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function ApplyAutoSize: boolean; override;
 
   published
@@ -3365,7 +3367,7 @@ begin
   AHitTest.Shift := Shift;
 
   for i := 0 to ButtonCount-1 do
-    if (Buttons[i].Enabled) then
+    if (Buttons[i].Visible) and (Buttons[i].Enabled) then
     begin
       UpdatePaintPaintInfo(TTrackBarPaintInfoState.ButtonRects);
 
@@ -3410,7 +3412,7 @@ begin
   Result := -1;
   SmallestDistance := MaxInt;
   for i := 0 to ButtonCount-1 do
-    if (Buttons[i].Enabled) then
+    if (Buttons[i].Visible) and (Buttons[i].Enabled) then
     begin
       Distance := Abs(APosition - Positions[i]);
 
@@ -5607,11 +5609,13 @@ procedure TTrackBarTrackStyleGradient.PaintFill(Buffer: TBitmap32; const APaintI
 var
   Color1, Color2: TColor32;
   NeedFreshGradient: boolean;
+  Disabled: boolean;
 begin
   if (APaintData.TrackRect.Height <= 0) or (APaintData.TrackRect.Width <= 0) then
     exit;
 
-  NeedFreshGradient := (FFillerReverse <> Trackbar.Reverse);
+  Disabled := (TTrackBarItemState.Disabled in APaintInfo.State);
+  NeedFreshGradient := (FFillerReverse <> Trackbar.Reverse) or (FFillerDisabled <> Disabled);
 
   if (FFiller = nil) then
   begin
@@ -5629,6 +5633,12 @@ begin
     Color2 := EndColor;
   end;
 
+  if (Disabled) then
+  begin
+    Color1 := Desaturate(Color1);
+    Color2 := Desaturate(Color2);
+  end;
+
   if (Trackbar.Orientation = TTrackBarOrientation.Horizontal) then
   begin
     if (NeedFreshGradient) or (FFiller.StartPoint.X <> APaintData.TrackRect.Left) or (FFiller.EndPoint.X <> APaintData.TrackRect.Right) then
@@ -5640,6 +5650,7 @@ begin
   end;
 
   FFillerReverse := Trackbar.Reverse;
+  FFillerDisabled := Disabled;
 
   PolygonFS(Buffer, Rectangle(APaintData.TrackRect), FFiller);
 end;
@@ -5793,6 +5804,9 @@ procedure TTrackBarButtonStyle.Paint(Buffer: TBitmap32; const APaintData: TTrack
 var
   PaintData: TTrackBarButtonPaintData;
 begin
+  if (not FVisible) then
+    exit;
+
   PaintData := APaintData;
 
   if (not FEnabled) then
@@ -5983,7 +5997,7 @@ begin
 
   // Fill is more important than border, so leave at least 1 pixel for fill.
   // This means that we do not paint the border unless there's 3 or more pixels.
-  if (APaintData.BoundsRect.Height < 2) or (APaintData.BoundsRect.Width < 2) then
+  if (APaintData.BoundsRect.Height < 3) or (APaintData.BoundsRect.Width < 3) then
     exit;
 
   if (not GetBorderColors(FBorderStyle, ColorBottomRight, ColorTopLeft, APaintData.State)) then
@@ -6042,6 +6056,8 @@ begin
   GR32.InflateRect(r, -1, -1);
   Dec(r.Right);
   Dec(r.Bottom);
+  if (r.Right <= r.Left) or (r.Bottom <= r.Top) then
+    exit;
 
   Buffer.StippleCounter := 0;
   Buffer.StippleStep := 1;
@@ -6062,7 +6078,8 @@ begin
   Inc(SegmentSize, r.Width-1);
 
   Buffer.StippleCounter := SegmentSize and 1;
-  Buffer.LineFSP(r.Left, r.Bottom, r.Left, r.Top-1, True);
+  // Stop at r.Top+1 so the left edge does not overshoot into the border above r.Top
+  Buffer.LineFSP(r.Left, r.Bottom, r.Left, r.Top+1, True);
 
 (*
   Buffer.MoveToF(r.Left, r.Top);
@@ -6307,7 +6324,7 @@ begin
       Result.cy := Trackbar.ScaleValue(Result.cy);
     end;
 
-    if (not Transparent) then
+    if (not Transparent) and (BorderStyle <> TTrackBarBorderStyle.None) then
     begin
       // Make room for frame
       Inc(Result.cx, 2);
@@ -6331,6 +6348,14 @@ end;
 function TTrackBarButtonStyleBitmap.GetCenterOffsetY: integer;
 begin
   Result := FCenterOffset.Y;
+end;
+
+procedure TTrackBarButtonStyleBitmap.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+  // Scale custom center offsets proportionally with DPI
+  FCenterOffset.X := MulDiv(FCenterOffset.X, NewPPI, CurrentPPI);
+  FCenterOffset.Y := MulDiv(FCenterOffset.Y, NewPPI, CurrentPPI);
 end;
 
 procedure TTrackBarButtonStyleBitmap.SetBitmap(const Value: TBitmap32);
@@ -6937,7 +6962,11 @@ begin
 
   GR32.InflateRect(r, -FMargin, -FMargin);
   if (r.IsEmpty) then
+  begin
+    // Margin leaves no room for a peep hole; fall back to painting a solid button face
+    inherited;
     exit;
+  end;
 
   HoleBuffer := TBitmap32.Create(r.Width, r.Height);
   try
@@ -7068,7 +7097,10 @@ begin
 
     FillBrush := TSolidBrush.Create(Canvas.Brushes);
 
-    FillBrush.FillColor := FColor;
+    if (TTrackBarItemState.Disabled in APaintData.State) then
+      FillBrush.FillColor := Desaturate(FColor)
+    else
+      FillBrush.FillColor := FColor;
 
     Canvas.Polygon(Triangle);
 
@@ -7101,13 +7133,17 @@ end;
 function TTrackBarButtonStyleTriangle.GetCenterOffsetY: integer;
 var
   Size, HalfSize: integer;
-  HalfTrack: integer;
+  TrackSize, HalfTrack: integer;
 begin
   // Offset is half of track + half of button
 
   Size := Ceil(FSize / 2);
   HalfSize := Size div 2;
-  HalfTrack := FTrackBar.Track.Size div 2;
+  if (FTrackBar.Track.Visible) then
+    TrackSize := FTrackBar.Track.Size
+  else
+    TrackSize := 0;
+  HalfTrack := TrackSize div 2;
 
   case FPosition of
     //   +---+
@@ -7120,7 +7156,7 @@ begin
     //    / \
     //   +---+
     TTrackBarPosition.BottomRight:
-      Result := (Size - HalfSize) + (FTrackBar.Track.Size - HalfTrack) + Margin;
+      Result := (Size - HalfSize) + (TrackSize - HalfTrack) + Margin;
 
   else
     Result := 0; // Silence compiler hint
@@ -7128,16 +7164,26 @@ begin
 end;
 
 function TTrackBarButtonStyleTriangle.GetElementSize: TElementSize;
+var
+  TrackSize: integer;
 begin
   Result := Default(TElementSize);
+
+  if (not Visible) then
+    exit;
+
+  if (Trackbar.Track.Visible) then
+    TrackSize := Trackbar.Track.Size
+  else
+    TrackSize := 0;
 
   case FPosition of
 
     TTrackBarPosition.TopLeft:
-      Result.Above := Ceil(FSize / 2) + (Trackbar.Track.Size div 2) + Margin;
+      Result.Above := Ceil(FSize / 2) + (TrackSize div 2) + Margin;
 
     TTrackBarPosition.BottomRight:
-      Result.Below := Ceil(FSize / 2) + Trackbar.Track.Size - (Trackbar.Track.Size div 2) + Margin;
+      Result.Below := Ceil(FSize / 2) + TrackSize - (TrackSize div 2) + Margin;
 
   end;
 end;
