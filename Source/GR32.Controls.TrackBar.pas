@@ -3438,21 +3438,21 @@ begin
       if (Orientation = TTrackBarOrientation.Horizontal) then
         Delta := - Delta
       else
-        Delta := 0;
+        exit;
 
     VK_RIGHT:
       if (Orientation <> TTrackBarOrientation.Horizontal) then
-        Delta := 0;
+        exit;
 
     VK_UP:
       if (Orientation <> TTrackBarOrientation.Vertical) then
-        Delta := 0;
+        exit;
 
     VK_DOWN:
       if (Orientation = TTrackBarOrientation.Vertical) then
         Delta := - Delta
       else
-        Delta := 0;
+        exit;
 
     VK_HOME:
       begin
