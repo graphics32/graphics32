@@ -2483,6 +2483,20 @@ type
 
 class function TNiceScale.New(AMinValue, AMaxValue: Single; AMaxTicks: integer): TNiceScale;
 begin
+  // Guard against degenerate ranges (Min >= Max) or too few ticks to avoid
+  // Log10(0) / EInvalidOp and divide-by-zero exceptions.
+  if (AMaxValue <= AMinValue) then
+  begin
+    Result.FRange := 0;
+    Result.FTickSpacing := 1;
+    Result.FNiceMin := AMinValue;
+    Result.FNiceMax := AMaxValue;
+    exit;
+  end;
+
+  if (AMaxTicks < 2) then
+    AMaxTicks := 2;
+
   Result.FRange := Nice(AMaxValue - AMinValue, False);
   Result.FTickSpacing := Nice(Result.FRange / (AMaxTicks - 1), True);
   // Note: Don't replace the divisions below with a multiplicative inverse; It causes
@@ -2497,6 +2511,10 @@ var
   Fraction: Single;     // Fractional part of Value
   NiceFraction: Single; // Nice, rounded fraction
 begin
+  // Log10 is undefined for non-positive values
+  if (Value <= 0) then
+    Exit(1);
+
   Exponent := Floor(Log10(Value));
   Fraction := Value / Power(10, Exponent);
 
@@ -2533,6 +2551,9 @@ function TNiceScale.GetDecimals: integer;
 var
   LogTickSpacing: Single;
 begin
+  if (FTickSpacing <= 0) then
+    Exit(0);
+
   LogTickSpacing := Log10(FTickSpacing);
   if (LogTickSpacing >= 0) then
     Result := 0
