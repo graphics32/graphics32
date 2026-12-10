@@ -119,6 +119,10 @@ type
     System,             // Native system / VCL Styles colors
     FluentLight,        // Windows 11 Fluent Light palette
     FluentDark,         // Windows 11 Fluent Dark palette
+    StudioDark,         // Color-neutral pro/imaging editor dark palette
+    HighContrast,       // High-contrast accessibility palette (WCAG AAA)
+    MacOSLight,         // Apple macOS Light HIG palette
+    MacOSDark,          // Apple macOS Dark HIG palette
     Classic             // Classic 3D Win32 appearance
   );
 
@@ -2543,6 +2547,226 @@ var
     ),
 
     //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.StudioDark - Color-neutral pro/imaging dark palette
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default (#2B2B2B)
+      (Default: $002B2B2B;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text (#D8D8D8 / Disabled #686868)
+      (Default: $00D8D8D8;        Disabled: $00686868;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track (#454545 / Hot #525252 / Disabled #353535)
+      (Default: $00454545;        Disabled: $00353535;    Focused: clNone;        Active: clNone;         Hot: $00525252;         Pressed: $00525252),
+      // - TrackFill (#9A9A9A / Hot #B0B0B0 / Pressed #C8C8C8 / Disabled #4A4A4A)
+      (Default: $009A9A9A;        Disabled: $004A4A4A;    Focused: $00A8A8A8;     Active: $00A8A8A8;      Hot: $00B0B0B0;         Pressed: $00C8C8C8),
+      // - TrackFlat (#1C1C1C)
+      (Default: $001C1C1C;        Disabled: $00242424;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight (#555555)
+      (Default: $00555555;        Disabled: $00383838;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow (#1A1A1A)
+      (Default: $001A1A1A;        Disabled: $00242424;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight (#1C1C1C)
+      (Default: $001C1C1C;        Disabled: $00242424;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow (#1C1C1C)
+      (Default: $001C1C1C;        Disabled: $00242424;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor (#9E9E9E / Disabled #525252)
+      (Default: $009E9E9E;        Disabled: $00525252;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor (#6E6E6E / Disabled #424242)
+      (Default: $006E6E6E;        Disabled: $00424242;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat (#7A7A7A / Active #A8A8A8 / Focused #D8D8D8 / Hot #BDBDBD / Pressed #EFEFEF)
+      (Default: $007A7A7A;        Disabled: $004A4A4A;    Focused: $00D8D8D8;     Active: $00A8A8A8;      Hot: $00BDBDBD;         Pressed: $00EFEFEF),
+      // - ButtonHighlight (#787878)
+      (Default: $00787878;        Disabled: $00444444;    Focused: clNone;        Active: clNone;         Hot: $008C8C8C;         Pressed: $00222222),
+      // - ButtonShadow (#222222)
+      (Default: $00222222;        Disabled: $002F2F2F;    Focused: $00D8D8D8;     Active: $00A8A8A8;      Hot: $00BDBDBD;         Pressed: $00787878),
+      // - ButtonThemeHighlight (#7A7A7A)
+      (Default: $007A7A7A;        Disabled: $004A4A4A;    Focused: $00D8D8D8;     Active: $00A8A8A8;      Hot: $00BDBDBD;         Pressed: $00EFEFEF),
+      // - ButtonThemeShadow (#7A7A7A)
+      (Default: $007A7A7A;        Disabled: $004A4A4A;    Focused: $00D8D8D8;     Active: $00A8A8A8;      Hot: $00BDBDBD;         Pressed: $00EFEFEF),
+      // - Button (#585858 / Hot #6A6A6A / Pressed #4A4A4A / Disabled #3B3B3B)
+      (Default: $00585858;        Disabled: $003B3B3B;    Focused: $005E5E5E;     Active: $005E5E5E;      Hot: $006A6A6A;         Pressed: $004A4A4A),
+      // - ButtonAccent (#C0C0C0 / Hot #E0E0E0 / Pressed #FFFFFF / Disabled #555555)
+      (Default: $00C0C0C0;        Disabled: $00555555;    Focused: $00D8D8D8;     Active: $00D0D0D0;      Hot: $00E0E0E0;         Pressed: $00FFFFFF),
+      // - ButtonGrip (#B8B8B8 / Active #E0E0E0 / Hot #FFFFFF / Pressed #FFFFFF / Disabled #555555)
+      (Default: $00B8B8B8;        Disabled: $00555555;    Focused: $00E0E0E0;     Active: $00E0E0E0;      Hot: $00FFFFFF;         Pressed: $00FFFFFF),
+      // - ButtonGripHighlight (#6A6A6A)
+      (Default: $006A6A6A;        Disabled: $00424242;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect (#E0E0E0)
+      (Default: $00E0E0E0;        Disabled: clNone;       Focused: $00E0E0E0;     Active: $00E0E0E0;      Hot: $00FFFFFF;         Pressed: $00FFFFFF)
+    ),
+
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.HighContrast - High-contrast accessibility palette
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default (#000000)
+      (Default: clBlack;          Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text (#FFFFFF / Disabled #3FF23F)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track (#333333 / Hot #555555 / Disabled #1A1A1A)
+      (Default: $00333333;        Disabled: $001A1A1A;    Focused: clNone;        Active: clNone;         Hot: $00555555;         Pressed: $00555555),
+      // - TrackFill (#1AEBFF / Hot #FFFF00 / Pressed #FFFFFF / Disabled #3FF23F)
+      (Default: $00FFEB1A;        Disabled: $003FF23F;    Focused: $00FFEB1A;     Active: $00FFEB1A;      Hot: clYellow;          Pressed: clWhite),
+      // - TrackFlat (#FFFFFF / Disabled #3FF23F)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor (#FFFFFF / Disabled #3FF23F)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor (#CCCCCC / Disabled #3FF23F)
+      (Default: $00CCCCCC;        Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat (#FFFFFF / Active #1AEBFF / Focused #FFFF00 / Hot #FFFF00 / Pressed #FFFF00 / Disabled #3FF23F)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clYellow;      Active: $00FFEB1A;      Hot: clYellow;          Pressed: clYellow),
+      // - ButtonHighlight (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clNone;        Active: clNone;         Hot: clYellow;          Pressed: $00FFEB1A),
+      // - ButtonShadow (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clYellow;      Active: $00FFEB1A;      Hot: clYellow;          Pressed: clWhite),
+      // - ButtonThemeHighlight (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clYellow;      Active: $00FFEB1A;      Hot: clYellow;          Pressed: clYellow),
+      // - ButtonThemeShadow (#FFFFFF)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clYellow;      Active: $00FFEB1A;      Hot: clYellow;          Pressed: clYellow),
+      // - Button (#000000 / Hot #333333 / Pressed #555555 / Disabled #000000)
+      (Default: clBlack;          Disabled: clBlack;      Focused: clBlack;       Active: clBlack;        Hot: $00333333;         Pressed: $00555555),
+      // - ButtonAccent (#1AEBFF / Active #FFFF00 / Focused #FFFF00 / Hot #FFFF00 / Pressed #FFFFFF / Disabled #3FF23F)
+      (Default: $00FFEB1A;        Disabled: $003FF23F;    Focused: clYellow;      Active: clYellow;       Hot: clYellow;          Pressed: clWhite),
+      // - ButtonGrip (#FFFFFF / Active #FFFF00 / Hot #FFFF00 / Pressed #1AEBFF / Disabled #3FF23F)
+      (Default: clWhite;          Disabled: $003FF23F;    Focused: clYellow;      Active: clYellow;       Hot: clYellow;          Pressed: $00FFEB1A),
+      // - ButtonGripHighlight (#000000)
+      (Default: clBlack;          Disabled: clBlack;      Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect (#FFFF00)
+      (Default: clYellow;         Disabled: clNone;       Focused: clYellow;      Active: clYellow;       Hot: clYellow;          Pressed: clYellow)
+    ),
+
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.MacOSLight - Apple macOS Light HIG palette
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default (#ECECEC)
+      (Default: $00ECECEC;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text (#1D1D1F / Disabled #9E9E9E)
+      (Default: $001F1D1D;        Disabled: $009E9E9E;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track (#D4D4D4 / Hot #C8C8C8 / Disabled #E3E3E3)
+      (Default: $00D4D4D4;        Disabled: $00E3E3E3;    Focused: clNone;        Active: clNone;         Hot: $00C8C8C8;         Pressed: $00C8C8C8),
+      // - TrackFill (#007AFF / Hot #268EFF / Pressed #0062CC / Disabled #C4C4C4)
+      (Default: $00FF7A00;        Disabled: $00C4C4C4;    Focused: $00FF7A00;     Active: $00FF7A00;      Hot: $00FF8E26;         Pressed: $00CC6200),
+      // - TrackFlat (#C4C4C4)
+      (Default: $00C4C4C4;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight (#FFFFFF)
+      (Default: $00FFFFFF;        Disabled: $00EAEAEA;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow (#BDBDBD)
+      (Default: $00BDBDBD;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight (#C4C4C4)
+      (Default: $00C4C4C4;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow (#C4C4C4)
+      (Default: $00C4C4C4;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor (#6E6E73 / Disabled #BDBDBD)
+      (Default: $00736E6E;        Disabled: $00BDBDBD;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor (#9A9AA0 / Disabled #D2D2D2)
+      (Default: $00A09A9A;        Disabled: $00D2D2D2;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat (#C2C2C2 / Active #8E8E93 / Focused #007AFF / Hot #9E9E9E / Pressed #0062CC)
+      (Default: $00C2C2C2;        Disabled: $00DCDCDC;    Focused: $00FF7A00;     Active: $00938E8E;      Hot: $009E9E9E;         Pressed: $00CC6200),
+      // - ButtonHighlight (#FFFFFF)
+      (Default: $00FFFFFF;        Disabled: $00EAEAEA;    Focused: clNone;        Active: clNone;         Hot: $00FFFFFF;         Pressed: $00B5B5B5),
+      // - ButtonShadow (#B5B5B5)
+      (Default: $00B5B5B5;        Disabled: $00DCDCDC;    Focused: $00FF7A00;     Active: $00938E8E;      Hot: $009E9E9E;         Pressed: $00FFFFFF),
+      // - ButtonThemeHighlight (#C2C2C2)
+      (Default: $00C2C2C2;        Disabled: $00DCDCDC;    Focused: $00FF7A00;     Active: $00938E8E;      Hot: $009E9E9E;         Pressed: $00CC6200),
+      // - ButtonThemeShadow (#C2C2C2)
+      (Default: $00C2C2C2;        Disabled: $00DCDCDC;    Focused: $00FF7A00;     Active: $00938E8E;      Hot: $009E9E9E;         Pressed: $00CC6200),
+      // - Button (#FFFFFF / Hot #FAFAFA / Pressed #E6E6E6 / Disabled #F5F5F5)
+      (Default: $00FFFFFF;        Disabled: $00F5F5F5;    Focused: $00FFFFFF;     Active: $00FFFFFF;      Hot: $00FAFAFA;         Pressed: $00E6E6E6),
+      // - ButtonAccent (#007AFF / Hot #268EFF / Pressed #0062CC / Disabled #C4C4C4)
+      (Default: $00FF7A00;        Disabled: $00C4C4C4;    Focused: $00FF7A00;     Active: $00FF7A00;      Hot: $00FF8E26;         Pressed: $00CC6200),
+      // - ButtonGrip (#6E6E73 / Active #007AFF / Hot #1D1D1F / Pressed #0062CC / Disabled #C4C4C4)
+      (Default: $00736E6E;        Disabled: $00C4C4C4;    Focused: $00FF7A00;     Active: $00FF7A00;      Hot: $001F1D1D;         Pressed: $00CC6200),
+      // - ButtonGripHighlight (#FFFFFF)
+      (Default: $00FFFFFF;        Disabled: $00F5F5F5;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect (#007AFF)
+      (Default: $00FF7A00;        Disabled: clNone;       Focused: $00FF7A00;     Active: $00FF7A00;      Hot: $00FF8E26;         Pressed: $00CC6200)
+    ),
+
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.MacOSDark - Apple macOS Dark HIG palette
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default (#262626)
+      (Default: $00262626;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text (#F2F2F7 / Disabled #6E6E73)
+      (Default: $00F7F2F2;        Disabled: $00736E6E;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track (#48484A / Hot #58585A / Disabled #363638)
+      (Default: $004A4848;        Disabled: $00383636;    Focused: clNone;        Active: clNone;         Hot: $005A5858;         Pressed: $005A5858),
+      // - TrackFill (#0A84FF / Hot #389BFF / Pressed #0066CC / Disabled #48484A)
+      (Default: $00FF840A;        Disabled: $004A4848;    Focused: $00FF840A;     Active: $00FF840A;      Hot: $00FF9B38;         Pressed: $00CC6600),
+      // - TrackFlat (#3A3A3C)
+      (Default: $003C3A3A;        Disabled: $00302E2E;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight (#58585A)
+      (Default: $005A5858;        Disabled: $00383636;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow (#1A1A1C)
+      (Default: $001C1A1A;        Disabled: $00282626;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight (#3A3A3C)
+      (Default: $003C3A3A;        Disabled: $00302E2E;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow (#3A3A3C)
+      (Default: $003C3A3A;        Disabled: $00302E2E;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor (#AEAEB2 / Disabled #545458)
+      (Default: $00B2AEAE;        Disabled: $00585454;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor (#7C7C80 / Disabled #444446)
+      (Default: $00807C7C;        Disabled: $00464444;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat (#68686C / Active #8E8E93 / Focused #0A84FF / Hot #9A9AA0 / Pressed #389BFF)
+      (Default: $006C6868;        Disabled: $00464444;    Focused: $00FF840A;     Active: $00938E8E;      Hot: $00A09A9A;         Pressed: $00FF9B38),
+      // - ButtonHighlight (#6E6E73)
+      (Default: $00736E6E;        Disabled: $00424040;    Focused: clNone;        Active: clNone;         Hot: $00848080;         Pressed: $001E1C1C),
+      // - ButtonShadow (#1E1C1C)
+      (Default: $001C1C1E;        Disabled: $002A2828;    Focused: $00FF840A;     Active: $00938E8E;      Hot: $00A09A9A;         Pressed: $00736E6E),
+      // - ButtonThemeHighlight (#68686C)
+      (Default: $006C6868;        Disabled: $00464444;    Focused: $00FF840A;     Active: $00938E8E;      Hot: $00A09A9A;         Pressed: $00FF9B38),
+      // - ButtonThemeShadow (#68686C)
+      (Default: $006C6868;        Disabled: $00464444;    Focused: $00FF840A;     Active: $00938E8E;      Hot: $00A09A9A;         Pressed: $00FF9B38),
+      // - Button (#48484A / Hot #58585A / Pressed #38383A / Disabled #343436)
+      (Default: $004A4848;        Disabled: $00363434;    Focused: $004A4848;     Active: $004A4848;      Hot: $005A5858;         Pressed: $003A3838),
+      // - ButtonAccent (#0A84FF / Hot #389BFF / Pressed #0066CC / Disabled #545458)
+      (Default: $00FF840A;        Disabled: $00585454;    Focused: $00FF840A;     Active: $00FF840A;      Hot: $00FF9B38;         Pressed: $00CC6600),
+      // - ButtonGrip (#D1D1D6 / Active #0A84FF / Hot #FFFFFF / Pressed #389BFF / Disabled #545458)
+      (Default: $00D6D1D1;        Disabled: $00585454;    Focused: $00FF840A;     Active: $00FF840A;      Hot: $00FFFFFF;         Pressed: $00FF9B38),
+      // - ButtonGripHighlight (#5C5C60)
+      (Default: $00605C5C;        Disabled: $003E3C3C;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect (#0A84FF)
+      (Default: $00FF840A;        Disabled: clNone;       Focused: $00FF840A;     Active: $00FF840A;      Hot: $00FF9B38;         Pressed: $00CC6600)
+    ),
+
+    //--------------------------------------------------------------------------
     // TTrackBarColorScheme.Classic - Refined classic 3D Win32 appearance
     //--------------------------------------------------------------------------
     (
@@ -2976,9 +3200,6 @@ function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarIt
 
   function GetBackgroundColor: TColor32;
   begin
-    if (FColorScheme in [TTrackBarColorScheme.FluentLight, TTrackBarColorScheme.FluentDark]) and (ParentColor) then
-      Result := ResolveColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.Default].Default)
-    else
     if (Self.Color <> clDefault) then
       Result := ResolveColor(Self.Color)
     else

@@ -128,6 +128,8 @@ type
     procedure ComboBoxTickStyleChange(Sender: TObject);
     procedure CheckBoxParentColorClick(Sender: TObject);
     procedure ComboBoxColorSchemeChange(Sender: TObject);
+    procedure FormResize(Sender: TObject);
+    procedure Splitter1Moved(Sender: TObject);
   private
     FChangeCount: integer;
     procedure BeginChange;
@@ -202,6 +204,11 @@ begin
   finally
     EndChange;
   end;
+end;
+
+procedure TFormMain.FormResize(Sender: TObject);
+begin
+  CenterTrackBar;
 end;
 
 procedure TFormMain.BeginChange;
@@ -387,6 +394,9 @@ begin
 
   if (not CheckBoxParentColor.Checked) then
   begin
+    // Give the control a color that has contrast against the background
+    // so we can see the extent of the control.
+    // TODO : Solve this algorithmically instead of hard-casing each scheme
     case TrackBar.ColorScheme of
       TTrackBarColorScheme.System:
         Color := clWhite;
@@ -396,6 +406,18 @@ begin
 
       TTrackBarColorScheme.FluentDark:
         Color := clSilver;
+
+      TTrackBarColorScheme.StudioDark:
+        Color := $00383838;
+
+      TTrackBarColorScheme.HighContrast:
+        Color := $00202020;
+
+      TTrackBarColorScheme.MacOSLight:
+        Color := clWhite;
+
+      TTrackBarColorScheme.MacOSDark:
+        Color := $00383636;
 
       TTrackBarColorScheme.Classic:
         Color := clWhite;
@@ -1138,6 +1160,11 @@ begin
   finally
     EndChange;
   end;
+end;
+
+procedure TFormMain.Splitter1Moved(Sender: TObject);
+begin
+  CenterTrackBar;
 end;
 
 procedure TFormMain.ColorSwatchTrackColor1Click(Sender: TObject);

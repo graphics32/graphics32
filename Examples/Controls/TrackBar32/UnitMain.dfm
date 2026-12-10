@@ -9,6 +9,7 @@ object FormMain: TFormMain
   Position = poScreenCenter
   ShowHint = True
   OnCreate = FormCreate
+  OnResize = FormResize
   TextHeight = 15
   object StatusBar: TStatusBar
     Left = 0
@@ -646,6 +647,7 @@ object FormMain: TFormMain
       Cursor = crVSplit
       Align = alBottom
       ResizeStyle = rsUpdate
+      OnMoved = Splitter1Moved
       ExplicitLeft = 12
       ExplicitTop = 249
       ExplicitWidth = 504
