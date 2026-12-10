@@ -115,13 +115,23 @@ type
     Text                // Show format string as text
   );
 
+  TTrackBarColorScheme = (
+    System,             // Native system / VCL Styles colors
+    FluentLight,        // Windows 11 Fluent Light palette
+    FluentDark,         // Windows 11 Fluent Dark palette
+    Classic             // Classic 3D Win32 appearance
+  );
+
   TTrackBarColor = (
     // Control colors
-    Default,
+    Default, Text,
     // Track colors
-    Track, TrackFlat, TrackHighlight, TrackShadow, TrackThemeHighlight, TrackThemeShadow,
+    Track, TrackFill, TrackFlat, TrackHighlight, TrackShadow, TrackThemeHighlight, TrackThemeShadow,
+    // Tick colors
+    TickMajor, TickMinor,
     // Button colors
-    ButtonFlat, ButtonHighlight, ButtonShadow, ButtonThemeHighlight, ButtonThemeShadow, Button, ButtonGrip, ButtonGripHighlight, ButtonFocusRect
+    ButtonFlat, ButtonHighlight, ButtonShadow, ButtonThemeHighlight, ButtonThemeShadow,
+    Button, ButtonAccent, ButtonGrip, ButtonGripHighlight, ButtonFocusRect
   );
 
   TTrackBarItemState = (
@@ -385,6 +395,8 @@ type
   private
     FSize: integer;
     FColor: TColor32;
+    FSelectionColor: TColor32;
+    FShowSelection: boolean;
     FCursor: TCursor;
     FBorderStyle: TTrackBarBorderStyle;
 
@@ -398,6 +410,8 @@ type
     procedure SetSize(Value: integer); virtual;
     function GetColor: TColor32;
     procedure SetColor(const Value: TColor32); virtual;
+    procedure SetSelectionColor(const Value: TColor32); virtual;
+    procedure SetShowSelection(const Value: boolean); virtual;
     procedure SetBorderStyle(const Value: TTrackBarBorderStyle); virtual;
 
   protected
@@ -409,11 +423,14 @@ type
     procedure Paint(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData);
     procedure PaintBorder(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData); virtual;
     procedure PaintFill(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData); virtual;
+    procedure PaintSelection(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData); virtual;
 
   protected // To be published
     property BorderStyle: TTrackBarBorderStyle read FBorderStyle write SetBorderStyle default TTrackBarBorderStyle.Bevel;
     property Size: integer read FSize write SetSize default DefaultSize;
     property Color: TColor32 read FColor write SetColor default clDefault32;
+    property SelectionColor: TColor32 read FSelectionColor write SetSelectionColor default clDefault32;
+    property ShowSelection: boolean read FShowSelection write SetShowSelection default True;
 
   public
     constructor Create(ATrackbar: TCustomTrackBar32); override;
@@ -1107,6 +1124,7 @@ type
 
   private
     // Properties
+    FColorScheme: TTrackBarColorScheme;
     FOrientation: TTrackBarOrientation;
     FTrackStyle: TTrackBarTrackStyleClass;
     FTrack: TTrackBarTrackStyle;
@@ -1189,6 +1207,7 @@ type
     procedure SetSmallChange(AValue: integer);
     procedure SetLargeChange(AValue: integer);
 
+    procedure SetColorScheme(const Value: TTrackBarColorScheme);
     procedure SetOrientation(const Value: TTrackBarOrientation);
     procedure SetReverse(const Value: boolean);
 {$ifdef FPC}
@@ -1211,6 +1230,7 @@ type
     procedure ChangeScale(Multiplier, Divider: Integer); override;
 {$endif FPC}
     procedure DoChangeScale(Multiplier, Divider: Integer); virtual;
+    procedure MouseEnter; override;
     procedure MouseLeave; override;
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
@@ -1303,6 +1323,7 @@ type
     property Values[Index: integer]: Double read GetValue write SetValue stored False;
 
   protected // To be public/published
+    property ColorScheme: TTrackBarColorScheme read FColorScheme write SetColorScheme default TTrackBarColorScheme.System;
     property Orientation: TTrackBarOrientation read FOrientation write SetOrientation default TTrackBarOrientation.Horizontal;
     property Reverse: boolean read FReverse write SetReverse default False;
 
@@ -1447,6 +1468,7 @@ type
     property TabStop default True;
     property TabOrder;
 
+    property ColorScheme;
     property Orientation;
     property Reverse;
     property Captions;
@@ -1553,6 +1575,7 @@ type
     property TabStop default True;
     property TabOrder;
 
+    property ColorScheme;
     property Orientation;
     property Reverse;
     property Captions;
@@ -1632,6 +1655,8 @@ type
     property BorderStyle;
     property Size;
     property Color;
+    property SelectionColor;
+    property ShowSelection;
   end;
 
 
@@ -1695,7 +1720,7 @@ type
   private const
     DefaultFrequency = 10;
     DefaultSize = 5;
-    DefaultColor = clBlack32;
+    DefaultColor = clDefault32;
 
   protected
     procedure GetTicks(const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTicksPaintData); override;
@@ -1769,8 +1794,8 @@ type
     property Levels: integer read FLevels write SetLevels default DefaultLevels;
     property MajorSize: integer index mmMajor read GetTickSize write SetTickSize default DefaultSizeMajor;
     property MinorSize: integer index mmMinor read GetTickSize write SetTickSize default DefaultSizeMinor;
-    property MajorColor: TColor32 index mmMajor read GetColor write SetColor default clBlack32;
-    property MinorColor: TColor32 index mmMinor read GetColor write SetColor default clDarkGrey32;
+    property MajorColor: TColor32 index mmMajor read GetColor write SetColor default clDefault32;
+    property MinorColor: TColor32 index mmMinor read GetColor write SetColor default clDefault32;
     property Position;
     property Margin;
     property MinSpacing;
@@ -2182,7 +2207,7 @@ type
   published
     property Size: integer read FSize write SetSize default DefaultSize;
     property Margin: integer read FMargin write SetMargin default DefaultMargin;
-    property Color: TColor32 read FColor write SetColor default clDimGray32;
+    property Color: TColor32 read FColor write SetColor default clDefault32;
     property Position: TTrackBarPosition read FPosition write SetPosition default TTrackBarPosition.BottomRight;
   end;
 
@@ -2229,7 +2254,7 @@ type
   published
     property Width default DefaultWidth;
     property Height default DefaultHeight;
-    property Color: TColor32 read FColor write SetColor default clDodgerBlue32;
+    property Color: TColor32 read FColor write SetColor default clDefault32;
     property Direction: TArrowDirection read FDirection write SetDirection default TArrowDirection.UpLeft;
   end;
 
@@ -2282,7 +2307,7 @@ type
     property Width default DefaultWidth;
     property Height default DefaultHeight;
     property Margin: integer read FMargin write SetMargin default DefaultMargin;
-    property Color: TColor32 read FColor write SetColor default clBlack32;
+    property Color: TColor32 read FColor write SetColor default clDefault32;
     property Direction: TArrowDirection read FDirection write SetDirection default TArrowDirection.UpLeft;
   end;
 
@@ -2347,48 +2372,230 @@ type
     Pressed: TColor;
   end;
 
+  TTrackBarColorSchemeColors = array[TTrackBarColor] of TrackBarColorItem;
+
 var
-  TrackBarDefaultColors: array[TTrackBarColor] of TrackBarColorItem = (
-    // Control colors
+  TrackBarDefaultColors: array[TTrackBarColorScheme] of TTrackBarColorSchemeColors = (
 
-    // - Default
-    (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.System - Native system / VCL Styles colors
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default
+      (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text
+      (Default: clWindowText;     Disabled: clGrayText;   Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
 
-    // Track colors
+      // Track colors
+      // - Track (unfilled rail; softened toward clBtnFace in GetItemColor)
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackFill (active progress / range highlight)
+      (Default: clHighlight;      Disabled: clNone;       Focused: clHighlight;   Active: clNone;         Hot: clHotLight;        Pressed: clHighlight),
+      // - TrackFlat
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight
+      (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
 
-    // - Track
-    (Default: clBlack;          Disabled: clBtnShadow;  Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - TrackFlat
-    (Default: cl3DDkShadow;     Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - TrackHighlight
-    (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - TrackShadow
-    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - TrackThemeHighlight
-    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - TrackThemeShadow,
-    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // Tick colors
+      // - TickMajor
+      (Default: cl3DDkShadow;     Disabled: clGrayText;   Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor
+      (Default: clBtnShadow;      Disabled: clGrayText;   Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
 
-    // Button colors
+      // Button colors
+      // - ButtonFlat
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
+      // - ButtonHighlight
+      (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clBtnHighlight;    Pressed: clBtnShadow),
+      // - ButtonShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clBtnHighlight),
+      // - ButtonThemeHighlight
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
+      // - ButtonThemeShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
+      // - Button (Hot/Pressed interpolated smoothly toward clHighlight in GetItemColor)
+      (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonAccent (Round inner core, Pointer, RangeThumb, Triangle)
+      (Default: clHighlight;      Disabled: clNone;       Focused: clHighlight;   Active: clHighlight;    Hot: clHotLight;        Pressed: clHighlight),
+      // - ButtonGrip
+      (Default: cl3DDkShadow;     Disabled: clGrayText;   Focused: clNone;        Active: clHighlight;    Hot: clWindowText;      Pressed: clHighlight),
+      // - ButtonGripHighlight
+      (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect
+      (Default: clHighlight;      Disabled: clNone;       Focused: clHighlight;   Active: clHighlight;    Hot: clHotLight;        Pressed: clHighlight)
+    ),
 
-    // - ButtonFlat
-    (Default: cl3DDkShadow;     Disabled: clBtnShadow;  Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - ButtonHighlight
-    (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clBtnShadow),
-    // - ButtonShadow
-    (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clBtnHighlight),
-    // - ButtonThemeHighlight
-    (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: clNone;         Hot: clHotLight;        Pressed: clNone),
-    // - ButtonThemeShadow
-    (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: clNone;         Hot: clHotLight;        Pressed: clNone),
-    // - Button
-    (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clBtnFace;         Pressed: clBtnFace),
-    // - ButtonGrip
-    (Default: cl3DDkShadow;     Disabled: clBtnShadow;  Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - ButtonGripHighlight
-    (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
-    // - ButtonFocusRect
-    (Default: clNone;           Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone) // Synthesized from TTrackBarColor.Button
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.FluentLight - Windows 11 Fluent Light palette
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default (#F3F3F3)
+      (Default: $00F3F3F3;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text (#1A1A1A / Disabled #9E9E9E)
+      (Default: $001A1A1A;        Disabled: $009E9E9E;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track (#D1D1D1 / Hot #C2C2C2 / Disabled #E2E2E2)
+      (Default: $00D1D1D1;        Disabled: $00E2E2E2;    Focused: clNone;        Active: clNone;         Hot: $00C2C2C2;         Pressed: $00C2C2C2),
+      // - TrackFill (#005FB8 / Hot #196FBF / Pressed #004C94 / Disabled #C2C2C2)
+      (Default: $00B85F00;        Disabled: $00C2C2C2;    Focused: $00B85F00;     Active: $00B85F00;      Hot: $00BF6F19;         Pressed: $00944C00),
+      // - TrackFlat (#B8B8B8)
+      (Default: $00B8B8B8;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight (#FFFFFF)
+      (Default: $00FFFFFF;        Disabled: $00EAEAEA;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow (#B8B8B8)
+      (Default: $00B8B8B8;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight (#B8B8B8)
+      (Default: $00B8B8B8;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow (#B8B8B8)
+      (Default: $00B8B8B8;        Disabled: $00DCDCDC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor (#5C5C5C / Disabled #B8B8B8)
+      (Default: $005C5C5C;        Disabled: $00B8B8B8;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor (#8A8A8A / Disabled #CCCCCC)
+      (Default: $008A8A8A;        Disabled: $00CCCCCC;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat (#BFBFBF / Active #8A8A8A / Focused #005FB8 / Hot #8A8A8A / Pressed #004C94)
+      (Default: $00BFBFBF;        Disabled: $00DCDCDC;    Focused: $00B85F00;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00944C00),
+      // - ButtonHighlight (#FFFFFF)
+      (Default: $00FFFFFF;        Disabled: $00EAEAEA;    Focused: clNone;        Active: clNone;         Hot: $00FFFFFF;         Pressed: $00B0B0B0),
+      // - ButtonShadow (#B0B0B0)
+      (Default: $00B0B0B0;        Disabled: $00DCDCDC;    Focused: $00B85F00;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00FFFFFF),
+      // - ButtonThemeHighlight (#BFBFBF)
+      (Default: $00BFBFBF;        Disabled: $00DCDCDC;    Focused: $00B85F00;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00944C00),
+      // - ButtonThemeShadow (#BFBFBF)
+      (Default: $00BFBFBF;        Disabled: $00DCDCDC;    Focused: $00B85F00;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00944C00),
+      // - Button (#FFFFFF / Hot #F6F6F6 / Pressed #EBEBEB / Disabled #F5F5F5)
+      (Default: $00FFFFFF;        Disabled: $00F5F5F5;    Focused: $00FFFFFF;     Active: $00FFFFFF;      Hot: $00F6F6F6;         Pressed: $00EBEBEB),
+      // - ButtonAccent (#005FB8 / Hot #196FBF / Pressed #004C94 / Disabled #BDBDBD)
+      (Default: $00B85F00;        Disabled: $00BDBDBD;    Focused: $00B85F00;     Active: $00B85F00;      Hot: $00BF6F19;         Pressed: $00944C00),
+      // - ButtonGrip (#5C5C5C / Active #005FB8 / Hot #1A1A1A / Pressed #004C94 / Disabled #C4C4C4)
+      (Default: $005C5C5C;        Disabled: $00C4C4C4;    Focused: $00B85F00;     Active: $00B85F00;      Hot: $001A1A1A;         Pressed: $00944C00),
+      // - ButtonGripHighlight (#FFFFFF)
+      (Default: $00FFFFFF;        Disabled: $00F5F5F5;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect (#005FB8)
+      (Default: $00B85F00;        Disabled: clNone;       Focused: $00B85F00;     Active: $00B85F00;      Hot: $00BF6F19;         Pressed: $00944C00)
+    ),
+
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.FluentDark - Windows 11 Fluent Dark palette
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default (#202020)
+      (Default: $00202020;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text (#F0F0F0 / Disabled #6B6B6B)
+      (Default: $00F0F0F0;        Disabled: $006B6B6B;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track (#555555 / Hot #666666 / Disabled #383838)
+      (Default: $00555555;        Disabled: $00383838;    Focused: clNone;        Active: clNone;         Hot: $00666666;         Pressed: $00666666),
+      // - TrackFill (#60CDFF / Hot #7CD6FF / Pressed #4CC2FF / Disabled #4A4A4A)
+      (Default: $00FFCD60;        Disabled: $004A4A4A;    Focused: $00FFCD60;     Active: $00FFCD60;      Hot: $00FFD67C;         Pressed: $00FFC24C),
+      // - TrackFlat (#404040)
+      (Default: $00404040;        Disabled: $00303030;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight (#666666)
+      (Default: $00666666;        Disabled: $00383838;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow (#141414)
+      (Default: $00141414;        Disabled: $00282828;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight (#404040)
+      (Default: $00404040;        Disabled: $00303030;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow (#404040)
+      (Default: $00404040;        Disabled: $00303030;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor (#B8B8B8 / Disabled #505050)
+      (Default: $00B8B8B8;        Disabled: $00505050;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor (#808080 / Disabled #424242)
+      (Default: $00808080;        Disabled: $00424242;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat (#666666 / Active #888888 / Focused #60CDFF / Hot #999999 / Pressed #4CC2FF)
+      (Default: $00666666;        Disabled: $00424242;    Focused: $00FFCD60;     Active: $00888888;      Hot: $00999999;         Pressed: $00FFC24C),
+      // - ButtonHighlight (#6E6E6E)
+      (Default: $006E6E6E;        Disabled: $003E3E3E;    Focused: clNone;        Active: clNone;         Hot: $00808080;         Pressed: $001F1F1F),
+      // - ButtonShadow (#1F1F1F)
+      (Default: $001F1F1F;        Disabled: $002B2B2B;    Focused: $00FFCD60;     Active: $00888888;      Hot: $00999999;         Pressed: $006E6E6E),
+      // - ButtonThemeHighlight (#666666)
+      (Default: $00666666;        Disabled: $00424242;    Focused: $00FFCD60;     Active: $00888888;      Hot: $00999999;         Pressed: $00FFC24C),
+      // - ButtonThemeShadow (#666666)
+      (Default: $00666666;        Disabled: $00424242;    Focused: $00FFCD60;     Active: $00888888;      Hot: $00999999;         Pressed: $00FFC24C),
+      // - Button (#454545 / Hot #4F4F4F / Pressed #3A3A3A / Disabled #333333)
+      (Default: $00454545;        Disabled: $00333333;    Focused: $00454545;     Active: $00454545;      Hot: $004F4F4F;         Pressed: $003A3A3A),
+      // - ButtonAccent (#60CDFF / Hot #7CD6FF / Pressed #4CC2FF / Disabled #555555)
+      (Default: $00FFCD60;        Disabled: $00555555;    Focused: $00FFCD60;     Active: $00FFCD60;      Hot: $00FFD67C;         Pressed: $00FFC24C),
+      // - ButtonGrip (#CCCCCC / Active #60CDFF / Hot #FFFFFF / Pressed #4CC2FF / Disabled #555555)
+      (Default: $00CCCCCC;        Disabled: $00555555;    Focused: $00FFCD60;     Active: $00FFCD60;      Hot: $00FFFFFF;         Pressed: $00FFC24C),
+      // - ButtonGripHighlight (#5A5A5A)
+      (Default: $005A5A5A;        Disabled: $003A3A3A;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect (#60CDFF)
+      (Default: $00FFCD60;        Disabled: clNone;       Focused: $00FFCD60;     Active: $00FFCD60;      Hot: $00FFD67C;         Pressed: $00FFC24C)
+    ),
+
+    //--------------------------------------------------------------------------
+    // TTrackBarColorScheme.Classic - Refined classic 3D Win32 appearance
+    //--------------------------------------------------------------------------
+    (
+      // Control colors
+      // - Default
+      (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - Text
+      (Default: clWindowText;     Disabled: clGrayText;   Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Track colors
+      // - Track
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackFill
+      (Default: clHighlight;      Disabled: clNone;       Focused: clHighlight;   Active: clNone;         Hot: clHotLight;        Pressed: clHighlight),
+      // - TrackFlat
+      (Default: cl3DDkShadow;     Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackHighlight
+      (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeHighlight
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TrackThemeShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Tick colors
+      // - TickMajor
+      (Default: cl3DDkShadow;     Disabled: clGrayText;   Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - TickMinor
+      (Default: clBtnShadow;      Disabled: clGrayText;   Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+
+      // Button colors
+      // - ButtonFlat
+      (Default: cl3DDkShadow;     Disabled: clBtnShadow;  Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
+      // - ButtonHighlight
+      (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clBtnHighlight;    Pressed: clBtnShadow),
+      // - ButtonShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clBtnHighlight),
+      // - ButtonThemeHighlight
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
+      // - ButtonThemeShadow
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
+      // - Button
+      (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonAccent
+      (Default: clHighlight;      Disabled: clNone;       Focused: clHighlight;   Active: clHighlight;    Hot: clHotLight;        Pressed: clHighlight),
+      // - ButtonGrip
+      (Default: cl3DDkShadow;     Disabled: clBtnShadow;  Focused: clNone;        Active: clHighlight;    Hot: clWindowText;      Pressed: clHighlight),
+      // - ButtonGripHighlight
+      (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
+      // - ButtonFocusRect
+      (Default: cl3DDkShadow;     Disabled: clNone;       Focused: cl3DDkShadow;  Active: cl3DDkShadow;   Hot: cl3DDkShadow;      Pressed: cl3DDkShadow)
+    )
   );
 
 //------------------------------------------------------------------------------
@@ -2403,6 +2610,7 @@ uses
   LCLIntf,
 {$else}
   Windows,
+  Themes,
 {$endif}
   Math,
   SysUtils,
@@ -2443,6 +2651,15 @@ end;
 function Desaturate(Color: TColor): TColor32; overload;
 begin
   Result := Desaturate(Color32(Color));
+end;
+
+// Creates a low-contrast "disabled" color by desaturating and blending toward
+// Background (Weight ~40% foreground, ~60% background). Unlike Desaturate
+// alone, this visibly dims neutral grays as well as chromatic colors.
+function DimDisabledColor(Color, Background: TColor32; Weight: Byte = 102): TColor32;
+begin
+  Result := CombineReg(Desaturate(Color), Background, Weight);
+  Result := (Color and $FF000000) or (Result and $00FFFFFF);
 end;
 
 
@@ -2747,131 +2964,154 @@ end;
 
 function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarItemStates; Default: TColor32): TColor32;
 
-  function GetColor(AColor: TColor): TColor32; overload;
+  function ResolveColor(AColor: TColor): TColor32;
   begin
-    Result := Color32(AColor);
+{$ifndef FPC}
+    if (FColorScheme = TTrackBarColorScheme.System) and (StyleServices.Enabled) then
+      Result := Color32(StyleServices.GetSystemColor(AColor))
+    else
+{$endif}
+      Result := Color32(AColor);
   end;
 
-  function GetColor(const AColorItem: TrackBarColorItem; AState: TTrackBarItemStates = []): TColor32; overload;
+  function GetBackgroundColor: TColor32;
+  begin
+    if (FColorScheme in [TTrackBarColorScheme.FluentLight, TTrackBarColorScheme.FluentDark]) and (ParentColor) then
+      Result := ResolveColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.Default].Default)
+    else
+    if (Self.Color <> clDefault) then
+      Result := ResolveColor(Self.Color)
+    else
+      Result := ResolveColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.Default].Default);
+  end;
+
+  function GetSchemeColor(const AColorItem: TrackBarColorItem; AState: TTrackBarItemStates = []): TColor32;
   begin
     if (TTrackBarItemState.Disabled in AState) then
     begin
       if (AColorItem.Disabled <> clNone) and (AColorItem.Disabled <> clDefault) then
-        Result := GetColor(AColorItem.Disabled)
+        Result := ResolveColor(AColorItem.Disabled)
       else
-        Result := Desaturate(AColorItem.Default);
+        Result := DimDisabledColor(ResolveColor(AColorItem.Default), GetBackgroundColor);
     end else
     if (TTrackBarItemState.Pressed in AState) and (AColorItem.Pressed <> clNone) and (AColorItem.Pressed <> clDefault) then
-      Result := GetColor(AColorItem.Pressed)
-    else
-    if (TTrackBarItemState.Focused in AState) and (AColorItem.Focused <> clNone) and (AColorItem.Focused <> clDefault) then
-      Result := GetColor(AColorItem.Focused)
+      Result := ResolveColor(AColorItem.Pressed)
     else
     if (TTrackBarItemState.Hot in AState) and (AColorItem.Hot <> clNone) and (AColorItem.Hot <> clDefault) then
-      Result := GetColor(AColorItem.Hot)
+      Result := ResolveColor(AColorItem.Hot)
+    else
+    if (TTrackBarItemState.Focused in AState) and (AColorItem.Focused <> clNone) and (AColorItem.Focused <> clDefault) then
+      Result := ResolveColor(AColorItem.Focused)
     else
     if (TTrackBarItemState.Active in AState) and (AColorItem.Active <> clNone) and (AColorItem.Active <> clDefault) then
-      Result := GetColor(AColorItem.Active)
+      Result := ResolveColor(AColorItem.Active)
     else
-      Result := GetColor(AColorItem.Default);
+      Result := ResolveColor(AColorItem.Default);
   end;
 
 var
-  ColorBtnFace: TColor32;
-  ColorHot: TColor32;
+  ColorItem: TrackBarColorItem;
+  BgColor: TColor32;
+  FaceColor: TColor32;
+  AccentColor: TColor32;
 begin
-
   if (Default <> clDefault32) then
   begin
-    // Default is user-supplied custom color; Use that if specified
-
+    // Default is user-supplied custom color; apply subtle state feedback
     if (TTrackBarItemState.Disabled in State) then
-      Result := Desaturate(Default)
+      Result := DimDisabledColor(Default, GetBackgroundColor)
     else
+    if (Item in [TTrackBarColor.Button, TTrackBarColor.ButtonAccent, TTrackBarColor.ButtonGrip]) then
+    begin
+      if (TTrackBarItemState.Pressed in State) then
+        Result := (Default and $FF000000) or (CombineReg(clBlack32, Default, 56) and $00FFFFFF)
+      else
+      if (TTrackBarItemState.Hot in State) then
+        Result := (Default and $FF000000) or (CombineReg(clWhite32, Default, 48) and $00FFFFFF)
+      else
+        Result := Default;
+    end else
       Result := Default;
 
     exit;
   end;
 
+  ColorItem := TrackBarDefaultColors[FColorScheme][Item];
+
   case Item of
     TTrackBarColor.Default:
-      if (Self.Color <> clDefault) then
-        Result := GetColor(Self.Color)
-      else
-        Result := GetColor(TrackBarDefaultColors[Item]);
+      Result := GetBackgroundColor;
 
     TTrackBarColor.Track:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.TrackFlat, TTrackBarColor.ButtonFlat:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.TrackThemeHighlight:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.TrackThemeShadow:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.TrackHighlight, TTrackBarColor.ButtonGripHighlight:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.TrackShadow:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.ButtonHighlight:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.ButtonShadow:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.ButtonThemeHighlight:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
-
-    TTrackBarColor.ButtonThemeShadow:
-      Result := GetColor(TrackBarDefaultColors[Item], State);
+      begin
+        Result := GetSchemeColor(ColorItem, State);
+        // In System scheme, soften clBtnShadow toward the background for a refined neutral rail
+        if (FColorScheme = TTrackBarColorScheme.System) and (not (TTrackBarItemState.Disabled in State)) then
+          Result := CombineReg(Result, GetBackgroundColor, 140);
+      end;
 
     TTrackBarColor.Button:
       begin
-        ColorBtnFace := GetColor(TrackBarDefaultColors[Item]);
+        if (TTrackBarItemState.Disabled in State) then
+        begin
+          if (ColorItem.Disabled <> clNone) and (ColorItem.Disabled <> clDefault) then
+            Result := ResolveColor(ColorItem.Disabled)
+          else
+          begin
+            BgColor := GetBackgroundColor;
+            Result := DimDisabledColor(ResolveColor(ColorItem.Default), BgColor, 150);
+          end;
+          exit;
+        end;
+
+        // If the scheme specifies explicit Hot/Pressed colors, use them directly
+        if (TTrackBarItemState.Pressed in State) and (ColorItem.Pressed <> clNone) and (ColorItem.Pressed <> clDefault) then
+          Exit(ResolveColor(ColorItem.Pressed));
+        if (TTrackBarItemState.Hot in State) and (ColorItem.Hot <> clNone) and (ColorItem.Hot <> clDefault) then
+          Exit(ResolveColor(ColorItem.Hot));
+
+        FaceColor := GetSchemeColor(ColorItem, State);
 
         if ([TTrackBarItemState.Pressed, TTrackBarItemState.Hot] * State = []) then
-          Exit(ColorBtnFace);
+          Exit(FaceColor);
 
-        // Since we're unable to get a suitable color from the system
-        // we will have to construct one manually:
-        ColorHot := GetColor(TrackBarDefaultColors[Item], [TTrackBarItemState.Hot]);
-        if (ColorHot = ColorBtnFace) then
-          ColorHot := GetColor(clHotLight);
-        if (ColorHot = ColorBtnFace) then
-          Exit(ColorBtnFace);
-
+        // Smoothly interpolate toward the scheme's accent color for Hot / Pressed
+        AccentColor := GetSchemeColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.ButtonAccent], State);
         if (TTrackBarItemState.Pressed in State) then
-        begin
-          ColorBtnFace := SetAlpha(ColorBtnFace, 192);
-          ColorHot := SetAlpha(ColorHot, 240);
-        end else
-        if (TTrackBarItemState.Hot in State) then
-        begin
-          ColorBtnFace := SetAlpha(ColorBtnFace, 240);
-          ColorHot := SetAlpha(ColorHot, 240);
-        end;
-        Result := BlendColorAdd(ColorBtnFace, ColorHot);
+          Result := CombineReg(AccentColor, FaceColor, 76)
+        else
+          Result := CombineReg(AccentColor, FaceColor, 38);
       end;
-
-    TTrackBarColor.ButtonFocusRect:
-      Result := GetItemColor(TTrackBarColor.Button, State) xor $00FFFFFF; // Inverse
 
     TTrackBarColor.ButtonGrip:
       begin
         if (not Enabled) then
           Include(State, TTrackBarItemState.Disabled);
-        Result := GetColor(TrackBarDefaultColors[Item], State);
-      end
+        Result := GetSchemeColor(ColorItem, State);
+      end;
+
+    TTrackBarColor.Text,
+    TTrackBarColor.TrackFill,
+    TTrackBarColor.TrackFlat,
+    TTrackBarColor.TrackHighlight,
+    TTrackBarColor.TrackShadow,
+    TTrackBarColor.TrackThemeHighlight,
+    TTrackBarColor.TrackThemeShadow,
+    TTrackBarColor.TickMajor,
+    TTrackBarColor.TickMinor,
+    TTrackBarColor.ButtonFlat,
+    TTrackBarColor.ButtonHighlight,
+    TTrackBarColor.ButtonShadow,
+    TTrackBarColor.ButtonThemeHighlight,
+    TTrackBarColor.ButtonThemeShadow,
+    TTrackBarColor.ButtonAccent,
+    TTrackBarColor.ButtonGripHighlight,
+    TTrackBarColor.ButtonFocusRect:
+      Result := GetSchemeColor(ColorItem, State);
 
   else
     Result := clRed32; // Error!
   end;
-
 end;
 
 function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; Default: TColor32): TColor32;
@@ -2908,12 +3148,16 @@ end;
 procedure TCustomTrackBar32.CMColorChanged(var Message: TMessage);
 begin
   inherited;
+  InvalidateTicksPaintData;
+  InvalidateFont;
   Invalidate;
 end;
 
 procedure TCustomTrackBar32.CMEnabledChanged(var Msg: TMessage);
 begin
   inherited;
+  InvalidateTicksPaintData;
+  InvalidateFont;
   Invalidate;
 end;
 
@@ -3055,11 +3299,28 @@ begin
 end;
 
 procedure TCustomTrackBar32.UpdateFont(Force: boolean);
+var
+  TextState: TTrackBarItemStates;
+  CustomColor: TColor32;
+  ResolvedColor: TColor32;
 begin
-  // Update backend font with control font
+  // Update backend font with control font and scheme/disabled text color
   if (not FFontIsValid) or (Force) then
   begin
     Buffer.Font.Assign(Font);
+
+    TextState := [];
+    if (not Enabled) then
+      Include(TextState, TTrackBarItemState.Disabled);
+
+    if (Font.Color = clWindowText) or (Font.Color = clDefault) then
+      CustomColor := clDefault32
+    else
+      CustomColor := Color32(Font.Color);
+
+    ResolvedColor := GetItemColor(TTrackBarColor.Text, TextState, CustomColor);
+    Buffer.Font.Color := WinColor(ResolvedColor);
+
     FFontIsValid := True;
   end;
 end;
@@ -3079,6 +3340,10 @@ begin
   begin
     if (Focused) then
       Include(FPaintInfo.State, TTrackBarItemState.Focused);
+    if (MouseInControl) then
+      Include(FPaintInfo.State, TTrackBarItemState.Hot);
+    if (FTracking) then
+      Include(FPaintInfo.State, TTrackBarItemState.Pressed);
   end else
     Include(FPaintInfo.State, TTrackBarItemState.Disabled);
 
@@ -3621,10 +3886,17 @@ begin
   Key := 0;
 end;
 
+procedure TCustomTrackBar32.MouseEnter;
+begin
+  inherited;
+  Invalidate;
+end;
+
 procedure TCustomTrackBar32.MouseLeave;
 begin
   inherited;
   HotButton := -1;
+  Invalidate;
 end;
 
 procedure TCustomTrackBar32.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -4340,6 +4612,18 @@ begin
 
   // Value range changes can affect label/caption formatted widths (and AutoSize)
   InvalidatePaintInfo(TTrackBarPaintInfoState.ElementSize);
+  Invalidate;
+end;
+
+procedure TCustomTrackBar32.SetColorScheme(const Value: TTrackBarColorScheme);
+begin
+  if (FColorScheme = Value) then
+    exit;
+
+  FColorScheme := Value;
+
+  InvalidateTicksPaintData;
+  InvalidateFont;
   Invalidate;
 end;
 
@@ -5381,6 +5665,8 @@ begin
 
   FBorderStyle := TTrackBarBorderStyle.Bevel;
   FColor := clDefault32;
+  FSelectionColor := clDefault32;
+  FShowSelection := True;
   FSize := DefaultSize;
   FCursor := crHandPoint;
 end;
@@ -5548,6 +5834,8 @@ begin
     begin
       BorderStyle := TTrackBarTrackStyle(Source).BorderStyle;
       Color := TTrackBarTrackStyle(Source).Color;
+      SelectionColor := TTrackBarTrackStyle(Source).SelectionColor;
+      ShowSelection := TTrackBarTrackStyle(Source).ShowSelection;
       Size := TTrackBarTrackStyle(Source).Size;
       Cursor := TTrackBarTrackStyle(Source).Cursor;
       OnPaint := TTrackBarTrackStyle(Source).OnPaint;
@@ -5659,11 +5947,77 @@ begin
     exit;
 
   Color := FTrackBar.GetItemColor(TTrackBarColor.Track, APaintInfo.State, APaintData.TrackColors.ColorFill);
-  if (TColor32Entry(Color).A = 0) then
+  if (TColor32Entry(Color).A <> 0) then
+    // Note: FillRect doesn't paint the right/bottom edge of the specified rect
+    Buffer.FillRectS(APaintData.TrackRect, Color);
+
+  if (FShowSelection) then
+    PaintSelection(Buffer, APaintInfo, APaintData);
+end;
+
+procedure TTrackBarTrackStyle.PaintSelection(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData);
+var
+  SelectionRect: TRect;
+  SelectionColor: TColor32;
+  ButtonCount: integer;
+  Center1, Center2: integer;
+  FirstRect, LastRect: TRect;
+begin
+  if (APaintData.TrackRect.Height <= 0) or (APaintData.TrackRect.Width <= 0) then
     exit;
 
-  // Note: FillRect doesn't paint the right/bottom edge of the specified rect
-  Buffer.FillRectS(APaintData.TrackRect, Color);
+  // Ensure button rects are up to date so we can align the active fill to the thumb center(s)
+  FTrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.ButtonRects);
+  ButtonCount := Length(FTrackBar.FPaintInfo.ButtonRects);
+  if (ButtonCount = 0) then
+    exit;
+
+  SelectionColor := FTrackBar.GetItemColor(TTrackBarColor.TrackFill, APaintInfo.State, FSelectionColor);
+  if (TColor32Entry(SelectionColor).A = 0) then
+    exit;
+
+  SelectionRect := APaintData.TrackRect;
+  FirstRect := FTrackBar.FPaintInfo.ButtonRects[0];
+
+  if (ButtonCount = 1) then
+  begin
+    // Single-thumb trackbar: fill from min end of track to thumb center
+    if (FTrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    begin
+      Center1 := (FirstRect.Left + FirstRect.Right) div 2;
+      if (FTrackBar.Reverse) then
+        SelectionRect.Left := Max(SelectionRect.Left, Min(SelectionRect.Right, Center1))
+      else
+        SelectionRect.Right := Max(SelectionRect.Left, Min(SelectionRect.Right, Center1));
+    end else
+    begin
+      Center1 := (FirstRect.Top + FirstRect.Bottom) div 2;
+      if (FTrackBar.Reverse) then
+        SelectionRect.Top := Max(SelectionRect.Top, Min(SelectionRect.Bottom, Center1))
+      else
+        SelectionRect.Bottom := Max(SelectionRect.Top, Min(SelectionRect.Bottom, Center1));
+    end;
+  end else
+  begin
+    // Multi-thumb rangebar: fill between first and last thumb centers
+    LastRect := FTrackBar.FPaintInfo.ButtonRects[ButtonCount - 1];
+    if (FTrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    begin
+      Center1 := (FirstRect.Left + FirstRect.Right) div 2;
+      Center2 := (LastRect.Left + LastRect.Right) div 2;
+      SelectionRect.Left := Max(SelectionRect.Left, Min(Center1, Center2));
+      SelectionRect.Right := Min(SelectionRect.Right, Max(Center1, Center2));
+    end else
+    begin
+      Center1 := (FirstRect.Top + FirstRect.Bottom) div 2;
+      Center2 := (LastRect.Top + LastRect.Bottom) div 2;
+      SelectionRect.Top := Max(SelectionRect.Top, Min(Center1, Center2));
+      SelectionRect.Bottom := Min(SelectionRect.Bottom, Max(Center1, Center2));
+    end;
+  end;
+
+  if (SelectionRect.Right > SelectionRect.Left) and (SelectionRect.Bottom > SelectionRect.Top) then
+    Buffer.FillRectS(SelectionRect, SelectionColor);
 end;
 
 procedure TTrackBarTrackStyle.PaintInfoInvalidatedNotification(PaintInfoState: TTrackBarPaintInfoState);
@@ -5699,6 +6053,26 @@ begin
     exit;
 
   FColor := Value;
+
+  Changed;
+end;
+
+procedure TTrackBarTrackStyle.SetSelectionColor(const Value: TColor32);
+begin
+  if (FSelectionColor = Value) then
+    exit;
+
+  FSelectionColor := Value;
+
+  Changed;
+end;
+
+procedure TTrackBarTrackStyle.SetShowSelection(const Value: boolean);
+begin
+  if (FShowSelection = Value) then
+    exit;
+
+  FShowSelection := Value;
 
   Changed;
 end;
@@ -5781,8 +6155,8 @@ begin
 
   if (Disabled) then
   begin
-    Color1 := Desaturate(Color1);
-    Color2 := Desaturate(Color2);
+    Color1 := DimDisabledColor(Color1, Trackbar.GetItemColor(TTrackBarColor.Default));
+    Color2 := DimDisabledColor(Color2, Trackbar.GetItemColor(TTrackBarColor.Default));
   end;
 
   if (Trackbar.Orientation = TTrackBarOrientation.Horizontal) then
@@ -6395,7 +6769,7 @@ begin
   GR32.InflateRect(r, -3, -3);
 
   if (TTrackBarItemState.Disabled in APaintData.State) then
-    Color := Desaturate(FColor)
+    Color := DimDisabledColor(FColor, FTrackBar.GetItemColor(TTrackBarColor.Default))
   else
     Color := FColor;
 
@@ -6870,6 +7244,16 @@ begin
   OuterRadius := (Size - FBorderWidth) * 0.5 - 0.5; // 0.5 for AA
   InnerRadius := OuterRadius - FInnerMargin;
 
+  // WinUI 3 / Fluent tactile feedback: expand inner core on Hot, contract on Pressed
+  if (InnerRadius > 0) and (not (TTrackBarItemState.Disabled in APaintData.State)) then
+  begin
+    if (TTrackBarItemState.Pressed in APaintData.State) then
+      InnerRadius := Max(1.0, InnerRadius * 0.78)
+    else
+    if (TTrackBarItemState.Hot in APaintData.State) then
+      InnerRadius := Min(OuterRadius - FBorderWidth * 0.5, InnerRadius * 1.15);
+  end;
+
   if (OuterRadius > 0) and ((FInnerMargin > 0) or (FBorderWidth > 0)) then
   begin
     OuterCircle := Circle(Center, OuterRadius);
@@ -6892,15 +7276,21 @@ begin
   if (OuterRadius > 0) and (FBorderWidth > 0) and (FInnerMargin = 0) then
     PolylineFS(Buffer, OuterCircle, BorderColor, True, FBorderWidth);
 
+  // Focus ring around outer circle when focused and active
+  if (FFocusRect) and (OuterRadius > 0) and
+    ([TTrackBarItemState.Focused, TTrackBarItemState.Active] * APaintData.State = [TTrackBarItemState.Focused, TTrackBarItemState.Active]) then
+  begin
+    if (Length(OuterCircle) = 0) then
+      OuterCircle := Circle(Center, OuterRadius);
+    PolylineFS(Buffer, OuterCircle, Trackbar.GetItemColor(TTrackBarColor.ButtonFocusRect, APaintData.State), True, Max(1.5, FBorderWidth));
+  end;
+
   Result := True;
 end;
 
 function TTrackBarButtonStyleRound.GetFillColor(const APaintData: TTrackBarButtonPaintData): TColor32;
 begin
-  if ([TTrackBarItemState.Focused, TTrackBarItemState.Active] * APaintData.State = [TTrackBarItemState.Focused, TTrackBarItemState.Active]) then
-    Result := Trackbar.GetItemColor(TTrackBarColor.ButtonHighlight, APaintData.State)
-  else
-    Result := clNone32
+  Result := Trackbar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State);
 end;
 
 function TTrackBarButtonStyleRound.GetButtonSize: TSize;
@@ -7009,7 +7399,7 @@ begin
   Result := FColor;
 
   if (Result <> clNone32) and (TTrackBarItemState.Disabled in APaintData.State) then
-    Result := Desaturate(Result);
+    Result := DimDisabledColor(Result, Trackbar.GetItemColor(TTrackBarColor.Default));
 end;
 
 procedure TTrackBarButtonStyleColorRound.SetColor(const Value: TColor32);
@@ -7129,7 +7519,7 @@ constructor TTrackBarButtonStyleTriangle.Create(ATrackbar: TCustomTrackBar32);
 begin
   inherited;
 
-  FColor := clDimGray32;
+  FColor := clDefault32;
   FPosition := TTrackBarPosition.BottomRight;
   FSize := DefaultSize;
   FMargin := DefaultMargin;
@@ -7223,10 +7613,7 @@ begin
 
   end;
 
-  if (TTrackBarItemState.Disabled in APaintData.State) then
-    FillColor := Desaturate(FColor)
-  else
-    FillColor := FColor;
+  FillColor := FTrackBar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State, FColor);
 
   // Render directly with PolygonFS to avoid per-frame TCanvas32/brush allocations
   PolygonFS(Buffer, Triangle, FillColor);
@@ -7407,7 +7794,7 @@ begin
   Width := DefaultWidth;
   Height := DefaultHeight;
   FMargin := DefaultMargin;
-  FColor := clBlack32;
+  FColor := clDefault32;
 end;
 
 procedure TTrackBarButtonStyleArrow.Assign(Source: TPersistent);
@@ -7490,9 +7877,7 @@ begin
       y := y - 0.5;
   end;
 
-  ColorArrow := FColor;
-  if (TTrackBarItemState.Disabled in APaintData.State) then
-    ColorArrow := Desaturate(ColorArrow);
+  ColorArrow := FTrackBar.GetItemColor(TTrackBarColor.ButtonGrip, APaintData.State, FColor);
 
   if (ActualOrientation = TTrackBarOrientation.Horizontal) then
   begin
@@ -7605,7 +7990,7 @@ end;
 constructor TTrackBarButtonStylePointer.Create(ATrackbar: TCustomTrackBar32);
 begin
   inherited;
-  Color := clDodgerBlue32;
+  Color := clDefault32;
   Width := DefaultWidth;
   Height := DefaultHeight;
   FocusRect := False;
@@ -7650,9 +8035,7 @@ begin
     HalfSize := r.Height / 2;
   end;
 
-  ColorArrow := FColor;
-  if (TTrackBarItemState.Disabled in APaintData.State) then
-    ColorArrow := Desaturate(ColorArrow);
+  ColorArrow := FTrackBar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State, FColor);
 
   if (ActualOrientation = TTrackBarOrientation.Horizontal) then
   begin
@@ -7810,9 +8193,7 @@ begin
   else
     Size := r.Height;
 
-  ColorArrow := FColor;
-  if (TTrackBarItemState.Disabled in APaintData.State) then
-    ColorArrow := Desaturate(ColorArrow);
+  ColorArrow := FTrackBar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State, FColor);
 
   MinSize := 0;
   MaxSize := 0;
@@ -8858,7 +9239,7 @@ begin
   begin
     SetLength(APaintData.LevelInfo, 1);
     APaintData.LevelInfo[0].Size := Size;
-    APaintData.LevelInfo[0].Color := Color;
+    APaintData.LevelInfo[0].Color := FTrackBar.GetItemColor(TTrackBarColor.TickMajor, APaintInfo.State, FColor);
   end else
     SetLength(APaintData.LevelInfo, 0);
 end;
@@ -9034,8 +9415,8 @@ begin
   inherited;
 
   FLevels := DefaultLevels;
-  FColor[mmMajor] := clBlack32;
-  FColor[mmMinor] := clDarkGrey32;
+  FColor[mmMajor] := clDefault32;
+  FColor[mmMinor] := clDefault32;
   FSize[mmMajor] := DefaultSizeMajor;
   FSize[mmMinor] := DefaultSizeMinor;
 end;
@@ -9050,11 +9431,15 @@ var
   PaintMajor, PaintMinor: boolean;
   Size: integer;
   i: integer;
+  ResolvedMajor, ResolvedMinor: TColor32;
 begin
   // The size specifies the ending point relative to InnerRect, going outward.
   // Both major and minor ticks are optional.
   PaintMajor := (FSize[mmMajor] > 0);
   PaintMinor := (FSize[mmMinor] > 0);
+
+  ResolvedMajor := FTrackBar.GetItemColor(TTrackBarColor.TickMajor, APaintInfo.State, FColor[mmMajor]);
+  ResolvedMinor := FTrackBar.GetItemColor(TTrackBarColor.TickMinor, APaintInfo.State, FColor[mmMinor]);
 
   // If we have both a major and a minor size then we can use the
   // tick levels to interpolate between them. Correspondingly, we
@@ -9069,7 +9454,7 @@ begin
     for i := 0 to FLevels-1 do
     begin
       APaintData.LevelInfo[i].Size := FSize[mmMinor] + MulDiv(Size, FLevels - 1 - i, FLevels - 1);
-      APaintData.LevelInfo[i].Color := CombineReg(FColor[mmMajor], FColor[mmMinor], MulDiv(255, FLevels - 1 - i, FLevels - 1));
+      APaintData.LevelInfo[i].Color := CombineReg(ResolvedMajor, ResolvedMinor, MulDiv(255, FLevels - 1 - i, FLevels - 1));
     end;
   end else
   if (PaintMajor or PaintMinor) then
@@ -9078,11 +9463,11 @@ begin
     if (PaintMajor) then
     begin
       APaintData.LevelInfo[0].Size := FSize[mmMajor];
-      APaintData.LevelInfo[0].Color := FColor[mmMajor];
+      APaintData.LevelInfo[0].Color := ResolvedMajor;
     end else
     begin
       APaintData.LevelInfo[0].Size := FSize[mmMinor];
-      APaintData.LevelInfo[0].Color := FColor[mmMinor];
+      APaintData.LevelInfo[0].Color := ResolvedMinor;
     end;
   end else
     SetLength(APaintData.LevelInfo, 0);
