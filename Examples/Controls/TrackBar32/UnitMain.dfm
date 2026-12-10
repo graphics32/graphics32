@@ -9,6 +9,7 @@ object FormMain: TFormMain
   Position = poScreenCenter
   ShowHint = True
   OnCreate = FormCreate
+  OnResize = FormResize
   TextHeight = 15
   object StatusBar: TStatusBar
     Left = 0
@@ -37,39 +38,47 @@ object FormMain: TFormMain
       Left = 0
       Top = 0
       Width = 181
-      Height = 160
+      Height = 161
       Align = alTop
       AutoSize = True
       BevelOuter = bvNone
       Padding.Bottom = 10
       TabOrder = 0
       object LabelAlign: TLabel
-        Left = 6
-        Top = 3
+        Left = 10
+        Top = 32
         Width = 31
         Height = 15
         Caption = '&Align:'
         FocusControl = ComboBoxAlign
       end
       object LabelOrientation: TLabel
-        Left = 6
-        Top = 32
+        Left = 10
+        Top = 61
         Width = 63
         Height = 15
         Caption = '&Orientation:'
         FocusControl = ComboBoxOrientation
       end
       object LabelToolTip: TLabel
-        Left = 6
-        Top = 61
+        Left = 10
+        Top = 90
         Width = 39
         Height = 15
         Caption = '&Tooltip:'
         FocusControl = ComboBoxToolTip
       end
+      object Label2: TLabel
+        Left = 10
+        Top = 3
+        Width = 39
+        Height = 15
+        Caption = '&Theme:'
+        FocusControl = ComboBoxColorScheme
+      end
       object ComboBoxAlign: TComboBox
-        Left = 76
-        Top = 0
+        Left = 80
+        Top = 29
         Width = 101
         Height = 23
         Style = csDropDownList
@@ -86,9 +95,9 @@ object FormMain: TFormMain
           'alClient')
       end
       object CheckBoxAutoSize: TCheckBox
-        Left = 6
-        Top = 87
-        Width = 78
+        Left = 10
+        Top = 116
+        Width = 76
         Height = 17
         Caption = 'A&utoSize'
         Checked = True
@@ -97,8 +106,8 @@ object FormMain: TFormMain
         OnClick = CheckBoxAutoSizeClick
       end
       object ComboBoxOrientation: TComboBox
-        Left = 75
-        Top = 29
+        Left = 79
+        Top = 58
         Width = 102
         Height = 23
         Style = csDropDownList
@@ -111,9 +120,9 @@ object FormMain: TFormMain
           'Vertical')
       end
       object CheckBoxEnabled: TCheckBox
-        Left = 96
-        Top = 87
-        Width = 81
+        Left = 92
+        Top = 116
+        Width = 89
         Height = 17
         Caption = '&Enabled'
         Checked = True
@@ -122,17 +131,17 @@ object FormMain: TFormMain
         OnClick = CheckBoxEnabledClick
       end
       object CheckBoxReverse: TCheckBox
-        Left = 6
-        Top = 110
-        Width = 97
+        Left = 10
+        Top = 134
+        Width = 76
         Height = 17
         Caption = '&Reverse'
         TabOrder = 4
         OnClick = CheckBoxReverseClick
       end
       object ComboBoxToolTip: TComboBox
-        Left = 75
-        Top = 58
+        Left = 79
+        Top = 87
         Width = 102
         Height = 23
         Style = csDropDownList
@@ -147,23 +156,40 @@ object FormMain: TFormMain
           'Value')
       end
       object CheckBoxParentColor: TCheckBox
-        Left = 6
-        Top = 133
-        Width = 95
+        Left = 92
+        Top = 134
+        Width = 89
         Height = 17
         Caption = 'Parent color'
         TabOrder = 6
         OnClick = CheckBoxParentColorClick
       end
+      object ComboBoxColorScheme: TComboBox
+        Left = 80
+        Top = 0
+        Width = 101
+        Height = 23
+        Style = csDropDownList
+        ItemIndex = 0
+        TabOrder = 7
+        Text = 'System'
+        OnChange = ComboBoxColorSchemeChange
+        Items.Strings = (
+          'System'
+          'FluentLight'
+          'FluentDark'
+          'Classic')
+      end
     end
     object GroupBoxTrack: TGroupBox
       Left = 0
-      Top = 366
+      Top = 367
       Width = 181
       Height = 165
       Align = alTop
       Caption = 'T&rack'
       TabOrder = 1
+      ExplicitTop = 366
       object LabelTrackStyle: TLabel
         Left = 10
         Top = 47
@@ -271,12 +297,13 @@ object FormMain: TFormMain
     end
     object GroupBoxTicks: TGroupBox
       Left = 0
-      Top = 531
+      Top = 532
       Width = 181
       Height = 134
       Align = alTop
       Caption = 'T&ick marks'
       TabOrder = 2
+      ExplicitTop = 531
       object LabelTicksLevels: TLabel
         Left = 10
         Top = 102
@@ -339,12 +366,13 @@ object FormMain: TFormMain
     end
     object GroupBoxButton: TGroupBox
       Left = 0
-      Top = 160
+      Top = 161
       Width = 181
       Height = 206
       Align = alTop
       Caption = '&Button'
       TabOrder = 3
+      ExplicitTop = 160
       object LabelButtonStyle: TLabel
         Left = 10
         Top = 79
@@ -477,12 +505,13 @@ object FormMain: TFormMain
     end
     object GroupBoxLabels: TGroupBox
       Left = 0
-      Top = 665
+      Top = 666
       Width = 181
       Height = 136
       Align = alTop
       Caption = '&Labels'
       TabOrder = 4
+      ExplicitTop = 665
       object LabelLabelsLevels: TLabel
         Left = 10
         Top = 73
@@ -544,12 +573,13 @@ object FormMain: TFormMain
     end
     object GroupBoxCaptions: TGroupBox
       Left = 0
-      Top = 801
+      Top = 802
       Width = 181
       Height = 147
       Align = alTop
       Caption = '&Captions'
       TabOrder = 5
+      ExplicitTop = 801
       object LabelCaptionsDisplayFormat: TLabel
         Left = 10
         Top = 98
@@ -606,77 +636,26 @@ object FormMain: TFormMain
     Width = 504
     Height = 495
     Align = alClient
+    BevelKind = bkFlat
     BevelOuter = bvNone
     TabOrder = 2
-    ExplicitLeft = 40
-    ExplicitTop = 64
-    ExplicitWidth = 261
-    ExplicitHeight = 189
     object Splitter1: TSplitter
       Left = 0
-      Top = 249
-      Width = 504
+      Top = 230
+      Width = 500
       Height = 3
       Cursor = crVSplit
       Align = alBottom
-      ExplicitLeft = -6
-      ExplicitTop = 198
-    end
-    object PanelTrackbar: TPanel
-      Left = 0
-      Top = 22
-      Width = 504
-      Height = 227
-      Align = alClient
-      TabOrder = 0
-      ExplicitHeight = 224
-      object TrackBar: TTrackBar32
-        Left = 160
-        Top = 48
-        Width = 200
-        Height = 35
-        ParentColor = False
-        Color = clWhite
-        AutoSize = True
-        TabOrder = 0
-        Captions.Visible = True
-        Captions.CaptionMin.Visible = True
-        Captions.CaptionMax.Visible = True
-        ToolTip.Enabled = False
-        Ticks.Position = []
-        ValueMin = -1.000000000000000000
-        ValueMax = 1.000000000000000000
-        ButtonStyleName = 'TTrackBarButtonStyleDots'
-        OnChanging = TrackBarChanging
-        OnChange = TrackBarChange
-      end
-    end
-    object PanelRangebar: TPanel
-      Left = 0
-      Top = 274
-      Width = 504
-      Height = 221
-      Align = alBottom
-      TabOrder = 1
-      object RangeBar: TRangeBar32
-        Left = 160
-        Top = 51
-        Width = 200
-        Height = 17
-        ParentColor = False
-        Color = clWhite
-        AutoSize = True
-        TabOrder = 0
-        ValueMax = 1.000000000000000000
-        ButtonLow.Direction = DownRight
-        OnChanging = TrackBarChanging
-        OnChange = TrackBarChange
-      end
+      ResizeStyle = rsUpdate
+      OnMoved = Splitter1Moved
+      ExplicitLeft = 12
+      ExplicitTop = 249
+      ExplicitWidth = 504
     end
     object PanelTrackbarHeader: TPanel
       Left = 0
       Top = 0
-      Width = 504
+      Width = 500
       Height = 22
       Align = alTop
       BevelOuter = bvNone
@@ -689,29 +668,110 @@ object FormMain: TFormMain
       Font.Style = [fsBold]
       ParentBackground = False
       ParentFont = False
-      TabOrder = 2
-      ExplicitLeft = 1
-      ExplicitTop = 1
-      ExplicitWidth = 502
+      TabOrder = 0
+      ExplicitWidth = 504
     end
-    object PanelRangebarHeader: TPanel
+    object PanelTop: TPanel
       Left = 0
-      Top = 252
-      Width = 504
-      Height = 22
+      Top = 22
+      Width = 500
+      Height = 208
+      Align = alClient
+      BevelOuter = bvNone
+      ParentBackground = False
+      ShowCaption = False
+      TabOrder = 1
+      ExplicitWidth = 504
+      ExplicitHeight = 212
+      object PanelTrackbar: TPanel
+        Left = 0
+        Top = 0
+        Width = 500
+        Height = 208
+        Align = alClient
+        BevelOuter = bvNone
+        ParentBackground = False
+        TabOrder = 0
+        ExplicitWidth = 504
+        ExplicitHeight = 212
+        object TrackBar: TTrackBar32
+          Left = 160
+          Top = 48
+          Width = 200
+          Height = 35
+          ParentColor = False
+          Color = clWhite
+          AutoSize = True
+          TabOrder = 0
+          Captions.Visible = True
+          Captions.CaptionMin.Visible = True
+          Captions.CaptionMax.Visible = True
+          ToolTip.Enabled = False
+          Ticks.Position = []
+          ValueMin = -1.000000000000000000
+          ValueMax = 1.000000000000000000
+          ButtonStyleName = 'TTrackBarButtonStyleDots'
+          OnChanging = TrackBarChanging
+          OnChange = TrackBarChange
+        end
+      end
+    end
+    object PanelBottom: TPanel
+      Left = 0
+      Top = 233
+      Width = 500
+      Height = 258
       Align = alBottom
       BevelOuter = bvNone
-      Caption = 'TRangeBar32'
-      Color = clHotLight
-      Font.Charset = DEFAULT_CHARSET
-      Font.Color = clHighlightText
-      Font.Height = -12
-      Font.Name = 'Segoe UI'
-      Font.Style = [fsBold]
       ParentBackground = False
-      ParentFont = False
-      TabOrder = 3
-      ExplicitTop = 248
+      ShowCaption = False
+      TabOrder = 2
+      ExplicitTop = 237
+      ExplicitWidth = 504
+      object PanelRangebar: TPanel
+        Left = 0
+        Top = 22
+        Width = 500
+        Height = 236
+        Align = alClient
+        BevelOuter = bvNone
+        ParentBackground = False
+        TabOrder = 0
+        ExplicitWidth = 504
+        object RangeBar: TRangeBar32
+          Left = 160
+          Top = 51
+          Width = 200
+          Height = 17
+          ParentColor = False
+          Color = clWhite
+          AutoSize = True
+          TabOrder = 0
+          ValueMax = 1.000000000000000000
+          ButtonLow.Direction = DownRight
+          OnChanging = TrackBarChanging
+          OnChange = TrackBarChange
+        end
+      end
+      object PanelRangebarHeader: TPanel
+        Left = 0
+        Top = 0
+        Width = 500
+        Height = 22
+        Align = alTop
+        BevelOuter = bvNone
+        Caption = 'TRangeBar32'
+        Color = clHotLight
+        Font.Charset = DEFAULT_CHARSET
+        Font.Color = clHighlightText
+        Font.Height = -12
+        Font.Name = 'Segoe UI'
+        Font.Style = [fsBold]
+        ParentBackground = False
+        ParentFont = False
+        TabOrder = 1
+        ExplicitWidth = 504
+      end
     end
   end
   object ColorDialog: TColorDialog
