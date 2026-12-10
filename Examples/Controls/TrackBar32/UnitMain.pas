@@ -87,6 +87,10 @@ type
     CheckBoxParentColor: TCheckBox;
     PanelTrackbarHeader: TPanel;
     PanelRangebarHeader: TPanel;
+    Label2: TLabel;
+    ComboBoxColorScheme: TComboBox;
+    PanelTop: TPanel;
+    PanelBottom: TPanel;
     procedure FormCreate(Sender: TObject);
     procedure ComboBoxAlignChange(Sender: TObject);
     procedure CheckBoxAutoSizeClick(Sender: TObject);
@@ -123,6 +127,7 @@ type
     procedure ComboBoxCaptionsDisplayFormatChange(Sender: TObject);
     procedure ComboBoxTickStyleChange(Sender: TObject);
     procedure CheckBoxParentColorClick(Sender: TObject);
+    procedure ComboBoxColorSchemeChange(Sender: TObject);
   private
     FChangeCount: integer;
     procedure BeginChange;
@@ -132,6 +137,7 @@ type
     procedure SyncProperties;
     procedure ResetTrackBarSize;
     procedure CenterTrackBar;
+    procedure UpdateColors;
   public
   end;
 
@@ -162,18 +168,36 @@ type
   TTrackBarButtonSimpleCracker = class(TCustomTrackBarButtonStyleSimple);
 
 procedure TFormMain.FormCreate(Sender: TObject);
-var
-  ButtonStyle: TTrackBarButtonStyleClass;
+
+  procedure LoadButtonStyles;
+  var
+    ButtonStyle: TTrackBarButtonStyleClass;
+  begin
+    ComboBoxButtonStyle.Items.Clear;
+    for ButtonStyle in TTrackBarButtonStyle.ButtonStyles do
+      ComboBoxButtonStyle.Items.AddObject(ButtonStyle.StyleName, TObject(ButtonStyle));
+  end;
+
+  procedure LoadColorSchemes;
+  var
+    ColorScheme: TTrackBarColorScheme;
+  begin
+    ComboBoxColorScheme.Items.Clear;
+    for ColorScheme := Low(ColorScheme) to High(ColorScheme) do
+      ComboBoxColorScheme.Items.Add(GetEnumName(TypeInfo(TTrackBarColorScheme), Ord(ColorScheme)));
+  end;
+
 begin
   BeginChange;
   try
 
-    ComboBoxButtonStyle.Items.Clear;
-    for ButtonStyle in TTrackBarButtonStyle.ButtonStyles do
-      ComboBoxButtonStyle.Items.AddObject(ButtonStyle.StyleName, TObject(ButtonStyle));
+    LoadButtonStyles;
+    LoadColorSchemes;
 
+    PanelBottom.Height := PanelTest.Height div 2;
     ResetTrackBarSize;
     CenterTrackBar;
+    UpdateColors;
 
   finally
     EndChange;
@@ -246,6 +270,7 @@ begin
     CheckBoxEnabled.Checked := TrackBar.Enabled;
     CheckBoxReverse.Checked := TrackBar.Reverse;
 
+    ComboBoxColorScheme.ItemIndex := Ord(TrackBar.ColorScheme);
     ComboBoxAlign.ItemIndex := Ord(TrackBar.Align);
     ComboBoxOrientation.ItemIndex := Ord(TrackBar.Orientation);
 
@@ -350,6 +375,35 @@ begin
 
   RangeBar.Left := (RangeBar.Parent.Width - RangeBar.Width) div 2;
   RangeBar.Top := (RangeBar.Parent.Height - RangeBar.Height) div 2;
+end;
+
+procedure TFormMain.UpdateColors;
+var
+  Color: TColor;
+begin
+  Color := TrackBarDefaultColors[TrackBar.ColorScheme][TTrackBarColor.Default].Default;
+  PanelTrackbar.Color := Color;
+  PanelRangebar.Color := Color;
+
+  if (not CheckBoxParentColor.Checked) then
+  begin
+    case TrackBar.ColorScheme of
+      TTrackBarColorScheme.System:
+        Color := clWhite;
+
+      TTrackBarColorScheme.FluentLight:
+        Color := clSilver;
+
+      TTrackBarColorScheme.FluentDark:
+        Color := clSilver;
+
+      TTrackBarColorScheme.Classic:
+        Color := clWhite;
+    end;
+
+    Trackbar.Color := Color;
+    Rangebar.Color := Color;
+  end;
 end;
 
 //------------------------------------------------------------------------------
@@ -952,11 +1006,7 @@ begin
     TrackBar.ParentColor := TCheckBox(Sender).Checked;
     RangeBar.ParentColor := TCheckBox(Sender).Checked;
 
-    // Change control color so its background becomes visible
-    if (not TrackBar.ParentColor) then
-      TrackBar.Color := clWhite;
-    if (not RangeBar.ParentColor) then
-      RangeBar.Color := clWhite;
+    UpdateColors;
 
   finally
     EndChange;
@@ -1194,7 +1244,23 @@ begin
   finally
     EndChange;
   end;
+end;
 
+procedure TFormMain.ComboBoxColorSchemeChange(Sender: TObject);
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    TrackBar.ColorScheme := TTrackBarColorScheme(TComboBox(Sender).ItemIndex);
+    RangeBar.ColorScheme := TTrackBarColorScheme(TComboBox(Sender).ItemIndex);
+
+    UpdateColors;
+
+  finally
+    EndChange;
+  end;
 end;
 
 end.
