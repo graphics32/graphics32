@@ -1,4 +1,4 @@
-unit UnitMain;
+﻿unit UnitMain;
 
 interface
 
@@ -14,7 +14,7 @@ uses
   Spin,
 {$endif}
   GR32, GR32_Image,
-  GR32.Controls.TrackBar, GR32_ColorSwatch;
+  GR32.Controls.TrackBar, GR32_ColorSwatch, Vcl.Buttons;
 
 type
 
@@ -24,7 +24,7 @@ type
     PanelTrackbar: TPanel;
     TrackBar: TTrackBar32;
     StatusBar: TStatusBar;
-    GroupBoxTrack: TGroupBox;
+    PanelSectionTrack: TPanel;
     LabelTrackStyle: TLabel;
     ComboBoxTrackStyle: TComboBox;
     CheckBoxTrackVisible: TCheckBox;
@@ -36,13 +36,13 @@ type
     LabelTrackColor: TLabel;
     ColorDialog: TColorDialog;
     ColorSwatchTrackColor2: TColorSwatch;
-    GroupBoxTicks: TGroupBox;
+    PanelSectionTicks: TPanel;
     LabelTicksLevels: TLabel;
     CheckBoxTicksTopLeft: TCheckBox;
     SpinEditTicksLevels: TSpinEdit;
     CheckBoxTicksBottomRight: TCheckBox;
     ScrollBoxProperties: TScrollBox;
-    PanelGenral: TPanel;
+    PanelSectionGeneral: TPanel;
     LabelAlign: TLabel;
     LabelOrientation: TLabel;
     LabelToolTip: TLabel;
@@ -52,7 +52,7 @@ type
     CheckBoxEnabled: TCheckBox;
     CheckBoxReverse: TCheckBox;
     ComboBoxToolTip: TComboBox;
-    GroupBoxButton: TGroupBox;
+    PanelSectionButton: TPanel;
     LabelButtonStyle: TLabel;
     LabelButtonSize: TLabel;
     LabelButtonBorder: TLabel;
@@ -65,14 +65,14 @@ type
     ComboBoxButtonOrientation: TComboBox;
     SpinEditButtonSize2: TSpinEdit;
     LabelButtonSizeX: TLabel;
-    GroupBoxLabels: TGroupBox;
+    PanelSectionLabels: TPanel;
     LabelLabelsLevels: TLabel;
     CheckBoxLabelsTopLeft: TCheckBox;
     SpinEditLabelsLevels: TSpinEdit;
     CheckBoxLabelsBottomRight: TCheckBox;
     LabelLabelsDisplayFormat: TLabel;
     ComboBoxLabelsDisplayFormat: TComboBox;
-    GroupBoxCaptions: TGroupBox;
+    PanelSectionCaptions: TPanel;
     LabelCaptionsDisplayFormat: TLabel;
     RadioButtonCaptionsAboveLeft: TRadioButton;
     RadioButtonCaptionsBelowRight: TRadioButton;
@@ -91,6 +91,31 @@ type
     ComboBoxColorScheme: TComboBox;
     PanelTop: TPanel;
     PanelBottom: TPanel;
+    PanelSectionHeaderGeneral: TPanel;
+    ButtonSectionExpandGeneral: TSpeedButton;
+    PanelSectionHeaderButton: TPanel;
+    ButtonSectionExpandButton: TSpeedButton;
+    PanelSectionHeaderTrack: TPanel;
+    ButtonSectionExpandTrack: TSpeedButton;
+    PanelSectionHeaderTicks: TPanel;
+    ButtonSectionExpandTicks: TSpeedButton;
+    PanelSectionHeaderLabels: TPanel;
+    ButtonSectionExpandLabels: TSpeedButton;
+    PanelSectionHeaderCaptions: TPanel;
+    ButtonSectionExpandCaptions: TSpeedButton;
+    PanelSectionSteppers: TPanel;
+    Label3: TLabel;
+    Label5: TLabel;
+    Label6: TLabel;
+    ComboBoxSteppersStyle: TComboBox;
+    ComboBoxSteppersSymbol: TComboBox;
+    ComboBoxSteppersOrientation: TComboBox;
+    PanelSectionHeaderSteppers: TPanel;
+    ButtonSectionExpandSteppers: TSpeedButton;
+    CheckBoxSteppersVisible: TCheckBox;
+    Label8: TLabel;
+    ComboBoxSteppersLayout: TComboBox;
+    Bitmap32List: TBitmap32List;
     procedure FormCreate(Sender: TObject);
     procedure ComboBoxAlignChange(Sender: TObject);
     procedure CheckBoxAutoSizeClick(Sender: TObject);
@@ -130,6 +155,12 @@ type
     procedure ComboBoxColorSchemeChange(Sender: TObject);
     procedure FormResize(Sender: TObject);
     procedure Splitter1Moved(Sender: TObject);
+    procedure PanelHeaderClick(Sender: TObject);
+    procedure CheckBoxSteppersVisibleClick(Sender: TObject);
+    procedure ComboBoxSteppersStyleChange(Sender: TObject);
+    procedure ComboBoxSteppersSymbolChange(Sender: TObject);
+    procedure ComboBoxSteppersOrientationChange(Sender: TObject);
+    procedure ComboBoxSteppersLayoutChange(Sender: TObject);
   private
     FChangeCount: integer;
     procedure BeginChange;
@@ -171,7 +202,21 @@ type
 
 procedure TFormMain.FormCreate(Sender: TObject);
 
-  procedure LoadButtonStyles;
+  procedure LoadEnumValues(Items: TStrings; TypInfo: PTypeInfo);
+  var
+    Value: integer;
+  begin
+    Items.Clear;
+    for Value := TypInfo.TypeData.MinValue to TypInfo.TypeData.MaxValue do
+      Items.Add(GetEnumName(TypInfo, Value));
+  end;
+
+  procedure LoadColorSchemes;
+  begin
+    LoadEnumValues(ComboBoxColorScheme.Items, TypeInfo(TTrackBarColorScheme));
+  end;
+
+  procedure SetupSectionButton;
   var
     ButtonStyle: TTrackBarButtonStyleClass;
   begin
@@ -180,21 +225,41 @@ procedure TFormMain.FormCreate(Sender: TObject);
       ComboBoxButtonStyle.Items.AddObject(ButtonStyle.StyleName, TObject(ButtonStyle));
   end;
 
-  procedure LoadColorSchemes;
+  procedure SetupSectionSteppers;
   var
-    ColorScheme: TTrackBarColorScheme;
+    StepperStyle: TTrackBarStepperStyleClass;
   begin
-    ComboBoxColorScheme.Items.Clear;
-    for ColorScheme := Low(ColorScheme) to High(ColorScheme) do
-      ComboBoxColorScheme.Items.Add(GetEnumName(TypeInfo(TTrackBarColorScheme), Ord(ColorScheme)));
+    ComboBoxSteppersStyle.Items.Clear;
+    for StepperStyle in TTrackBarStepperStyle.StepperStyles do
+      ComboBoxSteppersStyle.Items.AddObject(StepperStyle.StyleName, TObject(StepperStyle));
+
+    LoadEnumValues(ComboBoxSteppersSymbol.Items, TypeInfo(TTrackBarStepperSymbol));
+    LoadEnumValues(ComboBoxSteppersOrientation.Items, TypeInfo(TTrackBarElementOrientation));
+    LoadEnumValues(ComboBoxSteppersLayout.Items, TypeInfo(TTrackBarStepperLayout));
+  end;
+
+  procedure SetupSections;
+  begin
+    // Collapse all sections...
+    ButtonSectionExpandGeneral.Click;
+    ButtonSectionExpandButton.Click;
+    ButtonSectionExpandTrack.Click;
+    ButtonSectionExpandTicks.Click;
+    ButtonSectionExpandLabels.Click;
+    ButtonSectionExpandCaptions.Click;
+
+    // ...and then expand the General section
+    ButtonSectionExpandGeneral.Click;
   end;
 
 begin
   BeginChange;
   try
 
-    LoadButtonStyles;
     LoadColorSchemes;
+    SetupSectionButton;
+    SetupSectionSteppers;
+    SetupSections;
 
     PanelBottom.Height := PanelTest.Height div 2;
     ResetTrackBarSize;
@@ -361,6 +426,23 @@ begin
       ComboBoxButtonBorder.ItemIndex := GetPropValue(TrackBar.Button, PropInfo, False)
     else
       ComboBoxButtonBorder.ItemIndex := -1;
+
+    (*
+    ** Steppers
+    *)
+    ComboBoxSteppersStyle.ItemIndex := ComboBoxSteppersStyle.Items.IndexOfObject(TObject(TrackBar.StepperStyle));
+    CheckBoxSteppersVisible.Checked := TrackBar.Steppers.Visible;
+    PropInfo := GetPropInfo(TrackBar.Steppers, 'Symbol', []);
+    if (PropInfo <> nil) then
+      ComboBoxSteppersSymbol.ItemIndex := GetPropValue(TrackBar.Steppers, PropInfo, False)
+    else
+      ComboBoxSteppersSymbol.ItemIndex := -1;
+    PropInfo := GetPropInfo(TrackBar.Steppers, 'Orientation', []);
+    if (PropInfo <> nil) then
+      ComboBoxSteppersOrientation.ItemIndex := GetPropValue(TrackBar.Steppers, PropInfo, False)
+    else
+      ComboBoxSteppersOrientation.ItemIndex := -1;
+    ComboBoxSteppersLayout.ItemIndex := Ord(TrackBar.Steppers.Layout);
 
     (*
     ** Captions
@@ -811,6 +893,37 @@ begin
   end;
 end;
 
+procedure TFormMain.PanelHeaderClick(Sender: TObject);
+var
+  Panel: TPanel;
+  GroupPanel: TPanel;
+  Button: TSpeedButton;
+begin
+  if (Sender is TPanel) then
+  begin
+    Panel := TPanel(Sender);
+    Button := Panel.Controls[0] as TSpeedButton;
+  end else
+  if (Sender is TSpeedButton) and (TControl(Sender).Parent is TPanel) then
+  begin
+    Button := TSpeedButton(Sender);
+    Panel := TPanel(Button.Parent);
+  end else
+    exit;
+
+  GroupPanel := TPanel(Panel.Parent);
+  GroupPanel.AutoSize := not GroupPanel.AutoSize;
+
+  if (not GroupPanel.AutoSize) then
+  begin
+    // Now expanded
+    GroupPanel.Height := Panel.Height;
+    Button.Caption := '▼';
+  end else
+    // Now collapsed
+    Button.Caption := '▶';
+end;
+
 procedure TFormMain.ComboBoxButtonBorderChange(Sender: TObject);
 var
   PropInfo: PPropInfo;
@@ -849,6 +962,95 @@ begin
 
     TTrackBarButtonCracker(RangeBar.ButtonLow).Orientation := TTrackBarButtonCracker(TrackBar.Button).Orientation;
     TTrackBarButtonCracker(RangeBar.ButtonHigh).Orientation := TTrackBarButtonCracker(TrackBar.Button).Orientation;
+
+  finally
+    EndChange;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBar.Steppers properties
+//
+//------------------------------------------------------------------------------
+procedure TFormMain.CheckBoxSteppersVisibleClick(Sender: TObject);
+begin
+  TrackBar.Steppers.Visible := TCheckBox(Sender).Checked;
+end;
+
+procedure TFormMain.ComboBoxSteppersStyleChange(Sender: TObject);
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    TrackBar.StepperStyle := TTrackBarStepperStyleClass(TComboBox(Sender).Items.Objects[TComboBox(Sender).ItemIndex]);
+
+    ComboBoxSteppersOrientation.Enabled := IsPublishedProp(TrackBar.Steppers, 'Orientation');
+    ComboBoxSteppersSymbol.Enabled := IsPublishedProp(TrackBar.Steppers, 'Symbol');
+
+    if (TrackBar.StepperStyle = TTrackBarStepperStyleBitmap) then
+    begin
+      TTrackBarStepperStyleBitmap(TrackBar.Steppers).DrawMode := TButtonStyleBitmapDrawMode.AutoSize;
+      TTrackBarStepperStyleBitmap(TrackBar.Steppers).Transparent := True;
+
+      TTrackBarStepperStyleBitmap(TrackBar.Steppers).BitmapDecrement.Assign(Bitmap32List.Bitmap[0]);
+      TTrackBarStepperStyleBitmap(TrackBar.Steppers).BitmapIncrement.Assign(Bitmap32List.Bitmap[1]);
+    end;
+  finally
+    EndChange;
+  end;
+end;
+
+procedure TFormMain.ComboBoxSteppersSymbolChange(Sender: TObject);
+var
+  PropInfo: PPropInfo;
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    PropInfo := GetPropInfo(TrackBar.Steppers, 'Symbol', []);
+    if (PropInfo <> nil) then
+      SetPropValue(TrackBar.Steppers, PropInfo, TComboBox(Sender).ItemIndex);
+
+  finally
+    EndChange;
+  end;
+end;
+
+procedure TFormMain.ComboBoxSteppersOrientationChange(Sender: TObject);
+var
+  PropInfo: PPropInfo;
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    PropInfo := GetPropInfo(TrackBar.Steppers, 'Orientation', []);
+    if (PropInfo <> nil) then
+      SetPropValue(TrackBar.Steppers, PropInfo, TComboBox(Sender).ItemIndex);
+
+  finally
+    EndChange;
+  end;
+end;
+
+procedure TFormMain.ComboBoxSteppersLayoutChange(Sender: TObject);
+var
+  PropInfo: PPropInfo;
+begin
+  if (IsChanging) then
+    exit;
+  BeginChange;
+  try
+
+    PropInfo := GetPropInfo(TrackBar.Steppers, 'Layout', []);
+    if (PropInfo <> nil) then
+      SetPropValue(TrackBar.Steppers, PropInfo, TComboBox(Sender).ItemIndex);
 
   finally
     EndChange;
