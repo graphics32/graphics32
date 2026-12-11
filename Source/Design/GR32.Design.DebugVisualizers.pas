@@ -34,11 +34,15 @@ interface
 
 {$include GR32.inc}
 
+{$if (not defined(FPC)) and (CompilerVersion = 32.0)}
+{$LEGACYIFEND ON}
+{$ifend}
+
 {$if defined(FPC)}
   {$Message Fatal 'This unit does not support FreePascal'}
 {$ifend}
 
-{$if (CompilerVersion < 25.0)}
+{$if (CompilerVersion < 32.0)}
   {$Message Fatal 'Delphi 10.2 Tokyo and later required'}
 {$ifend}
 
@@ -81,6 +85,10 @@ type
     procedure ThreadNotify(Reason: TOTANotifyReason);
     procedure EvaluateComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
       ResultAddress, ResultSize: Cardinal; ReturnCode: Integer); overload;
+{$if (CompilerVersion = 32.0)}
+    procedure EvaluteComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
+      ResultAddress, ResultSize: Cardinal; ReturnCode: Integer); // Nice going Embarcadero!
+{$ifend}
     procedure ModifyComplete(const ExprStr, ResultStr: string; ReturnCode: Integer);
 
     // IOTAThreadNotifier160
@@ -377,9 +385,17 @@ begin
     LongWord(ResultSize), ReturnCode);
 end;
 
-procedure TGraphics32DebuggerVisualizer.EvaluateComplete(const ExprStr, ResultStr: string;
-  CanModify: Boolean; ResultAddress: TOTAAddress; ResultSize: LongWord;
-  ReturnCode: Integer);
+{$if (CompilerVersion = 32.0)}
+procedure TGraphics32DebuggerVisualizer.EvaluteComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
+  ResultAddress, ResultSize: Cardinal; ReturnCode: Integer);
+begin
+  EvaluateComplete(ExprStr, ResultStr, CanModify, TOTAAddress(ResultAddress),
+    LongWord(ResultSize), ReturnCode);
+end;
+{$ifend}
+
+procedure TGraphics32DebuggerVisualizer.EvaluateComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
+  ResultAddress: TOTAAddress; ResultSize: LongWord; ReturnCode: Integer);
 begin
   FCompleted := True;
   FDeferredResult := ResultStr;
@@ -676,6 +692,7 @@ var
   PixelByteSize: NativeUInt;
   LocalBitmap: TBitmap32;
   EditorForm: TPictureEditorForm;
+  Buffer: pointer;
 begin
   Result := nil;
 
@@ -726,7 +743,7 @@ begin
     PixelByteSize := LocalBitmap.ByteCount;
 
     // Safely read pixel memory directly from the debuggee process
-    var Buffer: pointer := LocalBitmap.Bits;
+    Buffer := LocalBitmap.Bits;
     CurrentProcess.ReadProcessMemory(TOTAAddress(BitsAddrInt), PixelByteSize, Buffer^);
 
     // Display the image non-modally in TPictureEditorForm managed by the updater

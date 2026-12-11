@@ -819,9 +819,15 @@ type
     class procedure Finalize; static;
   end;
 
+{$if (CompilerVersion = 32.0)}
+type
+  IOTASplashScreenServices270 = IOTASplashScreenServices;
+{$ifend}
+
 class procedure SplashInfo.Initialize;
 var
   SplashScreenServices270: IOTASplashScreenServices270;
+  Bitmap: THandle;
 begin
 {$if defined(BRANDING_EX)}
   var SplashScreenServices280: IOTASplashScreenServices280;
@@ -834,7 +840,7 @@ begin
   if Supports(SplashScreenServices, IOTASplashScreenServices270, SplashScreenServices270) then
   begin
     // The service will delete the bitmap, so we need to hand it a copy
-    var Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
+    Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
     SplashScreenServices270.AddPluginBitmap(BrandingInfo.ProductName, Bitmap, not sProductRegistered, sProductLicense, sProductSKU);
     exit;
   end;
@@ -848,7 +854,7 @@ begin
   SplashScreenServices.AddPluginBitmap(BrandingInfo.ProductName, BrandingInfo.LogoBitmaps, not sProductRegistered, sProductLicense, sProductSKU)
 {$else}
   // The service will delete the bitmap, so we need to hand it a copy
-  var Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
+  Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
   SplashScreenServices.AddPluginBitmap(BrandingInfo.ProductName, Bitmap, not sProductRegistered, sProductLicense, sProductSKU);
 {$ifend}
 end;
@@ -877,10 +883,12 @@ type
 class procedure AboutInfo.Initialize;
 var
   AboutBoxServices120: IOTAAboutBoxServices120;
+  Info: string;
+  Bitmap: THandle;
 begin
   FAboutInfoIndex := -1;
 
-  var Info := Format('%s'#13#10#13#10'%s', [BrandingInfo.ProductName, BrandingInfo.ProductCopyright]);
+  Info := Format('%s'#13#10#13#10'%s', [BrandingInfo.ProductName, BrandingInfo.ProductCopyright]);
 
 {$if defined(BRANDING_EX)}
   var AboutBoxServices280: IOTAAboutBoxServices280;
@@ -893,7 +901,7 @@ begin
   if Supports(BorlandIDEServices, IOTAAboutBoxServices120, AboutBoxServices120) then
   begin
     // The service will delete the bitmap, so we need to hand it a copy
-    var Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
+    Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
     FAboutInfoIndex := AboutBoxServices120.AddPluginInfo(BrandingInfo.ProductName, Info, Bitmap, not sProductRegistered, sProductLicense, sProductSKU);
     exit;
   end;
@@ -902,7 +910,7 @@ begin
   FAboutInfoIndex := (BorlandIDEServices as IOTAAboutBoxServices).AddPluginInfo(BrandingInfo.ProductName, Info, BrandingInfo.LogoBitmaps, not sProductRegistered, sProductLicense, sProductSKU);
 {$else}
   // The service will delete the bitmap, so we need to hand it a copy
-  var Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
+  Bitmap := CopyImage(BrandingInfo.LogoBitmap, IMAGE_BITMAP, 0, 0, 0);
   FAboutInfoIndex := (BorlandIDEServices as IOTAAboutBoxServices).AddPluginInfo(BrandingInfo.ProductName, Info, Bitmap, not sProductRegistered, sProductLicense, sProductSKU);
 {$ifend}
 end;
