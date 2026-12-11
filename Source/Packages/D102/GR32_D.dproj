@@ -49,7 +49,7 @@
         <DesignOnlyPackage>true</DesignOnlyPackage>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
-        <DCC_UsePackage>VclSmp;$(DCC_UsePackage)</DCC_UsePackage>
+        <DCC_UsePackage>VclSmp;vcl;rtl;GR32_R;$(DCC_UsePackage)</DCC_UsePackage>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1)'!=''">
         <DCC_DebugInformation>0</DCC_DebugInformation>
@@ -68,14 +68,14 @@
         </DelphiCompile>
         <DCCReference Include="..\..\Design\GR32.Design.Reg.dcr"/>
         <DCCReference Include="designide.dcp"/>
-        <DCCReference Include="vcl.dcp"/>
         <DCCReference Include="rtl.dcp"/>
-        <DCCReference Include="GR32_R.dcp"/>
+        <DCCReference Include="vcl.dcp"/>
         <DCCReference Include="VclSmp.dcp"/>
-        <DCCReference Include="..\..\Design\GR32.Design.DebugVisualizers.pas"/>
+        <DCCReference Include="GR32_R.dcp"/>
         <DCCReference Include="..\..\Design\GR32.Design.BitmapEditor.pas">
             <Form>PictureEditorForm</Form>
         </DCCReference>
+        <DCCReference Include="..\..\Design\GR32.Design.DebugVisualizers.pas"/>
         <DCCReference Include="..\..\Design\GR32.Design.Reg.pas"/>
         <DCCReference Include="..\..\Design\GR32.Design.Color32.pas"/>
         <DCCReference Include="..\..\Design\GR32.Design.Misc.pas"/>
@@ -84,7 +84,6 @@
             <Form>FormColorPicker</Form>
             <FormType>dfm</FormType>
         </DCCReference>
-        <DCCReference Include="..\..\GR32_ColorSwatch.pas"/>
         <BuildConfiguration Include="Debug">
             <Key>Cfg_2</Key>
             <CfgParent>Base</CfgParent>

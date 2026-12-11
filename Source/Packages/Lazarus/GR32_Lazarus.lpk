@@ -28,7 +28,7 @@
     <License Value="GNU Library or Lesser General Public License (LGPL 2.1 with linking exception)
 Mozilla Public License 1.1 (MPL 1.1)"/>
     <Version Major="4"/>
-    <Files Count="111">
+    <Files Count="112">
       <Item1>
         <Filename Value="..\..\GR32.pas"/>
         <UnitName Value="GR32"/>
@@ -479,6 +479,10 @@ Mozilla Public License 1.1 (MPL 1.1)"/>
         <Filename Value="..\..\GR32.SVG.Stroke.pas"/>
         <UnitName Value="GR32.SVG.Stroke"/>
       </Item111>
+      <Item112>
+        <Filename Value="..\..\GR32.Controls.TrackBar.pas"/>
+        <UnitName Value="GR32.Controls.TrackBar"/>
+      </Item112>
     </Files>
     <CompatibilityMode Value="True"/>
     <RequiredPkgs Count="2">

@@ -187,6 +187,8 @@ end;
 procedure TColorManager.RegisterDefaultColors;
 begin
   Capacity := 50;
+  AddColor('clNone32',                 clNone32);
+  AddColor('clDefault32',              clDefault32);
   AddColor('clBlack32',                clBlack32);
   AddColor('clDimGray32',              clDimGray32);
   AddColor('clGray32',                 clGray32);
@@ -423,12 +425,12 @@ end;
 
 procedure TColor32Property.ListMeasureWidth(const Value: string; ACanvas: TCanvas; var AWidth: Integer);
 begin
-  // implementation dummie to satisfy interface. Don't change default value.
+  // implementation dummy to satisfy interface. Don't change default value.
 end;
 
 procedure TColor32Property.ListMeasureHeight(const Value: string; ACanvas: TCanvas; var AHeight: Integer);
 begin
-  // implementation dummie to satisfy interface. Don't change default value.
+  // implementation dummy to satisfy interface. Don't change default value.
 end;
 
 procedure TColor32Property.ListDrawValue(const Value: string; ACanvas: TCanvas;
@@ -440,6 +442,21 @@ var
   Bitmap32: TBitmap32;
 const
   CheckerboardColors: TCheckerboardColors = (clBlack32, clWhite32);
+
+  procedure FillDiagonalHatch;
+  var
+    X, Y: Integer;
+    Pixel: PColor32;
+  begin
+    Pixel := PColor32(Bitmap32.Bits);
+    for Y := 0 to H-1 do
+      for X := 0 to W-1 do
+      begin
+        Pixel^ := CheckerboardColors[Ord((X and 3) = (Y and 3))];
+        Inc(Pixel);
+      end;
+  end;
+
 begin
   try
     Right := (ARect.Bottom - ARect.Top) + ARect.Left;
@@ -447,24 +464,27 @@ begin
     try
       W := Right - ARect.Left - 2;
       H := ARect.Bottom - ARect.Top - 2;
-      Bitmap32.SetSize(W, H);
-      if Assigned(ColorManager) then
+      Bitmap32.SetSize(W, H, False);
+      if (ColorManager <> nil) then
         C := ColorManager.GetColor(Value)
       else
         C := clWhite32;
       if (W > 8) and (H > 8) then
       begin
-        if (TColor32Entry(C).A <> 255) then
-          Bitmap32.FillCheckerboardRect(Bitmap32.BoundsRect, CheckerboardColors, 2);
-        Bitmap32.FillRectT(0, 0, W, H, C);
+        if (C <> clDefault32) then
+        begin
+          if (TColor32Entry(C).A <> 255) then
+            Bitmap32.FillCheckerboardRect(Bitmap32.BoundsRect, CheckerboardColors, 2);
+          Bitmap32.FillRectT(0, 0, W, H, C);
+        end else
+          FillDiagonalHatch;
       end;
       Bitmap32.FrameRectTS(0, 0, W, H, $DF000000);
       Bitmap32.DrawTo(ACanvas.Handle, ARect.Left + 1, ARect.Top + 1);
     finally
       Bitmap32.Free;
     end;
-    DefaultPropertyListDrawValue(Value, ACanvas,
-      Rect(Right, ARect.Top, ARect.Right, ARect.Bottom), ASelected);
+    DefaultPropertyListDrawValue(Value, ACanvas, Rect(Right, ARect.Top, ARect.Right, ARect.Bottom), ASelected);
   except
     on E: Exception do ShowMessage(E.Message);
   end;

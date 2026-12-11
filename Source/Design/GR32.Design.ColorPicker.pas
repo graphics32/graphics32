@@ -359,7 +359,10 @@ procedure TFormColorPicker.SetColor32(const Value: TColor32);
 begin
   if FColor <> Value then
   begin
-    FColor := Value;
+    if (Value <> clDefault32) then
+      FColor := Value
+    else
+      FColor := clNone32; // clDefault32 is not a real color
     UpdateColor;
   end;
 end;
