@@ -170,9 +170,12 @@ type
     ButtonTracks,               // TTrackBarPaintInfo.ButtonTrackRects
     Ticks,                      // TTrackBarPaintInfo.*TicksRects
     Labels,                     // TTrackBarPaintInfo.LabelsRect
-    Captions                    // TTrackBarPaintInfo.CaptionRect
+    Captions,                   // TTrackBarPaintInfo.CaptionRect
+    Steppers                    // TTrackBarPaintInfo.StepperRects
   );
   TTrackBarPaintInfoStates = set of TTrackBarPaintInfoState;
+
+  TTrackBarStepperRole = (Decrement, Increment);
 
   TTrackBarPaintInfo = record
     State: TTrackBarItemStates; // Not a metric, but it's just convenient to save the value here
@@ -188,6 +191,7 @@ type
     LabelsRect: TRect;          // Starting point of labels, going outward = OuterTicksRect + Labels.Margin
     OuterLabelsRect: TRect;     // Labels bounding box, going outward = LabelsRect + Labels.Size
     CaptionRect: TRect;         // Bounding box of captions. Positioned relative to LabelsRect
+    StepperRects: array[TTrackBarStepperRole] of TRect; // Stepper button rects
   end;
 
 
@@ -914,54 +918,113 @@ type
 
 //------------------------------------------------------------------------------
 //
-//      TTrackBarStepper / TTrackBarChangeButtons
+//      TTrackBarStepperStyle
 //
 //------------------------------------------------------------------------------
-// Track bar stepper (up/down) buttons.
+// Base class for track bar stepper (decrement/increment) button styles.
 //------------------------------------------------------------------------------
-(*
-  TTrackBarStepperStyle = class(TTrackBarButtonStyle);
-  TTrackBarStepperStyleClass = class of TTrackBarStepperStyle;
+  TTrackBarStepperSymbol = (
+    None,                       // Blank button (e.g. for custom OnPaint)
+    PlusMinus,                  // '-' and '+'
+    Arrow,                      // Filled triangles, oriented along track axis
+    Chevron                     // Stroke chevrons '<' / '>' or '^' / 'v'
+  );
+
+  TTrackBarStepperSymbolKind = (
+    Semantic,                   // Meaning-based symbols (e.g. - / +, quiet / loud)
+    Directional                 // Spatial direction symbols (e.g. arrows, chevrons)
+  );
+
+  TTrackBarStepperLayout = (
+    Ends,                       // Decrement at min end, Increment at max end
+    Near,                       // Both grouped at the near (top/left) end
+    Far                         // Both grouped at the far (bottom/right) end
+  );
+
+  TTrackBarStepperAction = (
+    SmallChange,                // Step by TrackBar.SmallChange
+    LargeChange,                // Step by TrackBar.LargeChange
+    Extremes                    // Jump directly to PositionMin / PositionMax
+  );
 
   TTrackBarStepperPaintData = record
+    Role: TTrackBarStepperRole;
+    BoundsRect: TRect;
+    State: TTrackBarItemStates;
   end;
 
-  TTrackBarStepper = class(TTrackBarElement)
-  public
-    class procedure RegisterTrackStyle(ATrackStyle: TTrackBarTrackStyleClass);
-    class function StyleName: string; virtual;
-    class property TrackStyles: TTrackBarTrackStyleList read FTrackStyles;
+  TTrackBarStepperClickEvent = procedure(Sender: TObject; Role: TTrackBarStepperRole; var Handled: boolean) of object;
 
+  TTrackBarStepperStyle = class;
+  TTrackBarStepperStyleClass = class of TTrackBarStepperStyle;
+
+{$if defined(NO_GENERIC_METACLASS_LISTS)}
+  TTrackBarStepperStyleList = class(TClassList)
   private
-    FStepperStyle: TTrackBarStepperStyleClass;
-    FStepperLow: TTrackBarStepperStyle;
-    FStepperHigh: TTrackBarStepperStyle;
+    function GetItem(Index: NativeInt): TTrackBarStepperStyleClass;
+  public
+    function Find(const AClassName: string): TTrackBarStepperStyleClass;
+    property Items[Index: NativeInt]: TTrackBarStepperStyleClass read GetItem; default;
+  end;
+{$else}
+  TTrackBarStepperStyleList = TCustomClassList<TTrackBarStepperStyleClass>;
+{$ifend}
+
+  TTrackBarStepperStyle = class abstract(TTrackBarElement)
+  private const
+    DefaultMargin = 4;
+
+  private class var
+    FStepperStyles: TTrackBarStepperStyleList;
+    class destructor Destroy;
+
+  public
+    class procedure RegisterStepperStyle(AStepperStyle: TTrackBarStepperStyleClass);
+    class procedure UnregisterStepperStyle(AStepperStyle: TTrackBarStepperStyleClass);
+    class function StyleName: string; virtual;
+    class property StepperStyles: TTrackBarStepperStyleList read FStepperStyles;
 
   protected type
-    TTrackBarStepperPaintEvent = procedure(Sender: TTrackBarStepper; ABuffer: TBitmap32; var APaintData: TTrackBarTrackPaintData; var Handled: boolean) of object;
+    TTrackBarStepperPaintEvent = procedure(Sender: TTrackBarStepperStyle; ABuffer: TBitmap32; var APaintData: TTrackBarStepperPaintData; var Handled: boolean) of object;
 
   private
+    FEnabled: boolean;
+    FMargin: integer;
+    FLayout: TTrackBarStepperLayout;
+    FAction: TTrackBarStepperAction;
+    FAutoDisable: boolean;
+    FCursor: TCursor;
     FPaintHandler: TTrackBarStepperPaintEvent;
 
   protected
-    procedure SetSize(Value: integer); virtual;
-    function GetColor: TColor32;
-    procedure SetColor(const Value: TColor32); virtual;
-    procedure SetBorderStyle(const Value: TTrackBarBorderStyle); virtual;
+    procedure SetVisible(const Value: boolean); override;
+    procedure SetEnabled(const Value: boolean); virtual;
+    procedure SetMargin(Value: integer); virtual;
+    procedure SetLayout(const Value: TTrackBarStepperLayout); virtual;
+    procedure SetAction(const Value: TTrackBarStepperAction); virtual;
+    procedure SetAutoDisable(const Value: boolean); virtual;
+    function GetHeight: integer; virtual; abstract;
+    function GetWidth: integer; virtual; abstract;
+    function GetStepperSize: TSize; virtual;
+    function GetActualStepperSize: TSize; virtual;
+    function GetSymbolKind: TTrackBarStepperSymbolKind; virtual;
+
+    property Width: integer read GetWidth;
+    property Height: integer read GetHeight;
 
   protected
-    procedure DimensionsChanged; override;
+    procedure Changed(ADimensionsChanged: boolean = False); override;
+    procedure PaintInfoInvalidatedNotification(PaintInfoState: TTrackBarPaintInfoState); override;
 
-    function DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarTrackPaintData): boolean; virtual;
+    function DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData): boolean; virtual;
 
-    procedure Paint(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData);
-    procedure PaintBorder(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData); virtual;
-    procedure PaintFill(Buffer: TBitmap32; const APaintInfo: TTrackBarPaintInfo; var APaintData: TTrackBarTrackPaintData); virtual;
+    procedure Paint(Buffer: TBitmap32; const APaintData: TTrackBarStepperPaintData);
+    procedure PaintFrame(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); virtual;
+    procedure PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); virtual;
+    procedure PaintGlyph(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); virtual;
 
-  protected // To be published
-    property BorderStyle: TTrackBarBorderStyle read FBorderStyle write SetBorderStyle default TTrackBarBorderStyle.Flat;
-    property Size: integer read FSize write SetSize default 3;
-    property Color: TColor32 read FColor write SetColor default clDefault32;
+    procedure PaintSymbolGlyph(Buffer: TBitmap32; const ARect: TRect; ASymbol: TTrackBarStepperSymbol;
+      ARole: TTrackBarStepperRole; AColor: TColor32; AMargin: integer);
 
   public
     constructor Create(ATrackbar: TCustomTrackBar32); override;
@@ -970,13 +1033,25 @@ type
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
     function GetElementSize: TElementSize; override;
     procedure UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo); override;
+    procedure GetInsets(var NearInset, FarInset: integer);
+
+    // StepperSize: Size if trackbar was horizontal and stepper wasn't rotated
+    property StepperSize: TSize read GetStepperSize;
+    // ActualStepperSize: Size taking trackbar and stepper orientation into account
+    property ActualStepperSize: TSize read GetActualStepperSize;
+    // SymbolKind: Whether the stepper symbols are semantic (+/-) or directional (arrows/chevrons)
+    property SymbolKind: TTrackBarStepperSymbolKind read GetSymbolKind;
 
   published
-    property Visible default True;
-    property Margin: integer;
+    property Visible default False;
+    property Enabled: boolean read FEnabled write SetEnabled default True;
+    property Margin: integer read FMargin write SetMargin default DefaultMargin;
+    property Layout: TTrackBarStepperLayout read FLayout write SetLayout default TTrackBarStepperLayout.Ends;
+    property Action: TTrackBarStepperAction read FAction write SetAction default TTrackBarStepperAction.SmallChange;
+    property AutoDisable: boolean read FAutoDisable write SetAutoDisable default True;
+    property Cursor: TCursor read FCursor write FCursor default crHandPoint;
     property OnPaint: TTrackBarStepperPaintEvent read FPaintHandler write FPaintHandler;
   end;
-*)
 
 //------------------------------------------------------------------------------
 //
@@ -1064,7 +1139,7 @@ type
       Position: integer;
     end;
 
-    TTrackBarHitTestElement = (None, Track, Scroll, Button);
+    TTrackBarHitTestElement = (None, Track, Scroll, Button, Stepper);
 
     TTrackBarHitTest = record
       MousePos: TPoint;
@@ -1079,6 +1154,9 @@ type
 
         TTrackBarHitTestElement.Track:
           (Track: record Position: integer; end);
+
+        TTrackBarHitTestElement.Stepper:
+          (Stepper: record Role: TTrackBarStepperRole; end);
     end;
 
   private type
@@ -1274,6 +1352,18 @@ type
     procedure PaintButton(Index: integer; const APaintData: TTrackBarButtonPaintData);
 
     procedure PaintCaptions; virtual;
+    procedure PaintSteppers; virtual;
+
+    // Stepper hooks (implemented by descendants that support steppers, e.g. TTrackBar32)
+    procedure GetStepperInsets(var NearInset, FarInset: integer); virtual;
+    procedure UpdateSteppersMetrics(var APaintInfo: TTrackBarPaintInfo); virtual;
+    function HitTestStepper(const APoint: TPoint; var ARole: TTrackBarStepperRole; var AEnabled: boolean): boolean; virtual;
+    function GetStepperCursor(ARole: TTrackBarStepperRole): TCursor; virtual;
+    procedure StepperMouseDown(ARole: TTrackBarStepperRole; Shift: TShiftState); virtual;
+    function StepperMouseMove(Shift: TShiftState; X, Y: Integer): boolean; virtual;
+    function StepperMouseUp(Shift: TShiftState; X, Y: Integer): boolean; virtual;
+    procedure StepperMouseLeave; virtual;
+    procedure StepperCancelTracking; virtual;
 
     // ElementChanged: Called by child elements (button, track, etc) when they have changed
     procedure ElementChanged(Sender: TObject);
@@ -1441,19 +1531,60 @@ type
 type
   TTrackBar32 = class(TCustomButtonTrackBar32)
   private
+    FStepperStyle: TTrackBarStepperStyleClass;
+    FSteppers: TTrackBarStepperStyle;
+    FHotStepper: integer;
+    FPressedStepper: integer;
+    FPressedStepperInside: boolean;
+    FStepperShift: TShiftState;
+    FStepperTimer: TTimer;
+    FOnStepperClick: TTrackBarStepperClickEvent;
+
     procedure SetPosition(AValue: integer);
     procedure SetValue(AValue: Double);
     function GetPosition: integer;
     function GetValue: Double;
 
+    procedure SetSteppers(const Value: TTrackBarStepperStyle);
+    procedure SetStepperStyle(Value: TTrackBarStepperStyleClass);
+    function GetStepperStyleName: string;
+    procedure SetStepperStyleName(const Value: string);
+    function IsStepperStyleNameStored: Boolean;
+    procedure SetHotStepper(Index: integer);
+    procedure StartStepperTimer(Interval: integer);
+    procedure StopStepperTimer;
+    procedure StepperTimerHandler(Sender: TObject);
+
   protected
+    function DefaultStepperStyle: TTrackBarStepperStyleClass; virtual;
     function GetButtonCount: integer; override;
     function GetCaptionsClass: TTrackBarCaptionsClass; override;
+    function GetElementSize: TElementSize; override;
+    procedure Loaded; override;
+    procedure DoChangeScale(Multiplier, Divider: Integer); override;
+
+    function IsStepperRoleEnabled(ARole: TTrackBarStepperRole): boolean; virtual;
+    procedure DoStepperStep(ARole: TTrackBarStepperRole; Shift: TShiftState); virtual;
+
+    procedure GetStepperInsets(var NearInset, FarInset: integer); override;
+    procedure UpdateSteppersMetrics(var APaintInfo: TTrackBarPaintInfo); override;
+    procedure PaintSteppers; override;
+    function HitTestStepper(const APoint: TPoint; var ARole: TTrackBarStepperRole; var AEnabled: boolean): boolean; override;
+    function GetStepperCursor(ARole: TTrackBarStepperRole): TCursor; override;
+    procedure StepperMouseDown(ARole: TTrackBarStepperRole; Shift: TShiftState); override;
+    function StepperMouseMove(Shift: TShiftState; X, Y: Integer): boolean; override;
+    function StepperMouseUp(Shift: TShiftState; X, Y: Integer): boolean; override;
+    procedure StepperMouseLeave; override;
+    procedure StepperCancelTracking; override;
 
   public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+
     property TrackStyle;
     property TicksStyle;
     property ButtonStyle: TTrackBarButtonStyleClass index 0 read GetButtonStyle write SetButtonStyle;
+    property StepperStyle: TTrackBarStepperStyleClass read FStepperStyle write SetStepperStyle;
 
   published
     property ParentColor;
@@ -1492,11 +1623,15 @@ type
     property ButtonStyleName: string index 0 read GetButtonStyleName write SetButtonStyleName stored IsButtonStyleNameStored;
     property Button: TTrackBarButtonStyle index 0 read GetButton write SetButton;
 
+    property StepperStyleName: string read GetStepperStyleName write SetStepperStyleName stored IsStepperStyleNameStored;
+    property Steppers: TTrackBarStepperStyle read FSteppers write SetSteppers;
+
     property Position: integer read GetPosition write SetPosition default 0;
     property Value: Double read GetValue write SetValue stored False;
 
     property OnChanging;
     property OnChange;
+    property OnStepperClick: TTrackBarStepperClickEvent read FOnStepperClick write FOnStepperClick;
     property OnClick;
     property OnContextPopup;
     property OnDblClick;
@@ -1508,6 +1643,7 @@ type
 
 {$ifndef DESIGN_SUBPROPERTY_EVENTS}
     property ButtonEvents: TNotifyEvent read FDummyEvent;
+    property SteppersEvents: TNotifyEvent read FDummyEvent;
     property TrackEvents;
     property TicksEvents;
     property LabelsEvents;
@@ -2083,6 +2219,7 @@ type
     procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
 
   published
+    property Orientation;
     property Size: integer read FSize write SetSize default DefaultSize;
     property BorderWidth: Single read FBorderWidth write SetBorderWidth stored IsBorderWidthStored nodefault;
     property InnerMargin: Single read FInnerMargin write SetInnerMargin stored IsInnerMarginStored nodefault;
@@ -2209,6 +2346,7 @@ type
     function GetElementSize: TElementSize; override;
 
   published
+    property Orientation;
     property Size: integer read FSize write SetSize default DefaultSize;
     property Margin: integer read FMargin write SetMargin default DefaultMargin;
     property Color: TColor32 read FColor write SetColor default clDefault32;
@@ -2361,6 +2499,228 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      Stepper styles
+//
+//------------------------------------------------------------------------------
+
+//------------------------------------------------------------------------------
+// TCustomTrackBarStepperStyleSimple
+//------------------------------------------------------------------------------
+// Base class for simple rectangular stepper buttons with optional border
+//------------------------------------------------------------------------------
+type
+  TCustomTrackBarStepperStyleSimple = class(TTrackBarStepperStyle)
+  private const
+    DefaultWidth = 17;
+    DefaultHeight = 17;
+
+  private
+    FBorderStyle: TTrackBarBorderStyle;
+    FWidth: integer;
+    FHeight: integer;
+    FColor: TColor32;
+
+  protected
+    function GetActualStepperSize: TSize; override;
+    function GetHeight: integer; override;
+    function GetWidth: integer; override;
+    procedure SetHeight(const Value: integer); virtual;
+    procedure SetWidth(const Value: integer); virtual;
+    procedure SetBorderStyle(const Value: TTrackBarBorderStyle); virtual;
+    procedure SetColor(const Value: TColor32); virtual;
+
+  protected
+    procedure PaintFrame(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); override;
+    procedure PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); override;
+
+    function GetBorderColors(ABorderStyle: TTrackBarBorderStyle; var ColorBottomRight, ColorTopLeft: TColor32; AState: TTrackBarItemStates = []): boolean;
+    procedure PaintBorder(Buffer: TBitmap32; const ARect: TRect; ColorBottomRight, ColorTopLeft: TColor32);
+
+  protected // To be published
+    property BorderStyle: TTrackBarBorderStyle read FBorderStyle write SetBorderStyle default TTrackBarBorderStyle.Flat;
+    property Color: TColor32 read FColor write SetColor default clDefault32;
+
+  public
+    constructor Create(ATrackbar: TCustomTrackBar32); override;
+
+    procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
+
+  published
+    property Width: integer read GetWidth write SetWidth default DefaultWidth;
+    property Height: integer read GetHeight write SetHeight default DefaultHeight;
+  end;
+
+
+//------------------------------------------------------------------------------
+// TTrackBarStepperStyleSimple
+//------------------------------------------------------------------------------
+// Rectangular stepper buttons with configurable symbol (- / +, arrows, chevrons)
+//
+//   +---+                      +---+
+//   | - |  +----------------+  | + |
+//   +---+                      +---+
+//
+//------------------------------------------------------------------------------
+type
+  TTrackBarStepperStyleSimple = class(TCustomTrackBarStepperStyleSimple)
+  private const
+    DefaultGlyphMargin = 4;
+
+  private
+    FSymbol: TTrackBarStepperSymbol;
+    FGlyphColor: TColor32;
+    FGlyphMargin: integer;
+
+    procedure SetSymbol(const Value: TTrackBarStepperSymbol);
+    procedure SetGlyphColor(const Value: TColor32);
+    procedure SetGlyphMargin(Value: integer);
+
+  protected
+    function GetSymbolKind: TTrackBarStepperSymbolKind; override;
+    procedure PaintGlyph(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); override;
+
+  public
+    constructor Create(ATrackbar: TCustomTrackBar32); override;
+
+    procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
+
+  published
+    property BorderStyle;
+    property Color;
+    property Orientation;
+    property Symbol: TTrackBarStepperSymbol read FSymbol write SetSymbol default TTrackBarStepperSymbol.PlusMinus;
+    property GlyphColor: TColor32 read FGlyphColor write SetGlyphColor default clDefault32;
+    property GlyphMargin: integer read FGlyphMargin write SetGlyphMargin default DefaultGlyphMargin;
+  end;
+
+
+//------------------------------------------------------------------------------
+// TTrackBarStepperStyleRound
+//------------------------------------------------------------------------------
+// Circle-shaped stepper buttons with configurable symbol
+//
+//    /---\                      /---\
+//   |  -  |  +--------------+  |  +  |
+//    \---/                      \---/
+//
+//------------------------------------------------------------------------------
+type
+  TTrackBarStepperStyleRound = class(TTrackBarStepperStyle)
+  private const
+    DefaultSize = 18;
+    DefaultBorderWidth: Single = 1.5;
+    DefaultGlyphMargin = 5;
+
+  private
+    FSize: integer;
+    FBorderWidth: Single;
+    FSymbol: TTrackBarStepperSymbol;
+    FColor: TColor32;
+    FGlyphColor: TColor32;
+    FGlyphMargin: integer;
+
+    procedure SetSize(Value: integer);
+    procedure SetBorderWidth(Value: Single);
+    function IsBorderWidthStored: Boolean;
+    procedure SetSymbol(const Value: TTrackBarStepperSymbol);
+    procedure SetColor(const Value: TColor32);
+    procedure SetGlyphColor(const Value: TColor32);
+    procedure SetGlyphMargin(Value: integer);
+
+  protected
+    function GetStepperSize: TSize; override;
+    function GetWidth: integer; override;
+    function GetHeight: integer; override;
+    function GetSymbolKind: TTrackBarStepperSymbolKind; override;
+    function DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData): boolean; override;
+
+  public
+    constructor Create(ATrackbar: TCustomTrackBar32); override;
+
+    procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
+
+  published
+    property Orientation;
+    property Size: integer read FSize write SetSize default DefaultSize;
+    property BorderWidth: Single read FBorderWidth write SetBorderWidth stored IsBorderWidthStored nodefault;
+    property Symbol: TTrackBarStepperSymbol read FSymbol write SetSymbol default TTrackBarStepperSymbol.PlusMinus;
+    property Color: TColor32 read FColor write SetColor default clDefault32;
+    property GlyphColor: TColor32 read FGlyphColor write SetGlyphColor default clDefault32;
+    property GlyphMargin: integer read FGlyphMargin write SetGlyphMargin default DefaultGlyphMargin;
+  end;
+
+
+//------------------------------------------------------------------------------
+// TTrackBarStepperStyleBitmap
+//------------------------------------------------------------------------------
+// Stepper buttons painted with per-role custom bitmaps
+//------------------------------------------------------------------------------
+type
+  TTrackBarStepperStyleBitmap = class(TCustomTrackBarStepperStyleSimple)
+  private
+    FBitmapDecrement: TBitmap32;
+    FBitmapIncrement: TBitmap32;
+    FTransparent: boolean;
+    FDrawMode: TButtonStyleBitmapDrawMode;
+    FSymbolKind: TTrackBarStepperSymbolKind;
+    FApplyingAutoSize: boolean;
+
+    function GetBitmapDecrement: TBitmap32;
+    procedure SetBitmapDecrement(const Value: TBitmap32);
+    function IsBitmapDecrementStored: Boolean;
+    function GetBitmapIncrement: TBitmap32;
+    procedure SetBitmapIncrement(const Value: TBitmap32);
+    function IsBitmapIncrementStored: Boolean;
+    procedure BitmapChanged(Sender: TObject);
+    procedure SetTransparent(const Value: boolean);
+    procedure SetDrawMode(const Value: TButtonStyleBitmapDrawMode);
+    procedure SetSymbolKind(const Value: TTrackBarStepperSymbolKind);
+
+  protected
+    function GetStepperSize: TSize; override;
+    function GetActualStepperSize: TSize; override;
+    function GetSymbolKind: TTrackBarStepperSymbolKind; override;
+    procedure SetHeight(const Value: integer); override;
+    procedure SetWidth(const Value: integer); override;
+
+    procedure PaintFrame(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); override;
+    procedure PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData); override;
+
+  public
+    destructor Destroy; override;
+
+    procedure Assign(Source: TPersistent); override;
+    procedure ScaleForPPI(CurrentPPI, NewPPI: Integer); override;
+    function ApplyAutoSize: boolean; override;
+
+  published
+    property BorderStyle;
+    property Color;
+    property BitmapDecrement: TBitmap32 read GetBitmapDecrement write SetBitmapDecrement stored IsBitmapDecrementStored;
+    property BitmapIncrement: TBitmap32 read GetBitmapIncrement write SetBitmapIncrement stored IsBitmapIncrementStored;
+    property DrawMode: TButtonStyleBitmapDrawMode read FDrawMode write SetDrawMode default TButtonStyleBitmapDrawMode.Center;
+    property Transparent: boolean read FTransparent write SetTransparent default False;
+    property SymbolKind: TTrackBarStepperSymbolKind read GetSymbolKind write SetSymbolKind default TTrackBarStepperSymbolKind.Semantic;
+  end;
+
+
+//------------------------------------------------------------------------------
+//
+//      Stepper repeat timing globals
+//
+//------------------------------------------------------------------------------
+var
+  // Initial delay (in ms) before a held stepper button starts auto-repeating
+  StepperRepeatDelay: integer = 400;
+  // Repeat interval (in ms) while a stepper button is held down
+  StepperRepeatInterval: integer = 100;
+
+
+//------------------------------------------------------------------------------
+//
 // TrackBarDefaultColors
 //
 //------------------------------------------------------------------------------
@@ -2419,7 +2779,7 @@ var
       // - ButtonHighlight
       (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clBtnHighlight;    Pressed: clBtnShadow),
       // - ButtonShadow
-      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clBtnHighlight),
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: cl3DDkShadow;  Active: cl3DDkShadow;   Hot: cl3DDkShadow;      Pressed: clBtnHighlight),
       // - ButtonThemeHighlight
       (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
       // - ButtonThemeShadow
@@ -2474,7 +2834,7 @@ var
       // - ButtonHighlight (#FFFFFF)
       (Default: $00FFFFFF;        Disabled: $00EAEAEA;    Focused: clNone;        Active: clNone;         Hot: $00FFFFFF;         Pressed: $00B0B0B0),
       // - ButtonShadow (#B0B0B0)
-      (Default: $00B0B0B0;        Disabled: $00DCDCDC;    Focused: $00B85F00;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00FFFFFF),
+      (Default: $00B0B0B0;        Disabled: $00DCDCDC;    Focused: $008A8A8A;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00FFFFFF),
       // - ButtonThemeHighlight (#BFBFBF)
       (Default: $00BFBFBF;        Disabled: $00DCDCDC;    Focused: $00B85F00;     Active: $008A8A8A;      Hot: $008A8A8A;         Pressed: $00944C00),
       // - ButtonThemeShadow (#BFBFBF)
@@ -2529,7 +2889,7 @@ var
       // - ButtonHighlight (#6E6E6E)
       (Default: $006E6E6E;        Disabled: $003E3E3E;    Focused: clNone;        Active: clNone;         Hot: $00808080;         Pressed: $001F1F1F),
       // - ButtonShadow (#1F1F1F)
-      (Default: $001F1F1F;        Disabled: $002B2B2B;    Focused: $00FFCD60;     Active: $00888888;      Hot: $00999999;         Pressed: $006E6E6E),
+      (Default: $001F1F1F;        Disabled: $002B2B2B;    Focused: $001F1F1F;     Active: $001F1F1F;      Hot: $00141414;         Pressed: $006E6E6E),
       // - ButtonThemeHighlight (#666666)
       (Default: $00666666;        Disabled: $00424242;    Focused: $00FFCD60;     Active: $00888888;      Hot: $00999999;         Pressed: $00FFC24C),
       // - ButtonThemeShadow (#666666)
@@ -2694,7 +3054,7 @@ var
       // - ButtonHighlight (#FFFFFF)
       (Default: $00FFFFFF;        Disabled: $00EAEAEA;    Focused: clNone;        Active: clNone;         Hot: $00FFFFFF;         Pressed: $00B5B5B5),
       // - ButtonShadow (#B5B5B5)
-      (Default: $00B5B5B5;        Disabled: $00DCDCDC;    Focused: $00FF7A00;     Active: $00938E8E;      Hot: $009E9E9E;         Pressed: $00FFFFFF),
+      (Default: $00B5B5B5;        Disabled: $00DCDCDC;    Focused: $00938E8E;     Active: $00938E8E;      Hot: $00938E8E;         Pressed: $00FFFFFF),
       // - ButtonThemeHighlight (#C2C2C2)
       (Default: $00C2C2C2;        Disabled: $00DCDCDC;    Focused: $00FF7A00;     Active: $00938E8E;      Hot: $009E9E9E;         Pressed: $00CC6200),
       // - ButtonThemeShadow (#C2C2C2)
@@ -2749,7 +3109,7 @@ var
       // - ButtonHighlight (#6E6E73)
       (Default: $00736E6E;        Disabled: $00424040;    Focused: clNone;        Active: clNone;         Hot: $00848080;         Pressed: $001E1C1C),
       // - ButtonShadow (#1E1C1C)
-      (Default: $001C1C1E;        Disabled: $002A2828;    Focused: $00FF840A;     Active: $00938E8E;      Hot: $00A09A9A;         Pressed: $00736E6E),
+      (Default: $001C1C1E;        Disabled: $002A2828;    Focused: $001C1C1E;     Active: $001C1C1E;      Hot: $00141212;         Pressed: $00736E6E),
       // - ButtonThemeHighlight (#68686C)
       (Default: $006C6868;        Disabled: $00464444;    Focused: $00FF840A;     Active: $00938E8E;      Hot: $00A09A9A;         Pressed: $00FF9B38),
       // - ButtonThemeShadow (#68686C)
@@ -2804,7 +3164,7 @@ var
       // - ButtonHighlight
       (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clBtnHighlight;    Pressed: clBtnShadow),
       // - ButtonShadow
-      (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clBtnHighlight),
+      (Default: clBtnShadow;      Disabled: clNone;       Focused: cl3DDkShadow;  Active: cl3DDkShadow;   Hot: cl3DDkShadow;      Pressed: clBtnHighlight),
       // - ButtonThemeHighlight
       (Default: clBtnShadow;      Disabled: clNone;       Focused: clHighlight;   Active: cl3DDkShadow;   Hot: clHotLight;        Pressed: clHighlight),
       // - ButtonThemeShadow
@@ -3311,6 +3671,33 @@ begin
         Result := GetSchemeColor(ColorItem, State);
       end;
 
+    TTrackBarColor.ButtonHighlight,
+    TTrackBarColor.ButtonShadow:
+      begin
+        Result := GetSchemeColor(ColorItem, State);
+{$ifndef FPC}
+        // Some VCL Styles (including modern flat IDE themes) map clBtnHighlight
+        // and clBtnShadow to the same neutral gray, collapsing 3D bevels into
+        // flat borders. Synthesize monochrome highlight/shadow from the button
+        // face color in that case.
+        if (FColorScheme = TTrackBarColorScheme.System) and (StyleServices.Enabled) and
+          (StyleServices.GetSystemColor(clBtnHighlight) = StyleServices.GetSystemColor(clBtnShadow)) then
+        begin
+          FaceColor := ResolveColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.Button].Default);
+          if (Item = TTrackBarColor.ButtonHighlight) xor (TTrackBarItemState.Pressed in State) then
+            Result := (FaceColor and $FF000000) or (CombineReg(clWhite32, FaceColor, 180) and $00FFFFFF)
+          else
+          if ([TTrackBarItemState.Focused, TTrackBarItemState.Active, TTrackBarItemState.Hot] * State <> []) then
+            Result := (FaceColor and $FF000000) or (CombineReg(clBlack32, FaceColor, 128) and $00FFFFFF)
+          else
+            Result := (FaceColor and $FF000000) or (CombineReg(clBlack32, FaceColor, 88) and $00FFFFFF);
+
+          if (TTrackBarItemState.Disabled in State) then
+            Result := DimDisabledColor(Result, GetBackgroundColor);
+        end;
+{$endif}
+      end;
+
     TTrackBarColor.Text,
     TTrackBarColor.TrackFill,
     TTrackBarColor.TrackFlat,
@@ -3321,8 +3708,6 @@ begin
     TTrackBarColor.TickMajor,
     TTrackBarColor.TickMinor,
     TTrackBarColor.ButtonFlat,
-    TTrackBarColor.ButtonHighlight,
-    TTrackBarColor.ButtonShadow,
     TTrackBarColor.ButtonThemeHighlight,
     TTrackBarColor.ButtonThemeShadow,
     TTrackBarColor.ButtonAccent,
@@ -3574,6 +3959,7 @@ begin
   PaintTicksAndLabels;
   PaintCaptions;
   PaintButtons;
+  PaintSteppers;
 
   // Validate the buffer
   inherited;
@@ -3666,6 +4052,56 @@ begin
 *)
 end;
 
+procedure TCustomTrackBar32.PaintSteppers;
+begin
+end;
+
+procedure TCustomTrackBar32.GetStepperInsets(var NearInset, FarInset: integer);
+begin
+  NearInset := 0;
+  FarInset := 0;
+end;
+
+procedure TCustomTrackBar32.UpdateSteppersMetrics(var APaintInfo: TTrackBarPaintInfo);
+begin
+  APaintInfo.StepperRects[TTrackBarStepperRole.Decrement] := Default(TRect);
+  APaintInfo.StepperRects[TTrackBarStepperRole.Increment] := Default(TRect);
+  Include(APaintInfo.Valid, TTrackBarPaintInfoState.Steppers);
+end;
+
+function TCustomTrackBar32.HitTestStepper(const APoint: TPoint; var ARole: TTrackBarStepperRole; var AEnabled: boolean): boolean;
+begin
+  Result := False;
+  AEnabled := False;
+end;
+
+function TCustomTrackBar32.GetStepperCursor(ARole: TTrackBarStepperRole): TCursor;
+begin
+  Result := Cursor;
+end;
+
+procedure TCustomTrackBar32.StepperMouseDown(ARole: TTrackBarStepperRole; Shift: TShiftState);
+begin
+end;
+
+function TCustomTrackBar32.StepperMouseMove(Shift: TShiftState; X, Y: Integer): boolean;
+begin
+  Result := False;
+end;
+
+function TCustomTrackBar32.StepperMouseUp(Shift: TShiftState; X, Y: Integer): boolean;
+begin
+  Result := False;
+end;
+
+procedure TCustomTrackBar32.StepperMouseLeave;
+begin
+end;
+
+procedure TCustomTrackBar32.StepperCancelTracking;
+begin
+end;
+
 function TCustomTrackBar32.GetPosition(Index: integer): integer;
 begin
   Result := FValues[Index].Position;
@@ -3704,6 +4140,7 @@ begin
   FHitTest := Default(TTrackBarHitTest);
   if (MouseCapture) then
     MouseCapture := False;
+  StepperCancelTracking;
   StopScroll;
   HideToolTip;
   EndTracking;
@@ -3895,6 +4332,9 @@ begin
 
     TTrackBarPaintInfoState.Captions:
       Captions.UpdatePaintInfo(FPaintInfo);
+
+    TTrackBarPaintInfoState.Steppers:
+      UpdateSteppersMetrics(FPaintInfo);
   end;
 end;
 
@@ -3907,10 +4347,25 @@ end;
 function TCustomTrackBar32.GetHitTest(const APoint: TPoint; Shift: TShiftState; var AHitTest: TTrackBarHitTest): boolean;
 var
   i: integer;
+  StepperRole: TTrackBarStepperRole;
+  StepperEnabled: boolean;
 begin
   AHitTest := Default(TTrackBarHitTest);
   AHitTest.MousePos := APoint;
   AHitTest.Shift := Shift;
+
+  if (HitTestStepper(APoint, StepperRole, StepperEnabled)) then
+  begin
+    if (StepperEnabled) then
+    begin
+      AHitTest.Element := TTrackBarHitTestElement.Stepper;
+      AHitTest.Stepper.Role := StepperRole;
+    end;
+    // Even if the stepper is disabled (e.g. AutoDisable at min/max), do not
+    // fall through to Track or Scroll hit-testing.
+    Result := (AHitTest.Element <> TTrackBarHitTestElement.None);
+    exit;
+  end;
 
   for i := 0 to ButtonCount-1 do
     if (Buttons[i].Visible) and (Buttons[i].Enabled) then
@@ -4117,6 +4572,7 @@ procedure TCustomTrackBar32.MouseLeave;
 begin
   inherited;
   HotButton := -1;
+  StepperMouseLeave;
   Invalidate;
 end;
 
@@ -4171,6 +4627,9 @@ begin
           StartScroll(ScrollDelayStart);
         end;
       end;
+
+    TTrackBarHitTestElement.Stepper:
+      StepperMouseDown(FHitTest.Stepper.Role, Shift);
   end;
 end;
 
@@ -4179,6 +4638,10 @@ var
   Position: integer;
 begin
   inherited;
+
+  // Handle active stepper press tracking and stepper hover state
+  if (StepperMouseMove(Shift, X, Y)) then
+    exit;
 
   // If we are tracking then just continue doing that
   if (MouseCapture) and (FActiveButton <> -1) and (FHitTest.Element = TTrackBarHitTestElement.Button) then
@@ -4223,6 +4686,14 @@ begin
 
   if (Button <> mbLeft) then
     exit;
+
+  if (StepperMouseUp(Shift, X, Y)) then
+  begin
+    FHitTest := Default(TTrackBarHitTest);
+    HideToolTip;
+    EndTracking;
+    exit;
+  end;
 
   FHitTest := Default(TTrackBarHitTest);
   HideToolTip;
@@ -5275,6 +5746,9 @@ end;
 {$if defined(USE_WM_SETCURSOR)}
 procedure TCustomTrackBar32.WMSetCursor(var Msg: TWMSetCursor);
 begin
+  if (FHitTest.Element = TTrackBarHitTestElement.Stepper) then
+    SetCursor(Screen.Cursors[GetStepperCursor(FHitTest.Stepper.Role)])
+  else
   if (FHitTest.Element = TTrackBarHitTestElement.Button) then
     SetCursor(Screen.Cursors[Buttons[FHitTest.Button.Index].Cursor])
   else
@@ -5286,6 +5760,9 @@ end;
 {$else}
 function TCustomTrackBar32.GetCursor: TCursor;
 begin
+  if (FHitTest.Element = TTrackBarHitTestElement.Stepper) then
+    Result := GetStepperCursor(FHitTest.Stepper.Role)
+  else
   if (FHitTest.Element = TTrackBarHitTestElement.Button) then
     Result := Buttons[FHitTest.Button.Index].Cursor
   else
@@ -5469,6 +5946,469 @@ end;
 //      TTrackBar32
 //
 //------------------------------------------------------------------------------
+constructor TTrackBar32.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+
+  FHotStepper := -1;
+  FPressedStepper := -1;
+  FStepperStyle := DefaultStepperStyle;
+  FSteppers := FStepperStyle.Create(Self);
+end;
+
+destructor TTrackBar32.Destroy;
+begin
+  FStepperTimer.Free;
+  FSteppers.Free;
+
+  inherited Destroy;
+end;
+
+function TTrackBar32.DefaultStepperStyle: TTrackBarStepperStyleClass;
+begin
+  Result := TTrackBarStepperStyleSimple;
+end;
+
+procedure TTrackBar32.Loaded;
+begin
+  inherited;
+
+  if (FSteppers <> nil) then
+    FSteppers.ApplyAutoSize;
+end;
+
+procedure TTrackBar32.DoChangeScale(Multiplier, Divider: Integer);
+begin
+  inherited;
+
+  if (FSteppers <> nil) then
+    FSteppers.ScaleForPPI(Divider, Multiplier);
+end;
+
+function TTrackBar32.GetElementSize: TElementSize;
+begin
+  Result := inherited GetElementSize;
+
+  if (FSteppers <> nil) then
+    Result := TElementSize.Max(Result, FSteppers.GetElementSize);
+end;
+
+procedure TTrackBar32.SetSteppers(const Value: TTrackBarStepperStyle);
+begin
+  BeginUpdate;
+  try
+    if (Value = nil) then
+      SetStepperStyle(nil)
+    else
+    if (FSteppers.ClassType <> Value.ClassType) then
+      SetStepperStyle(TTrackBarStepperStyleClass(Value.ClassType));
+
+    if (Value <> nil) then
+      FSteppers.Assign(Value);
+
+    Changed;
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Steppers);
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBar32.SetStepperStyle(Value: TTrackBarStepperStyleClass);
+var
+  WasVisible: boolean;
+  OldLayout: TTrackBarStepperLayout;
+  OldAction: TTrackBarStepperAction;
+  OldAutoDisable: boolean;
+  OldMargin: integer;
+begin
+  if (Value = nil) then
+    Value := DefaultStepperStyle;
+
+  if (Value = FStepperStyle) then
+    exit;
+
+  BeginUpdate;
+  try
+    if (FSteppers <> nil) then
+    begin
+      // Preserve common stepper behavior properties across style switches
+      WasVisible := FSteppers.Visible;
+      OldLayout := FSteppers.Layout;
+      OldAction := FSteppers.Action;
+      OldAutoDisable := FSteppers.AutoDisable;
+      OldMargin := FSteppers.Margin;
+
+      FSteppers.Free;
+      FSteppers := nil;
+    end else
+    begin
+      WasVisible := False;
+      OldLayout := TTrackBarStepperLayout.Ends;
+      OldAction := TTrackBarStepperAction.SmallChange;
+      OldAutoDisable := True;
+      OldMargin := 4;
+    end;
+
+    FStepperStyle := Value;
+    FSteppers := FStepperStyle.Create(Self);
+    FSteppers.Visible := WasVisible;
+    FSteppers.Layout := OldLayout;
+    FSteppers.Action := OldAction;
+    FSteppers.AutoDisable := OldAutoDisable;
+    FSteppers.Margin := OldMargin;
+
+    Changed;
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Track);
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Steppers);
+  finally
+    EndUpdate;
+  end;
+
+  AdjustBounds;
+end;
+
+function TTrackBar32.GetStepperStyleName: string;
+begin
+  Result := FStepperStyle.ClassName;
+end;
+
+procedure TTrackBar32.SetStepperStyleName(const Value: string);
+begin
+  StepperStyle := TTrackBarStepperStyle.StepperStyles.Find(Value);
+end;
+
+function TTrackBar32.IsStepperStyleNameStored: Boolean;
+begin
+  Result := (FStepperStyle <> DefaultStepperStyle);
+end;
+
+function TTrackBar32.IsStepperRoleEnabled(ARole: TTrackBarStepperRole): boolean;
+begin
+  Result := Enabled and (FSteppers <> nil) and FSteppers.Visible and FSteppers.Enabled;
+  if (not Result) then
+    exit;
+
+  if (FSteppers.AutoDisable) then
+  begin
+    case ARole of
+      TTrackBarStepperRole.Decrement:
+        Result := (Position > PositionMin);
+
+      TTrackBarStepperRole.Increment:
+        Result := (Position < PositionMax);
+    end;
+  end;
+end;
+
+procedure TTrackBar32.SetHotStepper(Index: integer);
+begin
+  if (Index = FHotStepper) then
+    exit;
+
+  FHotStepper := Index;
+  Invalidate;
+end;
+
+procedure TTrackBar32.StartStepperTimer(Interval: integer);
+begin
+  if (FStepperTimer = nil) then
+  begin
+    FStepperTimer := TTimer.Create(nil);
+    FStepperTimer.OnTimer := StepperTimerHandler;
+  end;
+  FStepperTimer.Interval := Max(1, Interval);
+  FStepperTimer.Enabled := True;
+end;
+
+procedure TTrackBar32.StopStepperTimer;
+begin
+  if (FStepperTimer <> nil) then
+    FStepperTimer.Enabled := False;
+end;
+
+procedure TTrackBar32.StepperTimerHandler(Sender: TObject);
+var
+  Role: TTrackBarStepperRole;
+begin
+  if (FPressedStepper = -1) or (not FPressedStepperInside) then
+  begin
+    StopStepperTimer;
+    exit;
+  end;
+
+  Role := TTrackBarStepperRole(FPressedStepper);
+  if (not IsStepperRoleEnabled(Role)) then
+  begin
+    StopStepperTimer;
+    Invalidate;
+    exit;
+  end;
+
+  // Switch from initial delay to steady repeat interval
+  if (FStepperTimer <> nil) and (FStepperTimer.Interval <> Cardinal(Max(1, StepperRepeatInterval))) then
+    FStepperTimer.Interval := Cardinal(Max(1, StepperRepeatInterval));
+
+  DoStepperStep(Role, FStepperShift);
+
+  if (not IsStepperRoleEnabled(Role)) then
+  begin
+    StopStepperTimer;
+    Invalidate;
+  end;
+end;
+
+procedure TTrackBar32.DoStepperStep(ARole: TTrackBarStepperRole; Shift: TShiftState);
+var
+  Handled: boolean;
+  EffectiveAction: TTrackBarStepperAction;
+  Direction: integer;
+  NewPosition: integer;
+begin
+  Handled := False;
+  if (Assigned(FOnStepperClick)) then
+    FOnStepperClick(Self, ARole, Handled);
+
+  if (Handled) then
+    exit;
+
+  if (ssCtrl in Shift) then
+    EffectiveAction := TTrackBarStepperAction.Extremes
+  else
+  if (ssShift in Shift) then
+  begin
+    // Shift+click performs the opposite change action from Action
+    case FSteppers.Action of
+      TTrackBarStepperAction.SmallChange:
+        EffectiveAction := TTrackBarStepperAction.LargeChange;
+
+      TTrackBarStepperAction.LargeChange:
+        EffectiveAction := TTrackBarStepperAction.SmallChange;
+
+    else
+      EffectiveAction := TTrackBarStepperAction.SmallChange;
+    end;
+  end else
+    EffectiveAction := FSteppers.Action;
+
+  if (ARole = TTrackBarStepperRole.Decrement) then
+    Direction := -1
+  else
+    Direction := 1;
+
+  case EffectiveAction of
+    TTrackBarStepperAction.SmallChange:
+      NewPosition := Position + Direction * SmallChange;
+
+    TTrackBarStepperAction.LargeChange:
+      NewPosition := Position + Direction * LargeChange;
+
+    TTrackBarStepperAction.Extremes:
+      if (ARole = TTrackBarStepperRole.Decrement) then
+        NewPosition := PositionMin
+      else
+        NewPosition := PositionMax;
+  else
+    NewPosition := Position;
+  end;
+
+  Position := NewPosition;
+  DisplayToolTip;
+end;
+
+procedure TTrackBar32.GetStepperInsets(var NearInset, FarInset: integer);
+begin
+  if (FSteppers <> nil) then
+    FSteppers.GetInsets(NearInset, FarInset)
+  else
+  begin
+    NearInset := 0;
+    FarInset := 0;
+  end;
+end;
+
+procedure TTrackBar32.UpdateSteppersMetrics(var APaintInfo: TTrackBarPaintInfo);
+begin
+  if (FSteppers <> nil) then
+    FSteppers.UpdatePaintInfo(APaintInfo)
+  else
+    inherited;
+end;
+
+procedure TTrackBar32.PaintSteppers;
+var
+  Role: TTrackBarStepperRole;
+  PaintData: TTrackBarStepperPaintData;
+begin
+  if (FSteppers = nil) or (not FSteppers.Visible) then
+    exit;
+
+  UpdatePaintInfo(TTrackBarPaintInfoState.Steppers);
+
+  for Role := Low(TTrackBarStepperRole) to High(TTrackBarStepperRole) do
+  begin
+    PaintData.Role := Role;
+    PaintData.BoundsRect := FPaintInfo.StepperRects[Role];
+    PaintData.State := [];
+
+    if (IsStepperRoleEnabled(Role)) then
+    begin
+      if (Focused) then
+        Include(PaintData.State, TTrackBarItemState.Focused);
+
+      if (FHotStepper = Ord(Role)) then
+        Include(PaintData.State, TTrackBarItemState.Hot);
+
+      if (FPressedStepper = Ord(Role)) and (FPressedStepperInside) then
+        Include(PaintData.State, TTrackBarItemState.Pressed);
+    end else
+      Include(PaintData.State, TTrackBarItemState.Disabled);
+
+    FSteppers.Paint(Buffer, PaintData);
+  end;
+end;
+
+function TTrackBar32.HitTestStepper(const APoint: TPoint; var ARole: TTrackBarStepperRole; var AEnabled: boolean): boolean;
+var
+  Role: TTrackBarStepperRole;
+begin
+  Result := False;
+  AEnabled := False;
+
+  if (FSteppers = nil) or (not FSteppers.Visible) then
+    exit;
+
+  UpdatePaintInfo(TTrackBarPaintInfoState.Steppers);
+
+  for Role := Low(TTrackBarStepperRole) to High(TTrackBarStepperRole) do
+  begin
+    if (GR32.PtInRect(FPaintInfo.StepperRects[Role], APoint)) then
+    begin
+      ARole := Role;
+      AEnabled := IsStepperRoleEnabled(Role);
+      Result := True;
+      exit;
+    end;
+  end;
+end;
+
+function TTrackBar32.GetStepperCursor(ARole: TTrackBarStepperRole): TCursor;
+begin
+  if (FSteppers <> nil) and (IsStepperRoleEnabled(ARole)) then
+    Result := FSteppers.Cursor
+  else
+    Result := inherited;
+end;
+
+procedure TTrackBar32.StepperMouseDown(ARole: TTrackBarStepperRole; Shift: TShiftState);
+begin
+  if (not IsStepperRoleEnabled(ARole)) then
+    exit;
+
+  if (CanFocus) and (TabStop) and (not Focused) then
+    SetFocus;
+
+  FPressedStepper := Ord(ARole);
+  FPressedStepperInside := True;
+  FStepperShift := Shift;
+  FHotStepper := Ord(ARole);
+
+  BeginTracking;
+  Invalidate;
+
+  // Step immediately on mouse down for crisp responsiveness
+  DoStepperStep(ARole, Shift);
+
+  // Start auto-repeat timer unless this is a single-shot Extremes jump or we hit the limit
+  if (IsStepperRoleEnabled(ARole)) and
+    (not (ssCtrl in Shift)) and
+    ((FSteppers.Action <> TTrackBarStepperAction.Extremes) or (ssShift in Shift)) then
+    StartStepperTimer(StepperRepeatDelay);
+end;
+
+function TTrackBar32.StepperMouseMove(Shift: TShiftState; X, Y: Integer): boolean;
+var
+  Role: TTrackBarStepperRole;
+  RoleEnabled: boolean;
+  Inside: boolean;
+begin
+  if (FPressedStepper <> -1) then
+  begin
+    Result := True;
+    FStepperShift := Shift;
+
+    UpdatePaintInfo(TTrackBarPaintInfoState.Steppers);
+    Role := TTrackBarStepperRole(FPressedStepper);
+    Inside := IsStepperRoleEnabled(Role) and
+      GR32.PtInRect(FPaintInfo.StepperRects[Role], GR32.Point(X, Y));
+
+    if (Inside <> FPressedStepperInside) then
+    begin
+      FPressedStepperInside := Inside;
+      if (Inside) then
+      begin
+        if (not (ssCtrl in Shift)) and
+          ((FSteppers.Action <> TTrackBarStepperAction.Extremes) or (ssShift in Shift)) then
+          StartStepperTimer(StepperRepeatInterval);
+      end else
+        StopStepperTimer;
+
+      Invalidate;
+    end;
+    exit;
+  end;
+
+  Result := False;
+
+  if (Tracking) then
+  begin
+    SetHotStepper(-1);
+    exit;
+  end;
+
+  if (HitTestStepper(GR32.Point(X, Y), Role, RoleEnabled)) and (RoleEnabled) then
+    SetHotStepper(Ord(Role))
+  else
+    SetHotStepper(-1);
+end;
+
+function TTrackBar32.StepperMouseUp(Shift: TShiftState; X, Y: Integer): boolean;
+var
+  Role: TTrackBarStepperRole;
+  RoleEnabled: boolean;
+begin
+  if (FPressedStepper = -1) then
+    Exit(False);
+
+  Result := True;
+  StopStepperTimer;
+  FPressedStepper := -1;
+  FPressedStepperInside := False;
+
+  // Refresh hot state for the current cursor position
+  if (HitTestStepper(GR32.Point(X, Y), Role, RoleEnabled)) and (RoleEnabled) then
+    FHotStepper := Ord(Role)
+  else
+    FHotStepper := -1;
+
+  Invalidate;
+end;
+
+procedure TTrackBar32.StepperMouseLeave;
+begin
+  SetHotStepper(-1);
+end;
+
+procedure TTrackBar32.StepperCancelTracking;
+begin
+  if (FPressedStepper <> -1) then
+  begin
+    StopStepperTimer;
+    FPressedStepper := -1;
+    FPressedStepperInside := False;
+    Invalidate;
+  end;
+end;
+
 function TTrackBar32.GetButtonCount: integer;
 begin
   Result := 1;
@@ -5936,6 +6876,7 @@ var
 //  TicksSize, LabelsSize, CaptionsSize: TRect;
   TrackSize, HalfTrackSize: integer;
   Center: integer;
+  NearInset, FarInset: integer;
 begin
   inherited;
 
@@ -5959,6 +6900,8 @@ begin
 
   FirstButtonSize := FirstButton.ActualButtonSize;
   LastButtonSize := LastButton.ActualButtonSize;
+
+  TrackBar.GetStepperInsets(NearInset, FarInset);
 
 (*
   TrackBar.Ticks.GetSizes(TicksSize);
@@ -5996,10 +6939,16 @@ begin
     end;
     PaintInfo.TrackRect.Bottom := PaintInfo.TrackRect.Top + TrackSize;
 
+    // Reserve space for optional stepper buttons at the ends of the control
+    Inc(PaintInfo.TrackRect.Left, NearInset);
+    Dec(PaintInfo.TrackRect.Right, FarInset);
+
     // Track starts at center of first button, in its min position, and ends at
     // center of last button, in max position.
     Inc(PaintInfo.TrackRect.Left, FirstButtonSize.cx div 2);
     Dec(PaintInfo.TrackRect.Right, {LastButtonSize.cx -} LastButtonSize.cx div 2);
+    if (PaintInfo.TrackRect.Right < PaintInfo.TrackRect.Left) then
+      PaintInfo.TrackRect.Right := PaintInfo.TrackRect.Left;
   end else
   begin
     if (TrackBar.AutoSize) or (TrackBar.Align in [alNone, alTop, alBottom]) then
@@ -6020,10 +6969,16 @@ begin
     end;
     PaintInfo.TrackRect.Right := PaintInfo.TrackRect.Left + TrackSize;
 
+    // Reserve space for optional stepper buttons at the ends of the control
+    Inc(PaintInfo.TrackRect.Top, NearInset);
+    Dec(PaintInfo.TrackRect.Bottom, FarInset);
+
     // Track starts at center of first button, in its min position, and ends at
     // center of last button, in max position.
     Inc(PaintInfo.TrackRect.Top, FirstButtonSize.cy div 2);
     Dec(PaintInfo.TrackRect.Bottom, {LastButtonSize.cy -} LastButtonSize.cy div 2);
+    if (PaintInfo.TrackRect.Bottom < PaintInfo.TrackRect.Top) then
+      PaintInfo.TrackRect.Bottom := PaintInfo.TrackRect.Top;
   end;
 
   Include(PaintInfo.Valid, TTrackBarPaintInfoState.Track);
@@ -10512,6 +11467,1434 @@ end;
 
 
 //------------------------------------------------------------------------------
+//
+//      TTrackBarStepperStyleList
+//
+//------------------------------------------------------------------------------
+{$if defined(NO_GENERIC_METACLASS_LISTS)}
+function TTrackBarStepperStyleList.Find(const AClassName: string): TTrackBarStepperStyleClass;
+var
+  i: integer;
+begin
+  for i := 0 to Count-1 do
+    if (SameText(Items[i].ClassName, AClassName)) or (SameText(Items[i].StyleName, AClassName)) then
+      Exit(Items[i]);
+  Result := nil;
+end;
+
+function TTrackBarStepperStyleList.GetItem(Index: NativeInt): TTrackBarStepperStyleClass;
+begin
+  Result := TTrackBarStepperStyleClass(inherited Items[Index]);
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBarStepperStyle
+//
+//------------------------------------------------------------------------------
+constructor TTrackBarStepperStyle.Create(ATrackbar: TCustomTrackBar32);
+begin
+  inherited Create(ATrackbar);
+
+  FVisible := False;
+  FEnabled := True;
+  FMargin := DefaultMargin;
+  FLayout := TTrackBarStepperLayout.Ends;
+  FAction := TTrackBarStepperAction.SmallChange;
+  FAutoDisable := True;
+  FCursor := crHandPoint;
+end;
+
+class destructor TTrackBarStepperStyle.Destroy;
+begin
+  FStepperStyles.Free;
+end;
+
+class procedure TTrackBarStepperStyle.RegisterStepperStyle(AStepperStyle: TTrackBarStepperStyleClass);
+begin
+  if (FStepperStyles = nil) then
+    FStepperStyles := TTrackBarStepperStyleList.Create;
+  if (FStepperStyles.IndexOf(AStepperStyle) = -1) then
+    FStepperStyles.Add(AStepperStyle);
+end;
+
+class procedure TTrackBarStepperStyle.UnregisterStepperStyle(AStepperStyle: TTrackBarStepperStyleClass);
+begin
+  if (FStepperStyles <> nil) then
+    FStepperStyles.Remove(AStepperStyle);
+end;
+
+class function TTrackBarStepperStyle.StyleName: string;
+const
+  sCommonPrefix = 'TTrackBarStepperStyle';
+begin
+  if StartsText(sCommonPrefix, ClassName) then
+    Result := Copy(ClassName, 1 + Length(sCommonPrefix), MaxInt)
+  else
+    Result := ClassName;
+end;
+
+procedure TTrackBarStepperStyle.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarStepperStyle) then
+    begin
+      Enabled := TTrackBarStepperStyle(Source).Enabled;
+      Margin := TTrackBarStepperStyle(Source).Margin;
+      Layout := TTrackBarStepperStyle(Source).Layout;
+      Action := TTrackBarStepperStyle(Source).Action;
+      AutoDisable := TTrackBarStepperStyle(Source).AutoDisable;
+      Cursor := TTrackBarStepperStyle(Source).Cursor;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarStepperStyle.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+  FMargin := MulDiv(FMargin, NewPPI, CurrentPPI);
+end;
+
+procedure TTrackBarStepperStyle.SetVisible(const Value: boolean);
+begin
+  if (GetVisible = Value) then
+    exit;
+
+  inherited SetVisible(Value);
+  Changed(True);
+end;
+
+procedure TTrackBarStepperStyle.SetEnabled(const Value: boolean);
+begin
+  if (FEnabled = Value) then
+    exit;
+
+  FEnabled := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyle.SetMargin(Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FMargin = Value) then
+    exit;
+
+  FMargin := Value;
+  Changed(True);
+end;
+
+procedure TTrackBarStepperStyle.SetLayout(const Value: TTrackBarStepperLayout);
+begin
+  if (FLayout = Value) then
+    exit;
+
+  FLayout := Value;
+  Changed(True);
+end;
+
+procedure TTrackBarStepperStyle.SetAction(const Value: TTrackBarStepperAction);
+begin
+  if (FAction = Value) then
+    exit;
+
+  FAction := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyle.SetAutoDisable(const Value: boolean);
+begin
+  if (FAutoDisable = Value) then
+    exit;
+
+  FAutoDisable := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyle.Changed(ADimensionsChanged: boolean);
+begin
+  if (ADimensionsChanged) then
+  begin
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Track);
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Steppers);
+  end;
+
+  inherited Changed(ADimensionsChanged);
+end;
+
+procedure TTrackBarStepperStyle.PaintInfoInvalidatedNotification(PaintInfoState: TTrackBarPaintInfoState);
+begin
+  inherited;
+
+  if (PaintInfoState in [TTrackBarPaintInfoState.ClientRect, TTrackBarPaintInfoState.Track]) then
+    InvalidatePaintInfo(TTrackBarPaintInfoState.Steppers);
+end;
+
+function TTrackBarStepperStyle.GetStepperSize: TSize;
+begin
+  Result.cx := Width;
+  Result.cy := Height;
+end;
+
+function TTrackBarStepperStyle.GetActualStepperSize: TSize;
+begin
+  if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+    Result := StepperSize
+  else
+  begin
+    Result.cx := StepperSize.cy;
+    Result.cy := StepperSize.cx;
+  end;
+end;
+
+function TTrackBarStepperStyle.GetSymbolKind: TTrackBarStepperSymbolKind;
+begin
+  Result := TTrackBarStepperSymbolKind.Semantic;
+end;
+
+function TTrackBarStepperStyle.GetElementSize: TElementSize;
+var
+  Size: integer;
+begin
+  Result := Default(TElementSize);
+
+  if (not Visible) then
+    exit;
+
+  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    Size := ActualStepperSize.cy
+  else
+    Size := ActualStepperSize.cx;
+
+  Result.Above := Size div 2;
+  Result.Below := Size - Result.Above;
+end;
+
+procedure TTrackBarStepperStyle.GetInsets(var NearInset, FarInset: integer);
+var
+  Size: TSize;
+  AxisSize: integer;
+  GroupGap: integer;
+begin
+  NearInset := 0;
+  FarInset := 0;
+
+  if (not Visible) then
+    exit;
+
+  Size := ActualStepperSize;
+  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+    AxisSize := Size.cx
+  else
+    AxisSize := Size.cy;
+
+  if (TrackBar.IsScaled) then
+    GroupGap := Max(1, TrackBar.ScaleValue(2))
+  else
+    GroupGap := 2;
+
+  case FLayout of
+    TTrackBarStepperLayout.Ends:
+      begin
+        NearInset := AxisSize + FMargin;
+        FarInset := AxisSize + FMargin;
+      end;
+
+    TTrackBarStepperLayout.Near:
+      NearInset := AxisSize * 2 + GroupGap + FMargin;
+
+    TTrackBarStepperLayout.Far:
+      FarInset := AxisSize * 2 + GroupGap + FMargin;
+  end;
+end;
+
+procedure TTrackBarStepperStyle.UpdatePaintInfo(var PaintInfo: TTrackBarPaintInfo);
+var
+  Size: TSize;
+  Center: integer;
+  GroupGap: integer;
+  NearRole, FarRole: TTrackBarStepperRole;
+  FirstRect, SecondRect: TRect;
+begin
+  inherited;
+
+  PaintInfo.StepperRects[TTrackBarStepperRole.Decrement] := Default(TRect);
+  PaintInfo.StepperRects[TTrackBarStepperRole.Increment] := Default(TRect);
+
+  if (not Visible) then
+  begin
+    Include(PaintInfo.Valid, TTrackBarPaintInfoState.Steppers);
+    exit;
+  end;
+
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.ClientRect);
+  TrackBar.UpdatePaintInfo(TTrackBarPaintInfoState.Track);
+
+  Size := ActualStepperSize;
+
+  if (TrackBar.IsScaled) then
+    GroupGap := Max(1, TrackBar.ScaleValue(2))
+  else
+    GroupGap := 2;
+
+  // Respect TrackBar.Reverse so Decrement stays on the PositionMin side
+  if (TrackBar.Reverse) then
+  begin
+    NearRole := TTrackBarStepperRole.Increment;
+    FarRole := TTrackBarStepperRole.Decrement;
+  end else
+  begin
+    NearRole := TTrackBarStepperRole.Decrement;
+    FarRole := TTrackBarStepperRole.Increment;
+  end;
+
+  if (TrackBar.Orientation = TTrackBarOrientation.Horizontal) then
+  begin
+    Center := (PaintInfo.TrackRect.Top + PaintInfo.TrackRect.Bottom) div 2;
+
+    case FLayout of
+      TTrackBarStepperLayout.Ends:
+        begin
+          FirstRect := GR32.MakeRect(
+            PaintInfo.ClientRect.Left,
+            Center - Size.cy div 2,
+            PaintInfo.ClientRect.Left + Size.cx,
+            Center - Size.cy div 2 + Size.cy);
+          SecondRect := GR32.MakeRect(
+            PaintInfo.ClientRect.Right - Size.cx,
+            Center - Size.cy div 2,
+            PaintInfo.ClientRect.Right,
+            Center - Size.cy div 2 + Size.cy);
+        end;
+
+      TTrackBarStepperLayout.Near:
+        begin
+          FirstRect := GR32.MakeRect(
+            PaintInfo.ClientRect.Left,
+            Center - Size.cy div 2,
+            PaintInfo.ClientRect.Left + Size.cx,
+            Center - Size.cy div 2 + Size.cy);
+          SecondRect := GR32.MakeRect(
+            FirstRect.Right + GroupGap,
+            FirstRect.Top,
+            FirstRect.Right + GroupGap + Size.cx,
+            FirstRect.Bottom);
+        end;
+
+      TTrackBarStepperLayout.Far:
+        begin
+          SecondRect := GR32.MakeRect(
+            PaintInfo.ClientRect.Right - Size.cx,
+            Center - Size.cy div 2,
+            PaintInfo.ClientRect.Right,
+            Center - Size.cy div 2 + Size.cy);
+          FirstRect := GR32.MakeRect(
+            SecondRect.Left - GroupGap - Size.cx,
+            SecondRect.Top,
+            SecondRect.Left - GroupGap,
+            SecondRect.Bottom);
+        end;
+    end;
+  end else
+  begin
+    Center := (PaintInfo.TrackRect.Left + PaintInfo.TrackRect.Right) div 2;
+
+    case FLayout of
+      TTrackBarStepperLayout.Ends:
+        begin
+          FirstRect := GR32.MakeRect(
+            Center - Size.cx div 2,
+            PaintInfo.ClientRect.Top,
+            Center - Size.cx div 2 + Size.cx,
+            PaintInfo.ClientRect.Top + Size.cy);
+          SecondRect := GR32.MakeRect(
+            Center - Size.cx div 2,
+            PaintInfo.ClientRect.Bottom - Size.cy,
+            Center - Size.cx div 2 + Size.cx,
+            PaintInfo.ClientRect.Bottom);
+        end;
+
+      TTrackBarStepperLayout.Near:
+        begin
+          FirstRect := GR32.MakeRect(
+            Center - Size.cx div 2,
+            PaintInfo.ClientRect.Top,
+            Center - Size.cx div 2 + Size.cx,
+            PaintInfo.ClientRect.Top + Size.cy);
+          SecondRect := GR32.MakeRect(
+            FirstRect.Left,
+            FirstRect.Bottom + GroupGap,
+            FirstRect.Right,
+            FirstRect.Bottom + GroupGap + Size.cy);
+        end;
+
+      TTrackBarStepperLayout.Far:
+        begin
+          SecondRect := GR32.MakeRect(
+            Center - Size.cx div 2,
+            PaintInfo.ClientRect.Bottom - Size.cy,
+            Center - Size.cx div 2 + Size.cx,
+            PaintInfo.ClientRect.Bottom);
+          FirstRect := GR32.MakeRect(
+            SecondRect.Left,
+            SecondRect.Top - GroupGap - Size.cy,
+            SecondRect.Right,
+            SecondRect.Top - GroupGap);
+        end;
+    end;
+  end;
+
+  PaintInfo.StepperRects[NearRole] := FirstRect;
+  PaintInfo.StepperRects[FarRole] := SecondRect;
+
+  Include(PaintInfo.Valid, TTrackBarPaintInfoState.Steppers);
+end;
+
+function TTrackBarStepperStyle.DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData): boolean;
+begin
+  Result := False;
+  if (Assigned(FPaintHandler)) then
+    FPaintHandler(Self, Buffer, APaintData, Result);
+end;
+
+procedure TTrackBarStepperStyle.Paint(Buffer: TBitmap32; const APaintData: TTrackBarStepperPaintData);
+var
+  PaintData: TTrackBarStepperPaintData;
+begin
+  if (not Visible) then
+    exit;
+
+  PaintData := APaintData;
+
+  if (PaintData.BoundsRect.IsEmpty) then
+    exit;
+
+  if (DoPaint(Buffer, PaintData)) then
+    exit;
+
+  PaintFrame(Buffer, PaintData);
+  PaintFace(Buffer, PaintData);
+  PaintGlyph(Buffer, PaintData);
+end;
+
+procedure TTrackBarStepperStyle.PaintFrame(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+begin
+end;
+
+procedure TTrackBarStepperStyle.PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+begin
+end;
+
+procedure TTrackBarStepperStyle.PaintGlyph(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+begin
+end;
+
+procedure TTrackBarStepperStyle.PaintSymbolGlyph(Buffer: TBitmap32; const ARect: TRect;
+  ASymbol: TTrackBarStepperSymbol; ARole: TTrackBarStepperRole; AColor: TColor32; AMargin: integer);
+var
+  r: TRect;
+  cx, cy: Single;
+  HalfW, HalfH, HalfLen: Single;
+  StrokeWidth: Single;
+  Points: TArrayOfFloatPoint;
+  PointTowardNear: boolean;
+begin
+  if (ASymbol = TTrackBarStepperSymbol.None) or (AColor = clNone32) then
+    exit;
+
+  r := ARect;
+  GR32.InflateRect(r, -AMargin, -AMargin);
+
+  if (r.Width < 2) or (r.Height < 2) then
+    exit;
+
+  cx := (r.Left + r.Right) * 0.5;
+  cy := (r.Top + r.Bottom) * 0.5;
+  HalfW := r.Width * 0.5;
+  HalfH := r.Height * 0.5;
+  HalfLen := Min(HalfW, HalfH);
+  StrokeWidth := Max(1.5, HalfLen * 0.36);
+
+  // Determine arrow/chevron direction:
+  // - Horizontal arrows: follow track direction on horizontal trackbars (Reverse flips);
+  //   on vertical trackbars, Left always decreases and Right always increases.
+  // - Vertical arrows: follow track direction on vertical trackbars (Reverse flips);
+  //   on horizontal trackbars, Up always increases and Down always decreases.
+  if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+    PointTowardNear := (ARole = TTrackBarStepperRole.Decrement) xor
+      (TrackBar.Reverse and (TrackBar.Orientation = TTrackBarOrientation.Horizontal))
+  else
+  if (TrackBar.Orientation = TTrackBarOrientation.Vertical) then
+    PointTowardNear := (ARole = TTrackBarStepperRole.Decrement) xor TrackBar.Reverse
+  else
+    PointTowardNear := (ARole = TTrackBarStepperRole.Increment);
+
+  case ASymbol of
+    TTrackBarStepperSymbol.PlusMinus:
+      begin
+        // Horizontal bar (both '-' and '+')
+        SetLength(Points, 2);
+        Points[0] := GR32.FloatPoint(cx - HalfLen, cy);
+        Points[1] := GR32.FloatPoint(cx + HalfLen, cy);
+        PolylineFS(Buffer, Points, AColor, False, StrokeWidth, jsMiter, esButt);
+
+        if (ARole = TTrackBarStepperRole.Increment) then
+        begin
+          // Vertical bar for '+'
+          Points[0] := GR32.FloatPoint(cx, cy - HalfLen);
+          Points[1] := GR32.FloatPoint(cx, cy + HalfLen);
+          PolylineFS(Buffer, Points, AColor, False, StrokeWidth, jsMiter, esButt);
+        end;
+      end;
+
+    TTrackBarStepperSymbol.Arrow:
+      begin
+        SetLength(Points, 3);
+        if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+        begin
+          // Tweaked with +/- 0.5 for improved visual center with Round style
+          if (PointTowardNear) then
+          begin
+            cx := cx - 0.5;
+            // Left-pointing filled triangle
+            Points[0] := GR32.FloatPoint(cx - HalfLen * 0.7, cy);
+            Points[1] := GR32.FloatPoint(cx + HalfLen * 0.7, cy - HalfLen);
+            Points[2] := GR32.FloatPoint(cx + HalfLen * 0.7, cy + HalfLen);
+          end else
+          begin
+            cx := cx + 0.5;
+            // Right-pointing filled triangle
+            Points[0] := GR32.FloatPoint(cx + HalfLen * 0.7 + 0.5, cy);
+            Points[1] := GR32.FloatPoint(cx - HalfLen * 0.7 + 0.5, cy - HalfLen);
+            Points[2] := GR32.FloatPoint(cx - HalfLen * 0.7 + 0.5, cy + HalfLen);
+          end;
+        end else
+        begin
+          if (PointTowardNear) then
+          begin
+            // Up-pointing filled triangle
+            Points[0] := GR32.FloatPoint(cx, cy - HalfLen * 0.7);
+            Points[1] := GR32.FloatPoint(cx - HalfLen, cy + HalfLen * 0.7);
+            Points[2] := GR32.FloatPoint(cx + HalfLen, cy + HalfLen * 0.7);
+          end else
+          begin
+            // Down-pointing filled triangle
+            Points[0] := GR32.FloatPoint(cx, cy + HalfLen * 0.7);
+            Points[1] := GR32.FloatPoint(cx - HalfLen, cy - HalfLen * 0.7);
+            Points[2] := GR32.FloatPoint(cx + HalfLen, cy - HalfLen * 0.7);
+          end;
+        end;
+        PolygonFS(Buffer, Points, AColor);
+      end;
+
+    TTrackBarStepperSymbol.Chevron:
+      begin
+        SetLength(Points, 3);
+        if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+        begin
+          if (PointTowardNear) then
+          begin
+            cx := cx - 0.5;
+            // Left chevron '<'
+            Points[0] := GR32.FloatPoint(cx + HalfLen * 0.45, cy - HalfLen * 0.85);
+            Points[1] := GR32.FloatPoint(cx - HalfLen * 0.45, cy);
+            Points[2] := GR32.FloatPoint(cx + HalfLen * 0.45, cy + HalfLen * 0.85);
+          end else
+          begin
+            cx := cx + 0.5;
+            // Right chevron '>'
+            Points[0] := GR32.FloatPoint(cx - HalfLen * 0.45, cy - HalfLen * 0.85);
+            Points[1] := GR32.FloatPoint(cx + HalfLen * 0.45, cy);
+            Points[2] := GR32.FloatPoint(cx - HalfLen * 0.45, cy + HalfLen * 0.85);
+          end;
+        end else
+        begin
+          if (PointTowardNear) then
+          begin
+            cy := cy - 0.5;
+            // Up chevron '^'
+            Points[0] := GR32.FloatPoint(cx - HalfLen * 0.85, cy + HalfLen * 0.45);
+            Points[1] := GR32.FloatPoint(cx, cy - HalfLen * 0.45);
+            Points[2] := GR32.FloatPoint(cx + HalfLen * 0.85, cy + HalfLen * 0.45);
+          end else
+          begin
+            cy := cy + 0.5;
+            // Down chevron 'v'
+            Points[0] := GR32.FloatPoint(cx - HalfLen * 0.85, cy - HalfLen * 0.45);
+            Points[1] := GR32.FloatPoint(cx, cy + HalfLen * 0.45);
+            Points[2] := GR32.FloatPoint(cx + HalfLen * 0.85, cy - HalfLen * 0.45);
+          end;
+        end;
+        PolylineFS(Buffer, Points, AColor, False, StrokeWidth, jsMiter, esSquare);
+      end;
+  end;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TCustomTrackBarStepperStyleSimple
+//
+//------------------------------------------------------------------------------
+constructor TCustomTrackBarStepperStyleSimple.Create(ATrackbar: TCustomTrackBar32);
+begin
+  inherited Create(ATrackbar);
+
+  FBorderStyle := TTrackBarBorderStyle.Flat;
+  FWidth := DefaultWidth;
+  FHeight := DefaultHeight;
+  FColor := clDefault32;
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TCustomTrackBarStepperStyleSimple) then
+    begin
+      Width := TCustomTrackBarStepperStyleSimple(Source).Width;
+      Height := TCustomTrackBarStepperStyleSimple(Source).Height;
+      BorderStyle := TCustomTrackBarStepperStyleSimple(Source).BorderStyle;
+      Color := TCustomTrackBarStepperStyleSimple(Source).Color;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+  Width := MulDiv(Width, NewPPI, CurrentPPI);
+  Height := MulDiv(Height, NewPPI, CurrentPPI);
+end;
+
+function TCustomTrackBarStepperStyleSimple.GetActualStepperSize: TSize;
+begin
+  if (ActualOrientation = TTrackBarOrientation.Horizontal) then
+  begin
+    Result.cx := Width;
+    Result.cy := Height;
+  end else
+  begin
+    Result.cx := Height;
+    Result.cy := Width;
+  end;
+end;
+
+function TCustomTrackBarStepperStyleSimple.GetHeight: integer;
+begin
+  Result := FHeight;
+end;
+
+function TCustomTrackBarStepperStyleSimple.GetWidth: integer;
+begin
+  Result := FWidth;
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.SetHeight(const Value: integer);
+var
+  NewValue: integer;
+begin
+  NewValue := Max(1, Value);
+  if (FHeight = NewValue) then
+    exit;
+
+  FHeight := NewValue;
+  Changed(True);
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.SetWidth(const Value: integer);
+var
+  NewValue: integer;
+begin
+  NewValue := Max(1, Value);
+  if (FWidth = NewValue) then
+    exit;
+
+  FWidth := NewValue;
+  Changed(True);
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.SetBorderStyle(const Value: TTrackBarBorderStyle);
+begin
+  if (FBorderStyle = Value) then
+    exit;
+
+  FBorderStyle := Value;
+  Changed(True);
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.SetColor(const Value: TColor32);
+begin
+  if (FColor = Value) then
+    exit;
+
+  FColor := Value;
+  Changed;
+end;
+
+function TCustomTrackBarStepperStyleSimple.GetBorderColors(ABorderStyle: TTrackBarBorderStyle;
+  var ColorBottomRight, ColorTopLeft: TColor32; AState: TTrackBarItemStates): boolean;
+begin
+  Result := True;
+
+  case ABorderStyle of
+    TTrackBarBorderStyle.Flat:
+      begin
+        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonFlat, AState);
+        ColorTopLeft := ColorBottomRight;
+      end;
+
+    TTrackBarBorderStyle.Bevel:
+      begin
+        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonShadow, AState);
+        ColorTopLeft := FTrackBar.GetItemColor(TTrackBarColor.ButtonHighlight, AState);
+      end;
+
+    TTrackBarBorderStyle.Themed:
+      begin
+        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonThemeShadow, AState);
+        ColorTopLeft := FTrackBar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, AState);
+      end;
+
+  else
+    ColorBottomRight := clNone32;
+    ColorTopLeft := clNone32;
+    Result := False;
+  end;
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.PaintBorder(Buffer: TBitmap32; const ARect: TRect;
+  ColorBottomRight, ColorTopLeft: TColor32);
+begin
+  if (ColorBottomRight <> ColorTopLeft) then
+  begin
+    Buffer.HorzLineS(ARect.Left, ARect.Top, ARect.Right - 1, ColorTopLeft);
+    Buffer.VertLineS(ARect.Left, ARect.Top + 1, ARect.Bottom - 1, ColorTopLeft);
+
+    Buffer.HorzLineS(ARect.Left + 1, ARect.Bottom - 1, ARect.Right - 1, ColorBottomRight);
+    Buffer.VertLineS(ARect.Right - 1, ARect.Top + 1, ARect.Bottom - 2, ColorBottomRight);
+  end else
+    Buffer.FrameRectS(ARect, ColorTopLeft);
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.PaintFrame(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+var
+  ColorBottomRight: TColor32;
+  ColorTopLeft: TColor32;
+begin
+  if (FBorderStyle = TTrackBarBorderStyle.None) then
+    exit;
+
+  if (APaintData.BoundsRect.Height < 3) or (APaintData.BoundsRect.Width < 3) then
+    exit;
+
+  if (not GetBorderColors(FBorderStyle, ColorBottomRight, ColorTopLeft, APaintData.State)) then
+    exit;
+
+  PaintBorder(Buffer, APaintData.BoundsRect, ColorBottomRight, ColorTopLeft);
+  GR32.InflateRect(APaintData.BoundsRect, -1, -1);
+end;
+
+procedure TCustomTrackBarStepperStyleSimple.PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+var
+  FillColor: TColor32;
+begin
+  FillColor := FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State, FColor);
+  if (FillColor <> clNone32) then
+    Buffer.FillRectTS(APaintData.BoundsRect, FillColor);
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBarStepperStyleSimple
+//
+//------------------------------------------------------------------------------
+constructor TTrackBarStepperStyleSimple.Create(ATrackbar: TCustomTrackBar32);
+begin
+  inherited Create(ATrackbar);
+
+  FSymbol := TTrackBarStepperSymbol.PlusMinus;
+  FGlyphColor := clDefault32;
+  FGlyphMargin := DefaultGlyphMargin;
+end;
+
+procedure TTrackBarStepperStyleSimple.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarStepperStyleSimple) then
+    begin
+      Symbol := TTrackBarStepperStyleSimple(Source).Symbol;
+      GlyphColor := TTrackBarStepperStyleSimple(Source).GlyphColor;
+      GlyphMargin := TTrackBarStepperStyleSimple(Source).GlyphMargin;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarStepperStyleSimple.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+  FGlyphMargin := MulDiv(FGlyphMargin, NewPPI, CurrentPPI);
+end;
+
+procedure TTrackBarStepperStyleSimple.SetSymbol(const Value: TTrackBarStepperSymbol);
+begin
+  if (FSymbol = Value) then
+    exit;
+
+  FSymbol := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyleSimple.SetGlyphColor(const Value: TColor32);
+begin
+  if (FGlyphColor = Value) then
+    exit;
+
+  FGlyphColor := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyleSimple.SetGlyphMargin(Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FGlyphMargin = Value) then
+    exit;
+
+  FGlyphMargin := Value;
+  Changed;
+end;
+
+function TTrackBarStepperStyleSimple.GetSymbolKind: TTrackBarStepperSymbolKind;
+begin
+  if (FSymbol in [TTrackBarStepperSymbol.Arrow, TTrackBarStepperSymbol.Chevron]) then
+    Result := TTrackBarStepperSymbolKind.Directional
+  else
+    Result := TTrackBarStepperSymbolKind.Semantic;
+end;
+
+procedure TTrackBarStepperStyleSimple.PaintGlyph(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+var
+  GlyphColor: TColor32;
+  r: TRect;
+begin
+  if (FGlyphColor = clDefault32) then
+    GlyphColor := FTrackBar.GetItemColor(TTrackBarColor.Text, APaintData.State)
+  else
+  begin
+    GlyphColor := FGlyphColor;
+    if (TTrackBarItemState.Disabled in APaintData.State) then
+      GlyphColor := DimDisabledColor(GlyphColor, FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State));
+  end;
+
+  r := APaintData.BoundsRect;
+
+  // Subtle 1px press shift when using Bevel border
+  if (BorderStyle = TTrackBarBorderStyle.Bevel) and (TTrackBarItemState.Pressed in APaintData.State) then
+    GR32.OffsetRect(r, 1, 1);
+
+  PaintSymbolGlyph(Buffer, r, FSymbol, APaintData.Role, GlyphColor, FGlyphMargin);
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBarStepperStyleRound
+//
+//------------------------------------------------------------------------------
+constructor TTrackBarStepperStyleRound.Create(ATrackbar: TCustomTrackBar32);
+begin
+  inherited Create(ATrackbar);
+
+  FSize := DefaultSize;
+  FBorderWidth := DefaultBorderWidth;
+  FSymbol := TTrackBarStepperSymbol.PlusMinus;
+  FColor := clDefault32;
+  FGlyphColor := clDefault32;
+  FGlyphMargin := DefaultGlyphMargin;
+end;
+
+procedure TTrackBarStepperStyleRound.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarStepperStyleRound) then
+    begin
+      Size := TTrackBarStepperStyleRound(Source).Size;
+      BorderWidth := TTrackBarStepperStyleRound(Source).BorderWidth;
+      Symbol := TTrackBarStepperStyleRound(Source).Symbol;
+      Color := TTrackBarStepperStyleRound(Source).Color;
+      GlyphColor := TTrackBarStepperStyleRound(Source).GlyphColor;
+      GlyphMargin := TTrackBarStepperStyleRound(Source).GlyphMargin;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarStepperStyleRound.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  inherited;
+  Size := MulDiv(Size, NewPPI, CurrentPPI);
+  FGlyphMargin := MulDiv(FGlyphMargin, NewPPI, CurrentPPI);
+  FBorderWidth := FBorderWidth * NewPPI / CurrentPPI;
+end;
+
+function TTrackBarStepperStyleRound.GetStepperSize: TSize;
+begin
+  Result.cx := FSize;
+  Result.cy := FSize;
+end;
+
+function TTrackBarStepperStyleRound.GetWidth: integer;
+begin
+  Result := FSize;
+end;
+
+function TTrackBarStepperStyleRound.GetHeight: integer;
+begin
+  Result := FSize;
+end;
+
+function TTrackBarStepperStyleRound.GetSymbolKind: TTrackBarStepperSymbolKind;
+begin
+  if (FSymbol in [TTrackBarStepperSymbol.Arrow, TTrackBarStepperSymbol.Chevron]) then
+    Result := TTrackBarStepperSymbolKind.Directional
+  else
+    Result := TTrackBarStepperSymbolKind.Semantic;
+end;
+
+procedure TTrackBarStepperStyleRound.SetSize(Value: integer);
+begin
+  if (Value < 4) then
+    Value := 4;
+
+  if (FSize = Value) then
+    exit;
+
+  FSize := Value;
+  Changed(True);
+end;
+
+procedure TTrackBarStepperStyleRound.SetBorderWidth(Value: Single);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FBorderWidth = Value) then
+    exit;
+
+  FBorderWidth := Value;
+  Changed;
+end;
+
+function TTrackBarStepperStyleRound.IsBorderWidthStored: Boolean;
+begin
+  Result := (FBorderWidth <> DefaultBorderWidth);
+end;
+
+procedure TTrackBarStepperStyleRound.SetSymbol(const Value: TTrackBarStepperSymbol);
+begin
+  if (FSymbol = Value) then
+    exit;
+
+  FSymbol := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyleRound.SetColor(const Value: TColor32);
+begin
+  if (FColor = Value) then
+    exit;
+
+  FColor := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyleRound.SetGlyphColor(const Value: TColor32);
+begin
+  if (FGlyphColor = Value) then
+    exit;
+
+  FGlyphColor := Value;
+  Changed;
+end;
+
+procedure TTrackBarStepperStyleRound.SetGlyphMargin(Value: integer);
+begin
+  if (Value < 0) then
+    Value := 0;
+
+  if (FGlyphMargin = Value) then
+    exit;
+
+  FGlyphMargin := Value;
+  Changed;
+end;
+
+function TTrackBarStepperStyleRound.DoPaint(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData): boolean;
+var
+  r: TRect;
+  Radius: Single;
+  Center: TFloatPoint;
+  OuterCircle: TArrayOfFloatPoint;
+  FillColor, BorderColor, GlyphColor: TColor32;
+begin
+  Result := inherited;
+
+  if (Result) then
+    exit;
+
+  r := APaintData.BoundsRect;
+  if (r.IsEmpty) then
+    exit;
+
+  FillColor := TrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State, FColor);
+
+  BorderColor := TrackBar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, APaintData.State);
+
+  if (FGlyphColor = clDefault32) then
+    GlyphColor := TrackBar.GetItemColor(TTrackBarColor.Text, APaintData.State)
+  else
+  begin
+    GlyphColor := FGlyphColor;
+    if (TTrackBarItemState.Disabled in APaintData.State) then
+      GlyphColor := DimDisabledColor(GlyphColor, FillColor);
+  end;
+
+  Center := GR32.FloatPoint((r.Left + r.Right) * 0.5, (r.Top + r.Bottom) * 0.5);
+  Radius := (Min(r.Width, r.Height) - FBorderWidth) * 0.5 - 0.5; // 0.5 for AA
+
+  if (Radius > 0) then
+  begin
+    OuterCircle := Circle(Center, Radius);
+    if (FillColor <> clNone32) then
+      PolygonFS(Buffer, OuterCircle, FillColor);
+    if (FBorderWidth > 0) and (BorderColor <> clNone32) then
+      PolylineFS(Buffer, OuterCircle, BorderColor, True, FBorderWidth);
+  end;
+
+  PaintSymbolGlyph(Buffer, r, FSymbol, APaintData.Role, GlyphColor, FGlyphMargin);
+
+  Result := True;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TTrackBarStepperStyleBitmap
+//
+//------------------------------------------------------------------------------
+destructor TTrackBarStepperStyleBitmap.Destroy;
+begin
+  FBitmapDecrement.Free;
+  FBitmapIncrement.Free;
+
+  inherited;
+end;
+
+procedure TTrackBarStepperStyleBitmap.Assign(Source: TPersistent);
+begin
+  BeginUpdate;
+  try
+    inherited;
+
+    if (Source is TTrackBarStepperStyleBitmap) then
+    begin
+      if (TTrackBarStepperStyleBitmap(Source).FBitmapDecrement <> nil) then
+        BitmapDecrement := TTrackBarStepperStyleBitmap(Source).FBitmapDecrement
+      else
+        FreeAndNil(FBitmapDecrement);
+
+      if (TTrackBarStepperStyleBitmap(Source).FBitmapIncrement <> nil) then
+        BitmapIncrement := TTrackBarStepperStyleBitmap(Source).FBitmapIncrement
+      else
+        FreeAndNil(FBitmapIncrement);
+
+      DrawMode := TTrackBarStepperStyleBitmap(Source).DrawMode;
+      Transparent := TTrackBarStepperStyleBitmap(Source).Transparent;
+      SymbolKind := TTrackBarStepperStyleBitmap(Source).SymbolKind;
+    end;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarStepperStyleBitmap.BitmapChanged(Sender: TObject);
+begin
+  BeginUpdate;
+  try
+    ApplyAutoSize;
+    Changed;
+  finally
+    EndUpdate;
+  end;
+end;
+
+function TTrackBarStepperStyleBitmap.GetBitmapDecrement: TBitmap32;
+begin
+  if (FBitmapDecrement = nil) then
+  begin
+    FBitmapDecrement := TBitmap32.Create;
+    FBitmapDecrement.OnChange := BitmapChanged;
+  end;
+  Result := FBitmapDecrement;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetBitmapDecrement(const Value: TBitmap32);
+begin
+  BeginUpdate;
+  try
+    if (Value = nil) then
+      FreeAndNil(FBitmapDecrement)
+    else
+      BitmapDecrement.Assign(Value);
+
+    ApplyAutoSize;
+    Changed;
+  finally
+    EndUpdate;
+  end;
+end;
+
+function TTrackBarStepperStyleBitmap.IsBitmapDecrementStored: Boolean;
+begin
+  Result := (FBitmapDecrement <> nil) and (not FBitmapDecrement.Empty);
+end;
+
+function TTrackBarStepperStyleBitmap.GetBitmapIncrement: TBitmap32;
+begin
+  if (FBitmapIncrement = nil) then
+  begin
+    FBitmapIncrement := TBitmap32.Create;
+    FBitmapIncrement.OnChange := BitmapChanged;
+  end;
+  Result := FBitmapIncrement;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetBitmapIncrement(const Value: TBitmap32);
+begin
+  BeginUpdate;
+  try
+    if (Value = nil) then
+      FreeAndNil(FBitmapIncrement)
+    else
+      BitmapIncrement.Assign(Value);
+
+    ApplyAutoSize;
+    Changed;
+  finally
+    EndUpdate;
+  end;
+end;
+
+function TTrackBarStepperStyleBitmap.IsBitmapIncrementStored: Boolean;
+begin
+  Result := (FBitmapIncrement <> nil) and (not FBitmapIncrement.Empty);
+end;
+
+function TTrackBarStepperStyleBitmap.GetActualStepperSize: TSize;
+begin
+  Result := GetStepperSize;
+end;
+
+function TTrackBarStepperStyleBitmap.GetStepperSize: TSize;
+var
+  HasDec, HasInc: boolean;
+  BmpW, BmpH: integer;
+begin
+  HasDec := (FBitmapDecrement <> nil) and (not FBitmapDecrement.Empty);
+  HasInc := (FBitmapIncrement <> nil) and (not FBitmapIncrement.Empty);
+
+  if (FDrawMode = TButtonStyleBitmapDrawMode.AutoSize) and (HasDec or HasInc) then
+  begin
+    BmpW := 0;
+    BmpH := 0;
+    if (HasDec) then
+    begin
+      BmpW := Max(BmpW, FBitmapDecrement.Width);
+      BmpH := Max(BmpH, FBitmapDecrement.Height);
+    end;
+    if (HasInc) then
+    begin
+      BmpW := Max(BmpW, FBitmapIncrement.Width);
+      BmpH := Max(BmpH, FBitmapIncrement.Height);
+    end;
+
+    Result.cx := BmpW;
+    Result.cy := BmpH;
+
+    if (TrackBar.IsScaled) then
+    begin
+      Result.cx := TrackBar.ScaleValue(Result.cx);
+      Result.cy := TrackBar.ScaleValue(Result.cy);
+    end;
+
+    if (not Transparent) and (BorderStyle <> TTrackBarBorderStyle.None) then
+    begin
+      Inc(Result.cx, 2);
+      Inc(Result.cy, 2);
+    end;
+  end else
+    Result := inherited;
+end;
+
+procedure TTrackBarStepperStyleBitmap.ScaleForPPI(CurrentPPI, NewPPI: Integer);
+begin
+  if (FDrawMode = TButtonStyleBitmapDrawMode.AutoSize) then
+    ApplyAutoSize
+  else
+    inherited;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetDrawMode(const Value: TButtonStyleBitmapDrawMode);
+begin
+  if (FDrawMode = Value) then
+    exit;
+
+  FDrawMode := Value;
+
+  BeginUpdate;
+  try
+    ApplyAutoSize;
+    Changed;
+  finally
+    EndUpdate;
+  end;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetHeight(const Value: integer);
+begin
+  if (not ApplyAutoSize) then
+    inherited;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetWidth(const Value: integer);
+begin
+  if (not ApplyAutoSize) then
+    inherited;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetTransparent(const Value: boolean);
+begin
+  if (FTransparent = Value) then
+    exit;
+
+  FTransparent := Value;
+
+  BeginUpdate;
+  try
+    ApplyAutoSize;
+    Changed;
+  finally
+    EndUpdate;
+  end;
+end;
+
+function TTrackBarStepperStyleBitmap.GetSymbolKind: TTrackBarStepperSymbolKind;
+begin
+  Result := FSymbolKind;
+end;
+
+procedure TTrackBarStepperStyleBitmap.SetSymbolKind(const Value: TTrackBarStepperSymbolKind);
+begin
+  if (FSymbolKind = Value) then
+    exit;
+
+  FSymbolKind := Value;
+  Changed;
+end;
+
+function TTrackBarStepperStyleBitmap.ApplyAutoSize: boolean;
+var
+  Size: TSize;
+begin
+  Result := False;
+
+  if (FDrawMode <> TButtonStyleBitmapDrawMode.AutoSize) then
+    exit;
+
+  if ((FBitmapDecrement = nil) or FBitmapDecrement.Empty) and
+     ((FBitmapIncrement = nil) or FBitmapIncrement.Empty) then
+    exit;
+
+  if (FApplyingAutoSize) then
+    exit;
+
+  FApplyingAutoSize := True;
+  try
+    Size := GetStepperSize;
+
+    if (Width <> Size.cx) or (Height <> Size.cy) then
+    begin
+      BeginUpdate;
+      try
+        inherited SetWidth(Size.cx);
+        inherited SetHeight(Size.cy);
+        Changed(True);
+      finally
+        EndUpdate;
+      end;
+
+      Result := True;
+    end;
+  finally
+    FApplyingAutoSize := False;
+  end;
+end;
+
+procedure TTrackBarStepperStyleBitmap.PaintFrame(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+begin
+  if (not FTransparent) then
+    inherited;
+end;
+
+procedure TTrackBarStepperStyleBitmap.PaintFace(Buffer: TBitmap32; var APaintData: TTrackBarStepperPaintData);
+var
+  Bitmap: TBitmap32;
+  UseDecrementBitmap: boolean;
+  r: TRect;
+  DrawMode: TDrawMode;
+  Blender: TPixelCombineEvent;
+  x, y: integer;
+  ResizeScaleX, ResizeScaleY: Single;
+  PaintRect: TRect;
+  BitmapWidth, BitmapHeight: integer;
+begin
+  if (not FTransparent) then
+    inherited;
+
+  UseDecrementBitmap := (APaintData.Role = TTrackBarStepperRole.Decrement);
+  // For directional bitmaps on a reversed trackbar, keep the left/top
+  // bitmap on the left/top button and the right/bottom bitmap on the right/bottom button.
+  if (FSymbolKind = TTrackBarStepperSymbolKind.Directional) and (TrackBar.Reverse) then
+    UseDecrementBitmap := not UseDecrementBitmap;
+
+  if (UseDecrementBitmap) then
+    Bitmap := FBitmapDecrement
+  else
+    Bitmap := FBitmapIncrement;
+
+  if (Bitmap = nil) or (Bitmap.Empty) then
+    exit;
+
+  r := APaintData.BoundsRect;
+  if (r.IsEmpty) then
+    exit;
+
+  if (TTrackBarItemState.Disabled in APaintData.State) then
+  begin
+    DrawMode := dmCustom;
+    Blender := TCustomTrackBar32.DesaturateBlend;
+  end else
+  begin
+    DrawMode := dmBlend;
+    Blender := nil;
+  end;
+
+  case FDrawMode of
+    TButtonStyleBitmapDrawMode.AutoSize,
+    TButtonStyleBitmapDrawMode.Center:
+      begin
+        if (TrackBar.IsScaled) then
+        begin
+          BitmapWidth := TrackBar.ScaleValue(Bitmap.Width);
+          BitmapHeight := TrackBar.ScaleValue(Bitmap.Height);
+          PaintRect := GR32.MakeRect(0, 0, BitmapWidth, BitmapHeight);
+          GR32.OffsetRect(PaintRect, r.Left + (r.Width - BitmapWidth) div 2, r.Top + (r.Height - BitmapHeight) div 2);
+          StretchTransfer(Buffer, PaintRect, r, Bitmap, Bitmap.BoundsRect, Bitmap.Resampler, DrawMode, Blender);
+        end else
+          BlockTransfer(Buffer, r.Left + (r.Width - Bitmap.Width) div 2, r.Top + (r.Height - Bitmap.Height) div 2,
+            r, Bitmap, Bitmap.BoundsRect, DrawMode, Blender);
+      end;
+
+    TButtonStyleBitmapDrawMode.Fit:
+      begin
+        PaintRect := r;
+        ResizeScaleX := r.Width / Bitmap.Width;
+        ResizeScaleY := r.Height / Bitmap.Height;
+        if (ResizeScaleX >= ResizeScaleY) then
+        begin
+          x := Round(Bitmap.Width * ResizeScaleY);
+          PaintRect.Left := r.Left + (PaintRect.Width - x) div 2;
+          PaintRect.Right := PaintRect.Left + x;
+        end else
+        begin
+          y := Round(Bitmap.Height * ResizeScaleX);
+          PaintRect.Top := r.Top + (PaintRect.Height - y) div 2;
+          PaintRect.Bottom := PaintRect.Top + y;
+        end;
+        StretchTransfer(Buffer, PaintRect, r, Bitmap, Bitmap.BoundsRect, Bitmap.Resampler, DrawMode, Blender);
+      end;
+
+    TButtonStyleBitmapDrawMode.Stretch:
+      StretchTransfer(Buffer, r, r, Bitmap, Bitmap.BoundsRect, Bitmap.Resampler, DrawMode, Blender);
+
+    TButtonStyleBitmapDrawMode.Tile:
+      begin
+        if (TrackBar.IsScaled) then
+        begin
+          BitmapWidth := TrackBar.ScaleValue(Bitmap.Width);
+          BitmapHeight := TrackBar.ScaleValue(Bitmap.Height);
+          PaintRect := GR32.MakeRect(0, 0, BitmapWidth, BitmapHeight);
+
+          PaintRect.Top := r.Top;
+          PaintRect.Bottom := PaintRect.Top + BitmapHeight;
+          while (PaintRect.Top < r.Bottom) do
+          begin
+            PaintRect.Left := r.Left;
+            PaintRect.Right := PaintRect.Left + BitmapWidth;
+            while (PaintRect.Left < r.Right) do
+            begin
+              StretchTransfer(Buffer, PaintRect, r, Bitmap, Bitmap.BoundsRect, Bitmap.Resampler, DrawMode, Blender);
+              GR32.OffsetRect(PaintRect, BitmapWidth, 0);
+            end;
+            GR32.OffsetRect(PaintRect, 0, BitmapHeight);
+          end;
+        end else
+        begin
+          BitmapWidth := Bitmap.Width;
+          BitmapHeight := Bitmap.Height;
+
+          y := r.Top;
+          while (y < r.Bottom) do
+          begin
+            x := r.Left;
+            while (x < r.Right) do
+            begin
+              BlockTransfer(Buffer, x, y, r, Bitmap, Bitmap.BoundsRect, DrawMode, Blender);
+              Inc(x, BitmapWidth);
+            end;
+            Inc(y, BitmapHeight);
+          end;
+        end;
+      end;
+  end;
+end;
+
+
+//------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 
@@ -10543,9 +12926,17 @@ begin
   TTrackBarButtonStyle.RegisterButtonStyle(TTrackBarButtonStyleRangeThumb);
 end;
 
+procedure RegisterStepperStyles;
+begin
+  TTrackBarStepperStyle.RegisterStepperStyle(TTrackBarStepperStyleSimple);
+  TTrackBarStepperStyle.RegisterStepperStyle(TTrackBarStepperStyleRound);
+  TTrackBarStepperStyle.RegisterStepperStyle(TTrackBarStepperStyleBitmap);
+end;
+
 initialization
   RegisterTrackStyles;
   RegisterTicksStyles;
   RegisterButtonStyles;
+  RegisterStepperStyles;
 finalization
 end.

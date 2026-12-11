@@ -460,6 +460,101 @@ begin
 end;
 {$endif DESIGN_SUBPROPERTY_EVENTS}
 
+//------------------------------------------------------------------------------
+// TTrackBar32StepperStyleProperty
+// Property editor for TTrackBar32.Steppers class property.
+//------------------------------------------------------------------------------
+type
+  TTrackBar32StepperStyleProperty = class(TClassProperty)
+  public
+    function GetAttributes: TPropertyAttributes; override;
+    function GetValue: string; override;
+    procedure GetValues(Proc: TGetStrProc); override;
+    procedure SetValue(const Value: string); override;
+  end;
+
+function TTrackBar32StepperStyleProperty.GetAttributes: TPropertyAttributes;
+begin
+  Result := inherited GetAttributes;
+  Result := Result - [paReadOnly] + [paValueList, paSortList, paRevertable, paVolatileSubProperties];
+end;
+
+function TTrackBar32StepperStyleProperty.GetValue: string;
+var
+  Style: TTrackBarStepperStyleClass;
+begin
+  Style := TTrackBar32(GetComponent(0)).StepperStyle;
+  Result := Style.StyleName;
+end;
+
+procedure TTrackBar32StepperStyleProperty.GetValues(Proc: TGetStrProc);
+var
+  i: integer;
+  StyleName: string;
+begin
+  for i := 0 to TTrackBarStepperStyle.StepperStyles.Count-1 do
+  begin
+    StyleName := TTrackBarStepperStyle.StepperStyles[i].StyleName;
+    if (StyleName <> '') then
+      Proc(StyleName);
+  end;
+end;
+
+procedure TTrackBar32StepperStyleProperty.SetValue(const Value: string);
+var
+  Style: TTrackBarStepperStyleClass;
+  i: Integer;
+  Item: TTrackBar32;
+begin
+  Style := TTrackBarStepperStyle.StepperStyles.Find(Value);
+
+  if (Style = nil) then
+  begin
+    for i := 0 to TTrackBarStepperStyle.StepperStyles.Count-1 do
+      if (AnsiSameText(Value, TTrackBarStepperStyle.StepperStyles[i].StyleName)) then
+      begin
+        Style := TTrackBarStepperStyle.StepperStyles[i];
+        break;
+      end;
+  end;
+
+  for i := 0 to PropCount-1 do
+  begin
+    Item := TTrackBar32(GetComponent(i));
+
+    if (Item.StepperStyle <> Style) and (csAncestor in Item.ComponentState) then
+      raise Exception.Create('The selected property type doesn''t match the property type of the component introduced in an ancestor form');
+
+    Item.StepperStyle := Style;
+  end;
+
+  Modified;
+end;
+
+//------------------------------------------------------------------------------
+// TTrackBar32StepperEventEditor
+// Property editor for TTrackBar32.Steppers events
+//------------------------------------------------------------------------------
+{$ifndef DESIGN_SUBPROPERTY_EVENTS}
+type
+  TTrackBar32StepperEventEditor = class(TMethodPropertyProxy)
+  protected
+    function GetInstance: TPersistent; override;
+  public
+    function GetName: string; override;
+  end;
+
+function TTrackBar32StepperEventEditor.GetName: string;
+begin
+  Result := 'Steppers';
+end;
+
+function TTrackBar32StepperEventEditor.GetInstance: TPersistent;
+begin
+  Result := TTrackBar32(GetComponent(0)).Steppers;
+end;
+{$endif DESIGN_SUBPROPERTY_EVENTS}
+
 
 //------------------------------------------------------------------------------
 //
@@ -602,6 +697,8 @@ begin
   RegisterPropertyEditor(TypeInfo(TTrackBarTicksStyle), TCustomTrackBar32, 'Ticks', TTrackBar32TicksStyleProperty);
   RegisterPropertyEditor(TypeInfo(string), TTrackBar32, 'ButtonStyleName', nil); // Hide from OI
   RegisterPropertyEditor(TypeInfo(TTrackBarButtonStyle), TTrackBar32, 'Button', TTrackBar32ButtonStyleProperty);
+  RegisterPropertyEditor(TypeInfo(string), TTrackBar32, 'StepperStyleName', nil); // Hide from OI
+  RegisterPropertyEditor(TypeInfo(TTrackBarStepperStyle), TTrackBar32, 'Steppers', TTrackBar32StepperStyleProperty);
   RegisterPropertyEditor(TypeInfo(string), TRangeBar32, 'ButtonStyleNameLow', nil); // Hide from OI
   RegisterPropertyEditor(TypeInfo(string), TRangeBar32, 'ButtonStyleNameHigh', nil); // Hide from OI
   RegisterPropertyEditor(TypeInfo(TTrackBarButtonStyle), TRangeBar32, 'ButtonLow', TRangeBar32ButtonLowStyleProperty);
@@ -612,6 +709,7 @@ begin
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TCustomTrackBar32, 'CaptionsEvents', TTrackBar32CaptionsEventEditor);
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TCustomTrackBar32, 'LabelsEvents', TTrackBar32LabelsEventEditor);
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TTrackBar32, 'ButtonEvents', TTrackBar32ButtonEventEditor);
+  RegisterPropertyEditor(TypeInfo(TNotifyEvent), TTrackBar32, 'SteppersEvents', TTrackBar32StepperEventEditor);
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TRangeBar32, 'ButtonLowEvents', TRangeBar32ButtonLowEventEditor);
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TRangeBar32, 'ButtonHighEvents', TRangeBar32ButtonHighEventEditor);
 {$endif DESIGN_SUBPROPERTY_EVENTS}
