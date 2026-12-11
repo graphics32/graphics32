@@ -192,7 +192,6 @@
         <DCCReference Include="..\..\GR32.SVG.Xml.pas"/>
         <DCCReference Include="..\..\GR32.Layers.SVG.pas"/>
         <DCCReference Include="..\..\GR32_ColorSwatch.pas"/>
-        <DCCReference Include="..\..\GR32.Controls.TrackBar.pas"/>
         <DCCReference Include="..\..\GR32.BigEndian.pas"/>
         <DCCReference Include="..\..\GR32.Blur.pas"/>
         <DCCReference Include="..\..\GR32.Blur.RecursiveGaussian.pas"/>

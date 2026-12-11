@@ -75,12 +75,16 @@ uses
   {$ifdef MSWINDOWS}
   GR32_ExtImage,
 {$endif}
+{$if defined(FPC) or (CompilerVersion > 32.0)} // Dephi 10.3 or Lazarus required
   GR32.Controls.TrackBar,
+{$ifend}
   GR32_RangeBars,
   GR32_ColorPicker,
   GR32_ColorSwatch,
   GR32_Resamplers;
 
+
+{$if declared(TTrackBar32)}
 //------------------------------------------------------------------------------
 //
 //      TCustomTrackBar32 property editors
@@ -647,6 +651,8 @@ begin
 end;
 {$endif DESIGN_SUBPROPERTY_EVENTS}
 
+{$ifend} // TTrackBar32
+
 
 //------------------------------------------------------------------------------
 //
@@ -661,8 +667,10 @@ begin
     TBitmap32List,
     TRangeBar,
     TGaugeBar,
+{$if declared(TTrackBar32)}
     TTrackBar32,
     TRangeBar32,
+{$ifend}
     TImgView32,
 {$ifdef MSWINDOWS}
     TSyntheticImage32,
@@ -691,6 +699,7 @@ begin
   {$IFEND}
   {$ENDIF}
 
+{$if declared(TTrackBar32)}
   RegisterPropertyEditor(TypeInfo(string), TCustomTrackBar32, 'TrackStyleName', nil); // Hide from OI
   RegisterPropertyEditor(TypeInfo(TTrackBarTrackStyle), TCustomTrackBar32, 'Track', TTrackBar32TrackStyleProperty);
   RegisterPropertyEditor(TypeInfo(string), TCustomTrackBar32, 'TicksStyleName', nil); // Hide from OI
@@ -713,6 +722,7 @@ begin
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TRangeBar32, 'ButtonLowEvents', TRangeBar32ButtonLowEventEditor);
   RegisterPropertyEditor(TypeInfo(TNotifyEvent), TRangeBar32, 'ButtonHighEvents', TRangeBar32ButtonHighEventEditor);
 {$endif DESIGN_SUBPROPERTY_EVENTS}
+{$ifend}
 end;
 
 //------------------------------------------------------------------------------

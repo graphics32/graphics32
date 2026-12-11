@@ -140,7 +140,6 @@ contains
   GR32.SVG.Xml in '..\..\GR32.SVG.Xml.pas',
   GR32.Layers.SVG in '..\..\GR32.Layers.SVG.pas',
   GR32_ColorSwatch in '..\..\GR32_ColorSwatch.pas',
-  GR32.Controls.TrackBar in '..\..\GR32.Controls.TrackBar.pas',
   GR32.BigEndian in '..\..\GR32.BigEndian.pas',
   GR32.Blur in '..\..\GR32.Blur.pas',
   GR32.Blur.RecursiveGaussian in '..\..\GR32.Blur.RecursiveGaussian.pas',
