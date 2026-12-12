@@ -101,6 +101,53 @@ type
   end;
 
 type
+  TColorSchemeElement = (
+    // Control colors
+    Default, Text,
+    // Track colors
+    Track, TrackFill, TrackFlat, TrackHighlight, TrackShadow, TrackThemeHighlight, TrackThemeShadow,
+    // Tick colors
+    TickMajor, TickMinor,
+    // Button colors
+    ButtonFlat, ButtonHighlight, ButtonShadow, ButtonThemeHighlight, ButtonThemeShadow,
+    Button, ButtonAccent, ButtonGrip, ButtonGripHighlight, ButtonFocusRect
+  );
+
+  TColorSchemeColors = record
+    Default: TColor;
+    Disabled: TColor;
+    Focused: TColor;
+    Active: TColor;
+    Hot: TColor;
+    Pressed: TColor;
+  end;
+
+  TColorSchemeOption = (UseStyleService, MixWithBackground, Dark);
+  TColorSchemeOptions = set of TColorSchemeOption;
+
+  TColorSchemeData = record
+    Name: string;
+    Options: TColorSchemeOptions;
+    Colors: array[TColorSchemeElement] of TColorSchemeColors;
+  end;
+  PColorSchemeData = ^TColorSchemeData;
+
+  ColorSchemeManager = record
+  private class var
+    FDefaultColorScheme: PColorSchemeData;
+  public
+    class procedure RegisterColorScheme(Scheme: PColorSchemeData); static;
+    class procedure UnregisterColorScheme(Scheme: PColorSchemeData); static;
+
+    class function Schemes: TArray<PColorSchemeData>; static;
+
+    class function FindColorScheme(const Name: string): PColorSchemeData; static;
+    class function GetColorScheme(const Name: string): PColorSchemeData; static;
+    class procedure SetDefaultColorScheme(const Name: string); static;
+    class property DefaultColorScheme: PColorSchemeData read FDefaultColorScheme;
+  end;
+
+type
   TCustomTrackBar32 = class;
 
   TTrackBarOrientation = (Horizontal, Vertical);
@@ -113,29 +160,6 @@ type
     Position,           // Show position
     Value,              // Show value
     Text                // Show format string as text
-  );
-
-  TTrackBarColorScheme = (
-    System,             // Native system / VCL Styles colors
-    FluentLight,        // Windows 11 Fluent Light palette
-    FluentDark,         // Windows 11 Fluent Dark palette
-    StudioDark,         // Color-neutral pro/imaging editor dark palette
-    HighContrast,       // High-contrast accessibility palette (WCAG AAA)
-    MacOSLight,         // Apple macOS Light HIG palette
-    MacOSDark,          // Apple macOS Dark HIG palette
-    Classic             // Classic 3D Win32 appearance
-  );
-
-  TTrackBarColor = (
-    // Control colors
-    Default, Text,
-    // Track colors
-    Track, TrackFill, TrackFlat, TrackHighlight, TrackShadow, TrackThemeHighlight, TrackThemeShadow,
-    // Tick colors
-    TickMajor, TickMinor,
-    // Button colors
-    ButtonFlat, ButtonHighlight, ButtonShadow, ButtonThemeHighlight, ButtonThemeShadow,
-    Button, ButtonAccent, ButtonGrip, ButtonGripHighlight, ButtonFocusRect
   );
 
   TTrackBarItemState = (
@@ -1206,7 +1230,7 @@ type
 
   private
     // Properties
-    FColorScheme: TTrackBarColorScheme;
+    FColorScheme: PColorSchemeData;
     FOrientation: TTrackBarOrientation;
     FTrackStyle: TTrackBarTrackStyleClass;
     FTrack: TTrackBarTrackStyle;
@@ -1255,6 +1279,8 @@ type
     function IsValueMaxStored: Boolean;
     function IsValueMinStored: Boolean;
     function GetIsScaled: boolean;
+    function GetColorScheme: string;
+    procedure SetColorScheme(const Value: string);
 
   protected
     class procedure DesaturateBlend(F: TColor32; var B: TColor32; M: Cardinal);
@@ -1289,7 +1315,6 @@ type
     procedure SetSmallChange(AValue: integer);
     procedure SetLargeChange(AValue: integer);
 
-    procedure SetColorScheme(const Value: TTrackBarColorScheme);
     procedure SetOrientation(const Value: TTrackBarOrientation);
     procedure SetReverse(const Value: boolean);
 {$ifdef FPC}
@@ -1416,8 +1441,11 @@ type
     property Positions[Index: integer]: integer read GetPosition write SetPosition;
     property Values[Index: integer]: Double read GetValue write SetValue stored False;
 
+  protected
+    property ColorSchemeColors: PColorSchemeData read FColorScheme;
+
   protected // To be public/published
-    property ColorScheme: TTrackBarColorScheme read FColorScheme write SetColorScheme default TTrackBarColorScheme.System;
+    property ColorScheme: string read GetColorScheme write SetColorScheme;
     property Orientation: TTrackBarOrientation read FOrientation write SetOrientation default TTrackBarOrientation.Horizontal;
     property Reverse: boolean read FReverse write SetReverse default False;
 
@@ -1476,8 +1504,8 @@ type
       const AFromPPI, AToPPI, AOldFormWidth, ANewFormWidth: Integer); override;
 {$endif FPC}
 
-    function GetItemColor(Item: TTrackBarColor; Default: TColor32 = clDefault32): TColor32; overload;
-    function GetItemColor(Item: TTrackBarColor; State: TTrackBarItemStates; Default: TColor32 = clDefault32): TColor32; overload;
+    function GetItemColor(Item: TColorSchemeElement; Default: TColor32 = clDefault32): TColor32; overload;
+    function GetItemColor(Item: TColorSchemeElement; State: TTrackBarItemStates; Default: TColor32 = clDefault32): TColor32; overload;
 
     property Tracking: boolean read FTracking;
 
@@ -2727,24 +2755,26 @@ var
 // Defines the default colors used to paint the control and its elements.
 //------------------------------------------------------------------------------
 type
-  TrackBarColorItem = record
-    Default: TColor;
-    Disabled: TColor;
-    Focused: TColor;
-    Active: TColor;
-    Hot: TColor;
-    Pressed: TColor;
-  end;
-
-  TTrackBarColorSchemeColors = array[TTrackBarColor] of TrackBarColorItem;
+  TTrackBarColorScheme = (
+    System,             // Native system / VCL Styles colors
+    FluentLight,        // Windows 11 Fluent Light palette
+    FluentDark,         // Windows 11 Fluent Dark palette
+    StudioDark,         // Color-neutral pro/imaging editor dark palette
+    HighContrast,       // High-contrast accessibility palette (WCAG AAA)
+    MacOSLight,         // Apple macOS Light HIG palette
+    MacOSDark,          // Apple macOS Dark HIG palette
+    Classic             // Classic 3D Win32 appearance
+  );
 
 var
-  TrackBarDefaultColors: array[TTrackBarColorScheme] of TTrackBarColorSchemeColors = (
+  TrackBarDefaultColors: array[TTrackBarColorScheme] of TColorSchemeData = (
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.System - Native system / VCL Styles colors
     //--------------------------------------------------------------------------
-    (
+    (Name: 'System';
+     Options: [TColorSchemeOption.UseStyleService, TColorSchemeOption.MixWithBackground];
+     Colors: (
       // Control colors
       // - Default
       (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -2794,12 +2824,14 @@ var
       (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect
       (Default: clHighlight;      Disabled: clNone;       Focused: clHighlight;   Active: clHighlight;    Hot: clHotLight;        Pressed: clHighlight)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.FluentLight - Windows 11 Fluent Light palette
     //--------------------------------------------------------------------------
-    (
+    (Name: 'FluentLight';
+     Colors: (
       // Control colors
       // - Default (#F3F3F3)
       (Default: $00F3F3F3;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -2849,12 +2881,15 @@ var
       (Default: $00FFFFFF;        Disabled: $00F5F5F5;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect (#005FB8)
       (Default: $00B85F00;        Disabled: clNone;       Focused: $00B85F00;     Active: $00B85F00;      Hot: $00BF6F19;         Pressed: $00944C00)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.FluentDark - Windows 11 Fluent Dark palette
     //--------------------------------------------------------------------------
-    (
+    (Name: 'FluentDark';
+     Options: [TColorSchemeOption.Dark];
+     Colors: (
       // Control colors
       // - Default (#202020)
       (Default: $00202020;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -2904,12 +2939,15 @@ var
       (Default: $005A5A5A;        Disabled: $003A3A3A;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect (#60CDFF)
       (Default: $00FFCD60;        Disabled: clNone;       Focused: $00FFCD60;     Active: $00FFCD60;      Hot: $00FFD67C;         Pressed: $00FFC24C)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.StudioDark - Color-neutral pro/imaging dark palette
     //--------------------------------------------------------------------------
-    (
+    (Name: 'StudioDark';
+     Options: [TColorSchemeOption.Dark];
+     Colors: (
       // Control colors
       // - Default (#2B2B2B)
       (Default: $002B2B2B;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -2959,12 +2997,15 @@ var
       (Default: $006A6A6A;        Disabled: $00424242;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect (#E0E0E0)
       (Default: $00E0E0E0;        Disabled: clNone;       Focused: $00E0E0E0;     Active: $00E0E0E0;      Hot: $00FFFFFF;         Pressed: $00FFFFFF)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.HighContrast - High-contrast accessibility palette
     //--------------------------------------------------------------------------
-    (
+    (Name: 'HighContrast';
+     Options: [TColorSchemeOption.Dark];
+     Colors: (
       // Control colors
       // - Default (#000000)
       (Default: clBlack;          Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -3014,12 +3055,14 @@ var
       (Default: clBlack;          Disabled: clBlack;      Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect (#FFFF00)
       (Default: clYellow;         Disabled: clNone;       Focused: clYellow;      Active: clYellow;       Hot: clYellow;          Pressed: clYellow)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.MacOSLight - Apple macOS Light HIG palette
     //--------------------------------------------------------------------------
-    (
+    (Name: 'MacOSLight';
+     Colors: (
       // Control colors
       // - Default (#ECECEC)
       (Default: $00ECECEC;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -3069,12 +3112,15 @@ var
       (Default: $00FFFFFF;        Disabled: $00F5F5F5;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect (#007AFF)
       (Default: $00FF7A00;        Disabled: clNone;       Focused: $00FF7A00;     Active: $00FF7A00;      Hot: $00FF8E26;         Pressed: $00CC6200)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.MacOSDark - Apple macOS Dark HIG palette
     //--------------------------------------------------------------------------
-    (
+    (Name: 'MacOSDark';
+     Options: [TColorSchemeOption.Dark];
+     Colors: (
       // Control colors
       // - Default (#262626)
       (Default: $00262626;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -3124,12 +3170,14 @@ var
       (Default: $00605C5C;        Disabled: $003E3C3C;    Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect (#0A84FF)
       (Default: $00FF840A;        Disabled: clNone;       Focused: $00FF840A;     Active: $00FF840A;      Hot: $00FF9B38;         Pressed: $00CC6600)
+     )
     ),
 
     //--------------------------------------------------------------------------
     // TTrackBarColorScheme.Classic - Refined classic 3D Win32 appearance
     //--------------------------------------------------------------------------
-    (
+    (Name: 'Classic';
+     Colors: (
       // Control colors
       // - Default
       (Default: clBtnFace;        Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
@@ -3179,8 +3227,11 @@ var
       (Default: clBtnHighlight;   Disabled: clNone;       Focused: clNone;        Active: clNone;         Hot: clNone;            Pressed: clNone),
       // - ButtonFocusRect
       (Default: cl3DDkShadow;     Disabled: clNone;       Focused: cl3DDkShadow;  Active: cl3DDkShadow;   Hot: cl3DDkShadow;      Pressed: cl3DDkShadow)
+     )
     )
   );
+
+  DefaultColorScheme: string = 'System';
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
@@ -3196,6 +3247,7 @@ uses
   Windows,
   Themes,
 {$endif}
+  Generics.Defaults,
   Math,
   SysUtils,
   StrUtils,
@@ -3469,6 +3521,7 @@ begin
 
   FElements := TElementsList.Create;
 
+  FColorScheme := ColorSchemeManager.FindColorScheme(DefaultColorScheme);
   FCaptions := GetCaptionsClass.Create(Self);
   FToolTip := TTrackBarToolTip.Create(Self);
   SetTrackStyle(nil); // Use default
@@ -3546,12 +3599,12 @@ begin
     FElements.Remove(Element);
 end;
 
-function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarItemStates; Default: TColor32): TColor32;
+function TCustomTrackBar32.GetItemColor(Item: TColorSchemeElement; State: TTrackBarItemStates; Default: TColor32): TColor32;
 
   function ResolveColor(AColor: TColor): TColor32;
   begin
 {$ifndef FPC}
-    if (FColorScheme = TTrackBarColorScheme.System) and (StyleServices.Enabled) then
+    if (TColorSchemeOption.UseStyleService in FColorScheme.Options) and (StyleServices.Enabled) then
       Result := Color32(StyleServices.GetSystemColor(AColor))
     else
 {$endif}
@@ -3563,10 +3616,10 @@ function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarIt
     if (Self.Color <> clDefault) then
       Result := ResolveColor(Self.Color)
     else
-      Result := ResolveColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.Default].Default);
+      Result := ResolveColor(FColorScheme.Colors[TColorSchemeElement.Default].Default);
   end;
 
-  function GetSchemeColor(const AColorItem: TrackBarColorItem; AState: TTrackBarItemStates = []): TColor32;
+  function GetSchemeColor(const AColorItem: TColorSchemeColors; AState: TTrackBarItemStates = []): TColor32;
   begin
     if (TTrackBarItemState.Disabled in AState) then
     begin
@@ -3591,18 +3644,21 @@ function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; State: TTrackBarIt
   end;
 
 var
-  ColorItem: TrackBarColorItem;
+  ColorItem: TColorSchemeColors;
   BgColor: TColor32;
   FaceColor: TColor32;
   AccentColor: TColor32;
 begin
+  if (FColorScheme = nil) then
+    Exit(0); // Called during construction, before we need any real colors
+
   if (Default <> clDefault32) then
   begin
     // Default is user-supplied custom color; apply subtle state feedback
     if (TTrackBarItemState.Disabled in State) then
       Result := DimDisabledColor(Default, GetBackgroundColor)
     else
-    if (Item in [TTrackBarColor.Button, TTrackBarColor.ButtonAccent, TTrackBarColor.ButtonGrip]) then
+    if (Item in [TColorSchemeElement.Button, TColorSchemeElement.ButtonAccent, TColorSchemeElement.ButtonGrip]) then
     begin
       if (TTrackBarItemState.Pressed in State) then
         Result := (Default and $FF000000) or (CombineReg(clBlack32, Default, 56) and $00FFFFFF)
@@ -3617,21 +3673,21 @@ begin
     exit;
   end;
 
-  ColorItem := TrackBarDefaultColors[FColorScheme][Item];
+  ColorItem := FColorScheme.Colors[Item];
 
   case Item of
-    TTrackBarColor.Default:
+    TColorSchemeElement.Default:
       Result := GetBackgroundColor;
 
-    TTrackBarColor.Track:
+    TColorSchemeElement.Track:
       begin
         Result := GetSchemeColor(ColorItem, State);
         // In System scheme, soften clBtnShadow toward the background for a refined neutral rail
-        if (FColorScheme = TTrackBarColorScheme.System) and (not (TTrackBarItemState.Disabled in State)) then
+        if (TColorSchemeOption.MixWithBackground in FColorScheme.Options) and (not (TTrackBarItemState.Disabled in State)) then
           Result := CombineReg(Result, GetBackgroundColor, 140);
       end;
 
-    TTrackBarColor.Button:
+    TColorSchemeElement.Button:
       begin
         if (TTrackBarItemState.Disabled in State) then
         begin
@@ -3657,22 +3713,22 @@ begin
           Exit(FaceColor);
 
         // Smoothly interpolate toward the scheme's accent color for Hot / Pressed
-        AccentColor := GetSchemeColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.ButtonAccent], State);
+        AccentColor := GetSchemeColor(FColorScheme.Colors[TColorSchemeElement.ButtonAccent], State);
         if (TTrackBarItemState.Pressed in State) then
           Result := CombineReg(AccentColor, FaceColor, 76)
         else
           Result := CombineReg(AccentColor, FaceColor, 38);
       end;
 
-    TTrackBarColor.ButtonGrip:
+    TColorSchemeElement.ButtonGrip:
       begin
         if (not Enabled) then
           Include(State, TTrackBarItemState.Disabled);
         Result := GetSchemeColor(ColorItem, State);
       end;
 
-    TTrackBarColor.ButtonHighlight,
-    TTrackBarColor.ButtonShadow:
+    TColorSchemeElement.ButtonHighlight,
+    TColorSchemeElement.ButtonShadow:
       begin
         Result := GetSchemeColor(ColorItem, State);
 {$ifndef FPC}
@@ -3680,11 +3736,11 @@ begin
         // and clBtnShadow to the same neutral gray, collapsing 3D bevels into
         // flat borders. Synthesize monochrome highlight/shadow from the button
         // face color in that case.
-        if (FColorScheme = TTrackBarColorScheme.System) and (StyleServices.Enabled) and
+        if (TColorSchemeOption.UseStyleService in FColorScheme.Options) and (StyleServices.Enabled) and
           (StyleServices.GetSystemColor(clBtnHighlight) = StyleServices.GetSystemColor(clBtnShadow)) then
         begin
-          FaceColor := ResolveColor(TrackBarDefaultColors[FColorScheme][TTrackBarColor.Button].Default);
-          if (Item = TTrackBarColor.ButtonHighlight) xor (TTrackBarItemState.Pressed in State) then
+          FaceColor := ResolveColor(FColorScheme.Colors[TColorSchemeElement.Button].Default);
+          if (Item = TColorSchemeElement.ButtonHighlight) xor (TTrackBarItemState.Pressed in State) then
             Result := (FaceColor and $FF000000) or (CombineReg(clWhite32, FaceColor, 180) and $00FFFFFF)
           else
           if ([TTrackBarItemState.Focused, TTrackBarItemState.Active, TTrackBarItemState.Hot] * State <> []) then
@@ -3698,21 +3754,21 @@ begin
 {$endif}
       end;
 
-    TTrackBarColor.Text,
-    TTrackBarColor.TrackFill,
-    TTrackBarColor.TrackFlat,
-    TTrackBarColor.TrackHighlight,
-    TTrackBarColor.TrackShadow,
-    TTrackBarColor.TrackThemeHighlight,
-    TTrackBarColor.TrackThemeShadow,
-    TTrackBarColor.TickMajor,
-    TTrackBarColor.TickMinor,
-    TTrackBarColor.ButtonFlat,
-    TTrackBarColor.ButtonThemeHighlight,
-    TTrackBarColor.ButtonThemeShadow,
-    TTrackBarColor.ButtonAccent,
-    TTrackBarColor.ButtonGripHighlight,
-    TTrackBarColor.ButtonFocusRect:
+    TColorSchemeElement.Text,
+    TColorSchemeElement.TrackFill,
+    TColorSchemeElement.TrackFlat,
+    TColorSchemeElement.TrackHighlight,
+    TColorSchemeElement.TrackShadow,
+    TColorSchemeElement.TrackThemeHighlight,
+    TColorSchemeElement.TrackThemeShadow,
+    TColorSchemeElement.TickMajor,
+    TColorSchemeElement.TickMinor,
+    TColorSchemeElement.ButtonFlat,
+    TColorSchemeElement.ButtonThemeHighlight,
+    TColorSchemeElement.ButtonThemeShadow,
+    TColorSchemeElement.ButtonAccent,
+    TColorSchemeElement.ButtonGripHighlight,
+    TColorSchemeElement.ButtonFocusRect:
       Result := GetSchemeColor(ColorItem, State);
 
   else
@@ -3720,7 +3776,7 @@ begin
   end;
 end;
 
-function TCustomTrackBar32.GetItemColor(Item: TTrackBarColor; Default: TColor32): TColor32;
+function TCustomTrackBar32.GetItemColor(Item: TColorSchemeElement; Default: TColor32): TColor32;
 var
   State: TTrackBarItemStates;
 begin
@@ -3924,7 +3980,7 @@ begin
     else
       CustomColor := Color32(Font.Color);
 
-    ResolvedColor := GetItemColor(TTrackBarColor.Text, TextState, CustomColor);
+    ResolvedColor := GetItemColor(TColorSchemeElement.Text, TextState, CustomColor);
     Buffer.Font.Color := WinColor(ResolvedColor);
 
     FFontIsValid := True;
@@ -3953,7 +4009,7 @@ begin
   end else
     Include(FPaintInfo.State, TTrackBarItemState.Disabled);
 
-  Buffer.Clear(GetItemColor(TTrackBarColor.Default));
+  Buffer.Clear(GetItemColor(TColorSchemeElement.Default));
 
   PaintTrack;
   PaintTicksAndLabels;
@@ -5307,12 +5363,23 @@ begin
   Invalidate;
 end;
 
-procedure TCustomTrackBar32.SetColorScheme(const Value: TTrackBarColorScheme);
+function TCustomTrackBar32.GetColorScheme: string;
 begin
-  if (FColorScheme = Value) then
+  if (FColorScheme <> nil) then
+    Result := FColorScheme.Name
+  else
+    Result := '';
+end;
+
+procedure TCustomTrackBar32.SetColorScheme(const Value: string);
+var
+  NewColorScheme: PColorSchemeData;
+begin
+  NewColorScheme := ColorSchemeManager.FindColorScheme(Value);
+  if (NewColorScheme = FColorScheme) then
     exit;
 
-  FColorScheme := Value;
+  FColorScheme := NewColorScheme;
 
   InvalidateTicksPaintData;
   InvalidateFont;
@@ -7087,20 +7154,20 @@ begin
   case FBorderStyle of
     TTrackBarBorderStyle.Flat:
       begin
-        APaintData.TrackColors.ColorHighlight := FTrackBar.GetItemColor(TTrackBarColor.TrackFlat, APaintInfo.State, APaintData.TrackColors.ColorHighlight);
+        APaintData.TrackColors.ColorHighlight := FTrackBar.GetItemColor(TColorSchemeElement.TrackFlat, APaintInfo.State, APaintData.TrackColors.ColorHighlight);
         APaintData.TrackColors.ColorShadow := APaintData.TrackColors.ColorHighlight;
       end;
 
     TTrackBarBorderStyle.Bevel:
       begin
-        APaintData.TrackColors.ColorHighlight := FTrackBar.GetItemColor(TTrackBarColor.TrackHighlight, APaintInfo.State, APaintData.TrackColors.ColorHighlight);
-        APaintData.TrackColors.ColorShadow := FTrackBar.GetItemColor(TTrackBarColor.TrackShadow, APaintInfo.State, APaintData.TrackColors.ColorShadow);
+        APaintData.TrackColors.ColorHighlight := FTrackBar.GetItemColor(TColorSchemeElement.TrackHighlight, APaintInfo.State, APaintData.TrackColors.ColorHighlight);
+        APaintData.TrackColors.ColorShadow := FTrackBar.GetItemColor(TColorSchemeElement.TrackShadow, APaintInfo.State, APaintData.TrackColors.ColorShadow);
       end;
 
     TTrackBarBorderStyle.Themed:
       begin
-        APaintData.TrackColors.ColorHighlight := FTrackBar.GetItemColor(TTrackBarColor.TrackThemeHighlight, APaintInfo.State, APaintData.TrackColors.ColorHighlight);
-        APaintData.TrackColors.ColorShadow := FTrackBar.GetItemColor(TTrackBarColor.TrackThemeShadow, APaintInfo.State, APaintData.TrackColors.ColorShadow);
+        APaintData.TrackColors.ColorHighlight := FTrackBar.GetItemColor(TColorSchemeElement.TrackThemeHighlight, APaintInfo.State, APaintData.TrackColors.ColorHighlight);
+        APaintData.TrackColors.ColorShadow := FTrackBar.GetItemColor(TColorSchemeElement.TrackThemeShadow, APaintInfo.State, APaintData.TrackColors.ColorShadow);
       end;
   else
     exit;
@@ -7122,7 +7189,7 @@ begin
   if (APaintData.TrackRect.Height <= 0) or (APaintData.TrackRect.Width <= 0) then
     exit;
 
-  Color := FTrackBar.GetItemColor(TTrackBarColor.Track, APaintInfo.State, APaintData.TrackColors.ColorFill);
+  Color := FTrackBar.GetItemColor(TColorSchemeElement.Track, APaintInfo.State, APaintData.TrackColors.ColorFill);
   if (TColor32Entry(Color).A <> 0) then
     // Note: FillRect doesn't paint the right/bottom edge of the specified rect
     Buffer.FillRectS(APaintData.TrackRect, Color);
@@ -7148,7 +7215,7 @@ begin
   if (ButtonCount = 0) then
     exit;
 
-  SelectionColor := FTrackBar.GetItemColor(TTrackBarColor.TrackFill, APaintInfo.State, FSelectionColor);
+  SelectionColor := FTrackBar.GetItemColor(TColorSchemeElement.TrackFill, APaintInfo.State, FSelectionColor);
   if (TColor32Entry(SelectionColor).A = 0) then
     exit;
 
@@ -7331,8 +7398,8 @@ begin
 
   if (Disabled) then
   begin
-    Color1 := DimDisabledColor(Color1, Trackbar.GetItemColor(TTrackBarColor.Default));
-    Color2 := DimDisabledColor(Color2, Trackbar.GetItemColor(TTrackBarColor.Default));
+    Color1 := DimDisabledColor(Color1, Trackbar.GetItemColor(TColorSchemeElement.Default));
+    Color2 := DimDisabledColor(Color2, Trackbar.GetItemColor(TColorSchemeElement.Default));
   end;
 
   if (Trackbar.Orientation = TTrackBarOrientation.Horizontal) then
@@ -7613,20 +7680,20 @@ begin
   case ABorderStyle of
     TTrackBarBorderStyle.Flat:
       begin
-        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonFlat, AState);
+        ColorBottomRight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonFlat, AState);
         ColorTopLeft := ColorBottomRight;
       end;
 
     TTrackBarBorderStyle.Bevel:
       begin
-        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonShadow, AState);
-        ColorTopLeft := FTrackBar.GetItemColor(TTrackBarColor.ButtonHighlight, AState);
+        ColorBottomRight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonShadow, AState);
+        ColorTopLeft := FTrackBar.GetItemColor(TColorSchemeElement.ButtonHighlight, AState);
       end;
 
     TTrackBarBorderStyle.Themed:
       begin
-        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonThemeShadow, AState);
-        ColorTopLeft := FTrackBar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, AState);
+        ColorBottomRight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonThemeShadow, AState);
+        ColorTopLeft := FTrackBar.GetItemColor(TColorSchemeElement.ButtonThemeHighlight, AState);
       end;
 
   else
@@ -7739,7 +7806,7 @@ procedure TCustomTrackBarButtonStyleSimple.PaintFace(Buffer: TBitmap32; var APai
 var
   Color: TColor32;
 begin
-  Color := FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State);
+  Color := FTrackBar.GetItemColor(TColorSchemeElement.Button, APaintData.State);
   Buffer.FillRectS(APaintData.BoundsRect, Color);
 end;
 
@@ -7755,7 +7822,7 @@ begin
   if ([TTrackBarItemState.Focused, TTrackBarItemState.Active] * APaintData.State <> [TTrackBarItemState.Focused, TTrackBarItemState.Active]) then
     exit;
 
-  ColorFocusRect := FTrackBar.GetItemColor(TTrackBarColor.ButtonFocusRect, APaintData.State);
+  ColorFocusRect := FTrackBar.GetItemColor(TColorSchemeElement.ButtonFocusRect, APaintData.State);
 
   r := APaintData.BoundsRect;
   GR32.InflateRect(r, -1, -1);
@@ -7811,7 +7878,7 @@ var
 begin
   r := APaintData.BoundsRect;
 
-  ColorGrip := FTrackBar.GetItemColor(TTrackBarColor.ButtonGrip, APaintData.State);
+  ColorGrip := FTrackBar.GetItemColor(TColorSchemeElement.ButtonGrip, APaintData.State);
 
   InnerMargin := -5;
   DotSpace := 2;
@@ -7855,7 +7922,7 @@ var
 begin
   r := APaintData.BoundsRect;
 
-  ColorGrip := FTrackBar.GetItemColor(TTrackBarColor.ButtonGrip, APaintData.State);
+  ColorGrip := FTrackBar.GetItemColor(TColorSchemeElement.ButtonGrip, APaintData.State);
 
   InnerMargin := -4;
   LineSpace := 3;
@@ -7866,7 +7933,7 @@ begin
   end;
 
   GR32.InflateRect(r, InnerMargin, InnerMargin);
-  ColorHighlight := FTrackBar.GetItemColor(TTrackBarColor.ButtonGripHighlight, APaintData.State);
+  ColorHighlight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonGripHighlight, APaintData.State);
 
   if (ActualOrientation = TTrackBarOrientation.Horizontal) then
   begin
@@ -7945,7 +8012,7 @@ begin
   GR32.InflateRect(r, -3, -3);
 
   if (TTrackBarItemState.Disabled in APaintData.State) then
-    Color := DimDisabledColor(FColor, FTrackBar.GetItemColor(TTrackBarColor.Default))
+    Color := DimDisabledColor(FColor, FTrackBar.GetItemColor(TColorSchemeElement.Default))
   else
     Color := FColor;
 
@@ -8413,8 +8480,8 @@ begin
   if (r.IsEmpty) then
     exit;
 
-  FillColor := Trackbar.GetItemColor(TTrackBarColor.Button, APaintData.State);
-  BorderColor := Trackbar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, APaintData.State);
+  FillColor := Trackbar.GetItemColor(TColorSchemeElement.Button, APaintData.State);
+  BorderColor := Trackbar.GetItemColor(TColorSchemeElement.ButtonThemeHighlight, APaintData.State);
 
   Center := GR32.FloatPoint((r.Left + r.Right) * 0.5, (r.Top + r.Bottom) * 0.5);
   OuterRadius := (Size - FBorderWidth) * 0.5 - 0.5; // 0.5 for AA
@@ -8458,7 +8525,7 @@ begin
   begin
     if (Length(OuterCircle) = 0) then
       OuterCircle := Circle(Center, OuterRadius);
-    PolylineFS(Buffer, OuterCircle, Trackbar.GetItemColor(TTrackBarColor.ButtonFocusRect, APaintData.State), True, Max(1.5, FBorderWidth));
+    PolylineFS(Buffer, OuterCircle, Trackbar.GetItemColor(TColorSchemeElement.ButtonFocusRect, APaintData.State), True, Max(1.5, FBorderWidth));
   end;
 
   Result := True;
@@ -8466,7 +8533,7 @@ end;
 
 function TTrackBarButtonStyleRound.GetFillColor(const APaintData: TTrackBarButtonPaintData): TColor32;
 begin
-  Result := Trackbar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State);
+  Result := Trackbar.GetItemColor(TColorSchemeElement.ButtonAccent, APaintData.State);
 end;
 
 function TTrackBarButtonStyleRound.GetButtonSize: TSize;
@@ -8575,7 +8642,7 @@ begin
   Result := FColor;
 
   if (Result <> clNone32) and (TTrackBarItemState.Disabled in APaintData.State) then
-    Result := DimDisabledColor(Result, Trackbar.GetItemColor(TTrackBarColor.Default));
+    Result := DimDisabledColor(Result, Trackbar.GetItemColor(TColorSchemeElement.Default));
 end;
 
 procedure TTrackBarButtonStyleColorRound.SetColor(const Value: TColor32);
@@ -8669,7 +8736,7 @@ begin
   // a temporary TBitmap32 to save and restore the hole area.
   if (FMargin > 0) then
   begin
-    ColorFace := FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State);
+    ColorFace := FTrackBar.GetItemColor(TColorSchemeElement.Button, APaintData.State);
     // Top strip
     Buffer.FillRectS(OuterRect.Left, OuterRect.Top, OuterRect.Right, HoleRect.Top, ColorFace);
     // Bottom strip
@@ -8789,7 +8856,7 @@ begin
 
   end;
 
-  FillColor := FTrackBar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State, FColor);
+  FillColor := FTrackBar.GetItemColor(TColorSchemeElement.ButtonAccent, APaintData.State, FColor);
 
   // Render directly with PolygonFS to avoid per-frame TCanvas32/brush allocations
   PolygonFS(Buffer, Triangle, FillColor);
@@ -9053,7 +9120,7 @@ begin
       y := y - 0.5;
   end;
 
-  ColorArrow := FTrackBar.GetItemColor(TTrackBarColor.ButtonGrip, APaintData.State, FColor);
+  ColorArrow := FTrackBar.GetItemColor(TColorSchemeElement.ButtonGrip, APaintData.State, FColor);
 
   if (ActualOrientation = TTrackBarOrientation.Horizontal) then
   begin
@@ -9211,7 +9278,7 @@ begin
     HalfSize := r.Height / 2;
   end;
 
-  ColorArrow := FTrackBar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State, FColor);
+  ColorArrow := FTrackBar.GetItemColor(TColorSchemeElement.ButtonAccent, APaintData.State, FColor);
 
   if (ActualOrientation = TTrackBarOrientation.Horizontal) then
   begin
@@ -9369,7 +9436,7 @@ begin
   else
     Size := r.Height;
 
-  ColorArrow := FTrackBar.GetItemColor(TTrackBarColor.ButtonAccent, APaintData.State, FColor);
+  ColorArrow := FTrackBar.GetItemColor(TColorSchemeElement.ButtonAccent, APaintData.State, FColor);
 
   MinSize := 0;
   MaxSize := 0;
@@ -10415,7 +10482,7 @@ begin
   begin
     SetLength(APaintData.LevelInfo, 1);
     APaintData.LevelInfo[0].Size := Size;
-    APaintData.LevelInfo[0].Color := FTrackBar.GetItemColor(TTrackBarColor.TickMajor, APaintInfo.State, FColor);
+    APaintData.LevelInfo[0].Color := FTrackBar.GetItemColor(TColorSchemeElement.TickMajor, APaintInfo.State, FColor);
   end else
     SetLength(APaintData.LevelInfo, 0);
 end;
@@ -10614,8 +10681,8 @@ begin
   PaintMajor := (FSize[mmMajor] > 0);
   PaintMinor := (FSize[mmMinor] > 0);
 
-  ResolvedMajor := FTrackBar.GetItemColor(TTrackBarColor.TickMajor, APaintInfo.State, FColor[mmMajor]);
-  ResolvedMinor := FTrackBar.GetItemColor(TTrackBarColor.TickMinor, APaintInfo.State, FColor[mmMinor]);
+  ResolvedMajor := FTrackBar.GetItemColor(TColorSchemeElement.TickMajor, APaintInfo.State, FColor[mmMajor]);
+  ResolvedMinor := FTrackBar.GetItemColor(TColorSchemeElement.TickMinor, APaintInfo.State, FColor[mmMinor]);
 
   // If we have both a major and a minor size then we can use the
   // tick levels to interpolate between them. Correspondingly, we
@@ -12152,20 +12219,20 @@ begin
   case ABorderStyle of
     TTrackBarBorderStyle.Flat:
       begin
-        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonFlat, AState);
+        ColorBottomRight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonFlat, AState);
         ColorTopLeft := ColorBottomRight;
       end;
 
     TTrackBarBorderStyle.Bevel:
       begin
-        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonShadow, AState);
-        ColorTopLeft := FTrackBar.GetItemColor(TTrackBarColor.ButtonHighlight, AState);
+        ColorBottomRight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonShadow, AState);
+        ColorTopLeft := FTrackBar.GetItemColor(TColorSchemeElement.ButtonHighlight, AState);
       end;
 
     TTrackBarBorderStyle.Themed:
       begin
-        ColorBottomRight := FTrackBar.GetItemColor(TTrackBarColor.ButtonThemeShadow, AState);
-        ColorTopLeft := FTrackBar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, AState);
+        ColorBottomRight := FTrackBar.GetItemColor(TColorSchemeElement.ButtonThemeShadow, AState);
+        ColorTopLeft := FTrackBar.GetItemColor(TColorSchemeElement.ButtonThemeHighlight, AState);
       end;
 
   else
@@ -12211,7 +12278,7 @@ procedure TCustomTrackBarStepperStyleSimple.PaintFace(Buffer: TBitmap32; var APa
 var
   FillColor: TColor32;
 begin
-  FillColor := FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State, FColor);
+  FillColor := FTrackBar.GetItemColor(TColorSchemeElement.Button, APaintData.State, FColor);
   if (FillColor <> clNone32) then
     Buffer.FillRectTS(APaintData.BoundsRect, FillColor);
 end;
@@ -12298,12 +12365,12 @@ var
   r: TRect;
 begin
   if (FGlyphColor = clDefault32) then
-    GlyphColor := FTrackBar.GetItemColor(TTrackBarColor.Text, APaintData.State)
+    GlyphColor := FTrackBar.GetItemColor(TColorSchemeElement.Text, APaintData.State)
   else
   begin
     GlyphColor := FGlyphColor;
     if (TTrackBarItemState.Disabled in APaintData.State) then
-      GlyphColor := DimDisabledColor(GlyphColor, FTrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State));
+      GlyphColor := DimDisabledColor(GlyphColor, FTrackBar.GetItemColor(TColorSchemeElement.Button, APaintData.State));
   end;
 
   r := APaintData.BoundsRect;
@@ -12470,12 +12537,12 @@ begin
   if (r.IsEmpty) then
     exit;
 
-  FillColor := TrackBar.GetItemColor(TTrackBarColor.Button, APaintData.State, FColor);
+  FillColor := TrackBar.GetItemColor(TColorSchemeElement.Button, APaintData.State, FColor);
 
-  BorderColor := TrackBar.GetItemColor(TTrackBarColor.ButtonThemeHighlight, APaintData.State);
+  BorderColor := TrackBar.GetItemColor(TColorSchemeElement.ButtonThemeHighlight, APaintData.State);
 
   if (FGlyphColor = clDefault32) then
-    GlyphColor := TrackBar.GetItemColor(TTrackBarColor.Text, APaintData.State)
+    GlyphColor := TrackBar.GetItemColor(TColorSchemeElement.Text, APaintData.State)
   else
   begin
     GlyphColor := FGlyphColor;
@@ -12893,6 +12960,98 @@ begin
   end;
 end;
 
+//------------------------------------------------------------------------------
+//
+//      ColorSchemeManager
+//
+//------------------------------------------------------------------------------
+var
+  FColorSchemes: TDictionary<string, PColorSchemeData> = nil;
+
+{$ifdef FPC} // Copied from GR32.Blend.Modes
+function KeyEquals(constref ALeft, ARight: string): boolean;
+begin
+  Result := SameText(ALeft, ARight);
+end;
+
+function KeyHash(constref AValue: string): UInt32;
+var
+  s: string;
+  i: Integer;
+begin
+  s := Lowercase(AValue);
+  Result := 2166136261;
+  for i := 1 to Length(s) do
+  begin
+    Result := Result xor Ord(s[I]);
+    Result := Result * 16777619;
+  end;
+end;
+{$endif}
+
+class procedure ColorSchemeManager.RegisterColorScheme(Scheme: PColorSchemeData);
+{$ifdef FPC}
+  Comparer: IEqualityComparer<string>;
+{$endif}
+begin
+  if (FColorSchemes = nil) then
+  begin
+{$ifndef FPC}
+    FColorSchemes := TDictionary<string, PColorSchemeData>.Create(TIStringComparer.Ordinal);
+{$else}
+    // Work around Lazarus' 10 year old KNOWN bug in TIStringComparer.Ordinal. Pathetic!
+    Comparer := TEqualityComparer<string>.Construct(@KeyEquals, @KeyHash);
+    FColorSchemes := TDictionary<string, PColorSchemeData>.Create(Comparer);
+{$endif}
+  end;
+
+  FColorSchemes.Add(Scheme.Name, Scheme);
+
+  if (FDefaultColorScheme = nil) then
+    FDefaultColorScheme := Scheme;
+end;
+
+class function ColorSchemeManager.Schemes: TArray<PColorSchemeData>;
+begin
+  if (FColorSchemes <> nil) then
+    Result := FColorSchemes.Values.ToArray
+  else
+    Result := nil;
+end;
+
+class procedure ColorSchemeManager.SetDefaultColorScheme(const Name: string);
+var
+  Scheme: PColorSchemeData;
+begin
+  Scheme := FindColorScheme(Name);
+  if (Scheme <> nil) then
+    FDefaultColorScheme := Scheme;
+end;
+
+class procedure ColorSchemeManager.UnregisterColorScheme(Scheme: PColorSchemeData);
+begin
+  if (FColorSchemes <> nil) then
+    FColorSchemes.Remove(Scheme.Name);
+end;
+
+class function ColorSchemeManager.FindColorScheme(const Name: string): PColorSchemeData;
+begin
+  if (FColorSchemes = nil) or (not FColorSchemes.TryGetValue(Name, Result)) then
+    Result := nil;
+end;
+
+class function ColorSchemeManager.GetColorScheme(const Name: string): PColorSchemeData;
+begin
+  if (FColorSchemes = nil) or (not FColorSchemes.TryGetValue(Name, Result)) then
+    Result := FDefaultColorScheme;
+end;
+
+procedure FinalizeColorSchemeManager;
+begin
+  ColorSchemeManager.FDefaultColorScheme := nil;
+  FreeAndNil(FColorSchemes);
+end;
+
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
@@ -12933,10 +13092,20 @@ begin
   TTrackBarStepperStyle.RegisterStepperStyle(TTrackBarStepperStyleBitmap);
 end;
 
+procedure RegisterColorSchemes;
+var
+  ColorScheme: TTrackBarColorScheme;
+begin
+  for ColorScheme := Low(TTrackBarColorScheme) to High(TTrackBarColorScheme) do
+    ColorSchemeManager.RegisterColorScheme(@TrackBarDefaultColors[ColorScheme]);
+end;
+
 initialization
   RegisterTrackStyles;
   RegisterTicksStyles;
   RegisterButtonStyles;
   RegisterStepperStyles;
+  RegisterColorSchemes;
 finalization
+  FinalizeColorSchemeManager;
 end.

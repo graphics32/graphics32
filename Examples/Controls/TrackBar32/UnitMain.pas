@@ -212,8 +212,12 @@ procedure TFormMain.FormCreate(Sender: TObject);
   end;
 
   procedure LoadColorSchemes;
+  var
+    Scheme: PColorSchemeData;
   begin
-    LoadEnumValues(ComboBoxColorScheme.Items, TypeInfo(TTrackBarColorScheme));
+    ComboBoxColorScheme.Items.Clear;
+    for Scheme in ColorSchemeManager.Schemes do
+      ComboBoxColorScheme.Items.Add(Scheme.Name);
   end;
 
   procedure SetupSectionButton;
@@ -322,7 +326,7 @@ end;
 
 procedure TFormMain.SyncProperties;
 
-  function ResolveColor(Item: TTrackBarColor; Color: TColor32): TColor32;
+  function ResolveColor(Item: TColorSchemeElement; Color: TColor32): TColor32;
   begin
     if (Color = clDefault32) then
       Result := TrackBar.GetItemColor(Item)
@@ -342,7 +346,7 @@ begin
     CheckBoxEnabled.Checked := TrackBar.Enabled;
     CheckBoxReverse.Checked := TrackBar.Reverse;
 
-    ComboBoxColorScheme.ItemIndex := Ord(TrackBar.ColorScheme);
+    ComboBoxColorScheme.ItemIndex := ComboBoxColorScheme.Items.IndexOf(TrackBar.ColorScheme);
     ComboBoxAlign.ItemIndex := Ord(TrackBar.Align);
     ComboBoxOrientation.ItemIndex := Ord(TrackBar.Orientation);
 
@@ -365,10 +369,10 @@ begin
       ComboBoxTrackStyle.ItemIndex := 1;
     ComboBoxTrackBorder.ItemIndex := Ord(TTrackBarTrackCracker(TrackBar.Track).BorderStyle);
     SpinEditTrackSize.Value := TTrackBarTrackCracker(TrackBar.Track).Size;
-    ColorSwatchTrackColor1.Color := ResolveColor(TTrackBarColor.Track, TTrackBarTrackCracker(TrackBar.Track).Color);
+    ColorSwatchTrackColor1.Color := ResolveColor(TColorSchemeElement.Track, TTrackBarTrackCracker(TrackBar.Track).Color);
     ColorSwatchTrackColor2.Visible := (TrackBar.TrackStyle = TTrackBarTrackStyleGradient);
     if (ColorSwatchTrackColor2.Visible) then
-      ColorSwatchTrackColor2.Color := ResolveColor(TTrackBarColor.Track, TTrackBarTrackStyleGradient(TrackBar.Track).EndColor);
+      ColorSwatchTrackColor2.Color := ResolveColor(TColorSchemeElement.Track, TTrackBarTrackStyleGradient(TrackBar.Track).EndColor);
 
     (*
     ** Ticks
@@ -468,9 +472,11 @@ end;
 
 procedure TFormMain.UpdateColors;
 var
+  Scheme: PColorSchemeData;
   Color: TColor;
 begin
-  Color := TrackBarDefaultColors[TrackBar.ColorScheme][TTrackBarColor.Default].Default;
+  Scheme := ColorSchemeManager.GetColorScheme(TrackBar.ColorScheme);
+  Color := Scheme.Colors[TColorSchemeElement.Default].Default;
   PanelTrackbar.Color := Color;
   PanelRangebar.Color := Color;
 
@@ -479,31 +485,10 @@ begin
     // Give the control a color that has contrast against the background
     // so we can see the extent of the control.
     // TODO : Solve this algorithmically instead of hard-casing each scheme
-    case TrackBar.ColorScheme of
-      TTrackBarColorScheme.System:
-        Color := clWhite;
-
-      TTrackBarColorScheme.FluentLight:
-        Color := clSilver;
-
-      TTrackBarColorScheme.FluentDark:
-        Color := clSilver;
-
-      TTrackBarColorScheme.StudioDark:
-        Color := $00383838;
-
-      TTrackBarColorScheme.HighContrast:
-        Color := $00202020;
-
-      TTrackBarColorScheme.MacOSLight:
-        Color := clWhite;
-
-      TTrackBarColorScheme.MacOSDark:
-        Color := $00383636;
-
-      TTrackBarColorScheme.Classic:
-        Color := clWhite;
-    end;
+    if (TColorSchemeOption.Dark in Scheme.Options) then
+      Color := $00383636
+    else
+      Color := clSilver;
 
     Trackbar.Color := Color;
     Rangebar.Color := Color;
@@ -1482,8 +1467,8 @@ begin
   BeginChange;
   try
 
-    TrackBar.ColorScheme := TTrackBarColorScheme(TComboBox(Sender).ItemIndex);
-    RangeBar.ColorScheme := TTrackBarColorScheme(TComboBox(Sender).ItemIndex);
+    TrackBar.ColorScheme := TComboBox(Sender).Text;
+    RangeBar.ColorScheme := TComboBox(Sender).Text;
 
     UpdateColors;
 
