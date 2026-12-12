@@ -2650,7 +2650,7 @@ asm
 
         PXOR       XMM1,XMM1
         PXOR       XMM2,XMM2
-        PXOR       XMM7,XMM7
+        PXOR       XMM4,XMM4
 
 @@LoopY:
         MOV        EAX,ECX
@@ -2658,15 +2658,15 @@ asm
         LEA        R8,[R8+RAX*4]
         NEG        RAX
 @@LoopX:
-        MOVD       XMM6,[R8+RAX*4]
-        PUNPCKLBW  XMM6,XMM7
-        PADDW      XMM0,XMM6
+        MOVD       XMM3,[R8+RAX*4]
+        PUNPCKLBW  XMM3,XMM4
+        PADDW      XMM0,XMM3
         INC        RAX
         JNZ        @@LoopX
 
-        MOVQ       XMM6,XMM0
-        PUNPCKLWD  XMM6,XMM7
-        PADDD      XMM1,XMM6
+        MOVQ       XMM3,XMM0
+        PUNPCKLWD  XMM3,XMM4
+        PADDD      XMM1,XMM3
         ADD        R8,R9
         DEC        EDX
         JNZ        @@LoopY

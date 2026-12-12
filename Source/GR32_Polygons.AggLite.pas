@@ -883,10 +883,10 @@ asm
         TEST      R8D,R8D
         JZ        @4
 
-        PXOR      XMM7,XMM7          // XMM7 = 0
+        PXOR      XMM3,XMM3          // XMM3 = 0
 
         MOVD      XMM1,R9D           // XMM1 = C (Foreground)
-        PUNPCKLBW XMM1,XMM7
+        PUNPCKLBW XMM1,XMM3
 
         SHR       R9D,24
         JZ        @2
@@ -894,7 +894,7 @@ asm
 
 @1:     MOVQ      XMM0,XMM1
         MOVD      XMM2,[RCX]         // XMM2 = Dest (Background)
-        PUNPCKLBW XMM2,XMM7
+        PUNPCKLBW XMM2,XMM3
         MOV       EAX,[RDX]          // EAX = Alpha
         IMUL      EAX,R9D
         SHR       EAX,8
@@ -911,11 +911,11 @@ asm
         PADDW     XMM0,XMM2
         PSRLW     XMM0,8
 
-@2:     PACKUSWB  XMM0,XMM7
+@2:     PACKUSWB  XMM0,XMM3
         MOVD      [RCX],XMM0
 
-@3:     ADD       ECX,4
-        ADD       EDX,4
+@3:     ADD       RCX,4
+        ADD       RDX,4
 
         DEC       R8D
         JNZ       @1

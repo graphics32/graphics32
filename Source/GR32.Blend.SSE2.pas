@@ -2337,12 +2337,12 @@ asm
         TEST      EDX,$FF000000  // background completely transparent =>
         JZ        @2             // result = foreground
 
-        PXOR      XMM7,XMM7       // XMM7  <-  00
+        PXOR      XMM2,XMM2       // XMM2  <-  00
         MOVD      XMM0,EAX        // XMM0  <-  Fa Fr Fg Fb
         SHR       EAX,24          //  EAX  <-  Fa
         ROR       EDX,24
         MOVZX     ECX,DL          //  ECX  <-  Ba
-        PUNPCKLBW XMM0,XMM7       // XMM0  <-  00 Fa 00 Fr 00 Fg 00 Fb
+        PUNPCKLBW XMM0,XMM2       // XMM0  <-  00 Fa 00 Fr 00 Fg 00 Fb
         SUB       EAX,$FF         //  EAX  <-  (Fa - 1)
         XOR       ECX,$FF         //  ECX  <-  (1 - Ba)
         IMUL      ECX,EAX         //  ECX  <-  (Fa - 1) * (1 - Ba)  =  Ra - 1
@@ -2352,18 +2352,18 @@ asm
         MOV       DL,CH           //  EDX  <-  Br Bg Bb Ra
         ROR       EDX,8           //  EDX  <-  Ra Br Bg Bb
         MOVD      XMM1,EDX        // XMM1  <-  Ra Br Bg Bb
-        PUNPCKLBW XMM1,XMM7       // XMM1  <-  00 Ra 00 Br 00 Bg 00 Bb
+        PUNPCKLBW XMM1,XMM2       // XMM1  <-  00 Ra 00 Br 00 Bg 00 Bb
         SHL       EAX,20          //  EAX  <-  Fa 00 00
         PSUBW     XMM0,XMM1       // XMM0  <-  ** Da ** Dr ** Dg ** Db
         ADD       EAX,$0FF01000
         PSLLW     XMM0,4
         XOR       EDX,EDX         //  EDX  <-  00
         DIV       ECX             //  EAX  <-  Fa / Ra  =  Wa
-        MOVD      XMM4,EAX        // XMM3  <-  Wa
-        PSHUFLW   XMM4,XMM4,$C0   // XMM3  <-  00 00 ** Wa ** Wa ** Wa
+        MOVD      XMM4,EAX        // XMM4  <-  Wa
+        PSHUFLW   XMM4,XMM4,$C0   // XMM4  <-  00 00 ** Wa ** Wa ** Wa
         PMULHW    XMM0,XMM4       // XMM0  <-  00 00 ** Pr ** Pg ** Pb
         PADDW     XMM0,XMM1       // XMM0  <-  00 Ra 00 Rr 00 Rg 00 Rb
-        PACKUSWB  XMM0,XMM7       // XMM0  <-  Ra Rr Rg Rb
+        PACKUSWB  XMM0,XMM2       // XMM0  <-  Ra Rr Rg Rb
         MOVD      EAX,XMM0
 
         RET
@@ -2380,12 +2380,12 @@ asm
         TEST      EDX,$FF000000   // background completely transparent =>
         JZ        @2              // result = foreground
 
-        PXOR      XMM7,XMM7       // XMM7  <-  00
+        PXOR      XMM2,XMM2       // XMM2  <-  00
         MOVD      XMM0,EAX        // XMM0  <-  Fa Fr Fg Fb
         SHR       EAX,24          //  EAX  <-  Fa
         ROR       EDX,24
         MOVZX     ECX,DL          //  ECX  <-  Ba
-        PUNPCKLBW XMM0,XMM7       // XMM0  <-  00 Fa 00 Fr 00 Fg 00 Fb
+        PUNPCKLBW XMM0,XMM2       // XMM0  <-  00 Fa 00 Fr 00 Fg 00 Fb
         SUB       EAX,$FF         //  EAX  <-  (Fa - 1)
         XOR       ECX,$FF         //  ECX  <-  (1 - Ba)
         IMUL      ECX,EAX         //  ECX  <-  (Fa - 1) * (1 - Ba)  =  Ra - 1
@@ -2395,18 +2395,18 @@ asm
         MOV       DL,CH           //  EDX  <-  Br Bg Bb Ra
         ROR       EDX,8           //  EDX  <-  Ra Br Bg Bb
         MOVD      XMM1,EDX        // XMM1  <-  Ra Br Bg Bb
-        PUNPCKLBW XMM1,XMM7       // XMM1  <-  00 Ra 00 Br 00 Bg 00 Bb
+        PUNPCKLBW XMM1,XMM2       // XMM1  <-  00 Ra 00 Br 00 Bg 00 Bb
         SHL       EAX,20          //  EAX  <-  Fa 00 00
         PSUBW     XMM0,XMM1       // XMM0  <-  ** Da ** Dr ** Dg ** Db
         ADD       EAX,$0FF01000
         PSLLW     XMM0,4
         XOR       EDX,EDX         //  EDX  <-  00
         DIV       ECX             //  EAX  <-  Fa / Ra  =  Wa
-        MOVD      XMM4,EAX        // XMM3  <-  Wa
-        PSHUFLW   XMM4,XMM4,$C0   // XMM3  <-  00 00 ** Wa ** Wa ** Wa
+        MOVD      XMM4,EAX        // XMM4  <-  Wa
+        PSHUFLW   XMM4,XMM4,$C0   // XMM4  <-  00 00 ** Wa ** Wa ** Wa
         PMULHW    XMM0,XMM4       // XMM0  <-  00 00 ** Pr ** Pg ** Pb
         PADDW     XMM0,XMM1       // XMM0  <-  00 Ra 00 Rr 00 Rg 00 Rb
-        PACKUSWB  XMM0,XMM7       // XMM0  <-  Ra Rr Rg Rb
+        PACKUSWB  XMM0,XMM2       // XMM0  <-  Ra Rr Rg Rb
         MOVD      EAX,XMM0
 
         RET

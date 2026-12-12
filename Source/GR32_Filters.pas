@@ -2428,7 +2428,8 @@ end;
 ** ScaleAlphaLine_SSE2 scales destination alpha values in blocks of 4 pixels
 ** using SSE2 word multiplication.
 *)
-procedure ScaleAlphaLine_SSE2(Source, Dest: PColor32Entry; Count: Integer); {$IFDEF FPC}assembler; nostackframe;{$ENDIF}
+procedure ScaleAlphaLine_SSE2(Source, Dest: PColor32Entry; Count: Integer); {$if defined(TARGET_x86) and defined(FPC)}assembler; nostackframe;{$ifend}
+{$if defined(TARGET_x64) and defined(FPC)}begin{$ifend}
 asm
 {$if defined(TARGET_x86)}
         TEST      ECX, ECX
@@ -2515,6 +2516,10 @@ asm
 
 @Exit:
 {$elseif defined(TARGET_x64)}
+{$if not defined(FPC)}
+        .SAVENV XMM6
+        .SAVENV XMM7
+{$ifend}
         TEST      R8D, R8D
         JLE       @Exit
         PUSH      RSI
@@ -2596,6 +2601,9 @@ asm
         POP       RSI
 
 @Exit:
+{$ifend}
+{$if defined(TARGET_x64) and defined(FPC)}
+end['XMM6', 'XMM7'];
 {$ifend}
 end;
 
