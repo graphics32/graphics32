@@ -78,6 +78,7 @@ uses
 {$if defined(FPC) or (CompilerVersion > 32.0)} // Dephi 10.3 or Lazarus required
   GR32.Controls.TrackBar,
 {$ifend}
+  GR32.Controls.ColorScheme,
   GR32_RangeBars,
   GR32_ColorPicker,
   GR32_ColorSwatch,
@@ -691,6 +692,7 @@ begin
   RegisterPropertyEditor(TypeInfo(TCustomResampler), TBitmap32, 'Resampler', TResamplerClassProperty);
   RegisterPropertyEditor(TypeInfo(string), TKernelResampler, 'KernelClassName', nil); // Hide from OI
   RegisterPropertyEditor(TypeInfo(TCustomKernel), TKernelResampler, 'Kernel', TKernelClassProperty);
+  RegisterPropertyEditor(TypeInfo(TCustomColorScheme32), nil, '', TColorScheme32Property);
 
   {$IFNDEF FPC}
   {$IF CompilerVersion >= 25.0}

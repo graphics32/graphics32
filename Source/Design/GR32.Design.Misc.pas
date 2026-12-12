@@ -126,6 +126,25 @@ type
 
 
 //------------------------------------------------------------------------------
+//
+//      TColorScheme32Property
+//
+//------------------------------------------------------------------------------
+// Property editor for ColorScheme:TCustomColorScheme32 properties.
+// Allows selection among registered color schemes.
+//------------------------------------------------------------------------------
+type
+  TColorScheme32Property = class(TPropertyEditor)
+  public
+    function AllEqual: Boolean; override;
+    function GetAttributes: TPropertyAttributes; override;
+    function GetValue: string; override;
+    procedure GetValues(Proc: TGetStrProc); override;
+    procedure SetValue(const Value: string); override;
+  end;
+
+
+//------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 
@@ -142,14 +161,13 @@ implementation
 {$ifend}
 
 uses
-{$IFNDEF FPC}
   SysUtils,
-{$ENDIF}
 {$if defined(BRANDING_EX)}
   Vcl.Graphics,
   Vcl.Imaging.pngimage,
 {$ifend}
   GR32,
+  GR32.Controls.ColorScheme,
   GR32_Resamplers;
 
 {$ifndef DESIGN_SUBPROPERTY_EVENTS}
@@ -928,6 +946,68 @@ begin
   end;
 end;
 {$ifend}
+
+//------------------------------------------------------------------------------
+//
+//      TColorScheme32Property
+//
+//------------------------------------------------------------------------------
+function TColorScheme32Property.AllEqual: Boolean;
+var
+  i: Integer;
+  Scheme: TObject;
+begin
+  if (PropCount > 1) then
+  begin
+    Scheme := GetObjectProp(GetComponent(0), GetPropInfo);
+    for i := 1 to PropCount - 1 do
+      if (GetObjectProp(GetComponent(i), GetPropInfo) <> Scheme) then
+        Exit(False);
+  end;
+  Result := True;
+end;
+
+function TColorScheme32Property.GetAttributes: TPropertyAttributes;
+begin
+  // Sort the list so we don't get the name in dictionary order
+  Result := [paValueList, paSortList, paMultiSelect];
+end;
+
+function TColorScheme32Property.GetValue: string;
+var
+  Scheme: TCustomColorScheme32;
+begin
+  Scheme := TCustomColorScheme32(GetObjectProp(GetComponent(0), GetPropInfo));
+  if (Scheme = nil) then
+  begin
+    Scheme := ColorSchemeManager32.DefaultColorScheme;
+    if (Scheme <> nil) then
+      Result := Format('(default: %s)', [Scheme.Name])
+    else
+      Result := '(none)';
+  end else
+    Result := Scheme.Name;
+end;
+
+procedure TColorScheme32Property.GetValues(Proc: TGetStrProc);
+var
+  Name: string;
+begin
+  for Name in ColorSchemeManager32 do
+    Proc(Name);
+end;
+
+procedure TColorScheme32Property.SetValue(const Value: string);
+var
+  Scheme: TCustomColorScheme32;
+  i: Integer;
+begin
+  Scheme := ColorSchemeManager32.FindColorScheme(Value);
+  for i := 0 to PropCount - 1 do
+    SetObjectProp(GetComponent(i), GetPropInfo, Scheme);
+  Modified;
+end;
+
 
 //------------------------------------------------------------------------------
 

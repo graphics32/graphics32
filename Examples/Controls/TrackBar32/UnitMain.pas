@@ -4,17 +4,19 @@ interface
 
 {$include GR32.inc}
 
+{$if defined(FPC)}
+{$message fatal 'This example does not support Lazarus'}
+{$ifend}
+
 uses
   Messages, SysUtils, Classes, Graphics, Controls, Forms, Dialogs, StdCtrls,
-  ExtCtrls,
-{$ifndef FPC}
+  ExtCtrls, Buttons,
   Vcl.Samples.Spin,
   Vcl.ComCtrls,
-{$else}
-  Spin,
-{$endif}
   GR32, GR32_Image,
-  GR32.Controls.TrackBar, GR32_ColorSwatch, Vcl.Buttons;
+  GR32.Controls.TrackBar,
+  GR32_ColorSwatch,
+  GR32.Controls.ColorScheme;
 
 type
 
@@ -184,11 +186,7 @@ implementation
 uses
   Math,
   TypInfo,
-{$ifndef FPC}
   IOUtils,
-{$else}
-  GR32.Platform,
-{$endif}
   GR32.Examples,
   GR32_Paths,
   GR32_Brushes;
@@ -213,11 +211,22 @@ procedure TFormMain.FormCreate(Sender: TObject);
 
   procedure LoadColorSchemes;
   var
-    Scheme: PColorSchemeData;
+    Name: string;
+    Schemes: TStringList;
   begin
     ComboBoxColorScheme.Items.Clear;
-    for Scheme in ColorSchemeManager.Schemes do
-      ComboBoxColorScheme.Items.Add(Scheme.Name);
+    ComboBoxColorScheme.Items.AddObject('(default)', nil);
+    Schemes := TStringList.Create;
+    try
+      for Name in ColorSchemeManager32 do
+        Schemes.Add(Name);
+      Schemes.Sort;
+
+      for Name in Schemes do
+      ComboBoxColorScheme.Items.AddObject(Name, ColorSchemeManager32.FindColorScheme(Name));
+    finally
+      Schemes.Free;
+    end;
   end;
 
   procedure SetupSectionButton;
@@ -346,7 +355,7 @@ begin
     CheckBoxEnabled.Checked := TrackBar.Enabled;
     CheckBoxReverse.Checked := TrackBar.Reverse;
 
-    ComboBoxColorScheme.ItemIndex := ComboBoxColorScheme.Items.IndexOf(TrackBar.ColorScheme);
+    ComboBoxColorScheme.ItemIndex := ComboBoxColorScheme.Items.IndexOfObject(TrackBar.ColorScheme);
     ComboBoxAlign.ItemIndex := Ord(TrackBar.Align);
     ComboBoxOrientation.ItemIndex := Ord(TrackBar.Orientation);
 
@@ -472,11 +481,9 @@ end;
 
 procedure TFormMain.UpdateColors;
 var
-  Scheme: PColorSchemeData;
   Color: TColor;
 begin
-  Scheme := ColorSchemeManager.GetColorScheme(TrackBar.ColorScheme);
-  Color := Scheme.Colors[TColorSchemeElement.Default].Default;
+  Color := TrackBar.CurrentColorScheme.Colors[TColorSchemeElement.Default].Default;
   PanelTrackbar.Color := Color;
   PanelRangebar.Color := Color;
 
@@ -485,7 +492,7 @@ begin
     // Give the control a color that has contrast against the background
     // so we can see the extent of the control.
     // TODO : Solve this algorithmically instead of hard-casing each scheme
-    if (TColorSchemeOption.Dark in Scheme.Options) then
+    if (TColorSchemeTrait.Dark in TrackBar.CurrentColorScheme.Traits) then
       Color := $00383636
     else
       Color := clSilver;
@@ -1461,14 +1468,20 @@ begin
 end;
 
 procedure TFormMain.ComboBoxColorSchemeChange(Sender: TObject);
+var
+  Scheme: TCustomColorScheme32;
 begin
   if (IsChanging) then
     exit;
   BeginChange;
   try
 
-    TrackBar.ColorScheme := TComboBox(Sender).Text;
-    RangeBar.ColorScheme := TComboBox(Sender).Text;
+    if (TComboBox(Sender).ItemIndex <> -1) then
+      Scheme := TCustomColorScheme32(TComboBox(Sender).Items.Objects[TComboBox(Sender).ItemIndex])
+    else
+      Scheme := nil;
+    TrackBar.ColorScheme := Scheme;
+    RangeBar.ColorScheme := Scheme;
 
     UpdateColors;
 
