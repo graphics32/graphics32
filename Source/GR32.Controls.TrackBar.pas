@@ -2982,7 +2982,7 @@ var
       // - ButtonHighlight (#787878)
       (Default: $00787878;        Disabled: $00444444;    Focused: clNone;        Active: clNone;         Hot: $008C8C8C;         Pressed: $00222222),
       // - ButtonShadow (#222222)
-      (Default: $00222222;        Disabled: $002F2F2F;    Focused: $00D8D8D8;     Active: $00A8A8A8;      Hot: $00BDBDBD;         Pressed: $00787878),
+      (Default: $00222222;        Disabled: $002F2F2F;    Focused: $00222222;     Active: $00222222;      Hot: $00161616;         Pressed: $00787878),
       // - ButtonThemeHighlight (#7A7A7A)
       (Default: $007A7A7A;        Disabled: $004A4A4A;    Focused: $00D8D8D8;     Active: $00A8A8A8;      Hot: $00BDBDBD;         Pressed: $00EFEFEF),
       // - ButtonThemeShadow (#7A7A7A)
