@@ -138,6 +138,7 @@ type
     procedure TestImageClipProperty;
     procedure TestMatrixIsSimilarity;
     procedure TestSimilarityTransformGaussianBlurFastPath;
+    procedure TestBitmapPoolAgeAndLRUEviction;
   end;
 
 implementation
@@ -5386,6 +5387,68 @@ begin
     CheckTrue(RedComponent(Bmp.Pixel[75, 60]) < 20, 'Center of skewed blurred rect should be dark');
   finally
     Bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestBitmapPoolAgeAndLRUEviction;
+var
+  Pool: TSvgBitmapPool;
+  SmallBmp, LargeBmp, BmpA, BmpB, BmpC, ReusedBmp, TooBigBmp: TCustomBitmap32;
+  Frame: Integer;
+begin
+  Pool := TSvgBitmapPool.Create;
+  try
+    Pool.BitmapMaxOversize := 64 * 1024;
+    Pool.MaxAge := 3;
+
+    // 1. Frame-generation aging: active small bitmap survives while stale large bitmap is evicted
+    SmallBmp := Pool.Acquire(32, 32, False);    // 4 KB
+    LargeBmp := Pool.Acquire(512, 512, False);  // 1 MB
+    Pool.Release(SmallBmp);
+    Pool.Release(LargeBmp);
+    CheckEquals(2, Pool.Count, 'Pool should hold both small and large bitmaps initially');
+
+    for Frame := 1 to 4 do
+    begin
+      Pool.Sweep;
+      // Keep reusing only the small bitmap each frame
+      ReusedBmp := Pool.Acquire(32, 32, False);
+      Check(ReusedBmp = SmallBmp, 'Small bitmap should be reused across frames');
+      Pool.Release(ReusedBmp);
+    end;
+
+    CheckEquals(1, Pool.Count, 'Stale large bitmap should be evicted after MaxAge frames');
+    CheckEquals(32 * 32 * SizeOf(TColor32), Pool.PoolSize, 'PoolSize should reflect only the remaining small bitmap');
+
+    // 2. Sequence-counter LRU eviction on MaxSize pressure
+    Pool.Clear;
+    Pool.MaxAge := 0; // Disable frame aging to isolate LRU eviction
+    // Budget fits exactly 2 bitmaps of 128x128 (64 KB each = 128 KB total)
+    Pool.MaxSize := 2 * 128 * 128 * SizeOf(TColor32);
+
+    BmpA := Pool.Acquire(128, 128, False);
+    BmpB := Pool.Acquire(128, 128, False);
+    BmpC := Pool.Acquire(128, 128, False);
+    Pool.Release(BmpA); // seq 1 (oldest)
+    Pool.Release(BmpB); // seq 2
+    CheckEquals(2, Pool.Count, 'Pool should hold BmpA and BmpB');
+
+    // Touch BmpA by acquiring and releasing it; note both are 128x128 so Acquire returns one,
+    // and releasing it gives it seq 3, leaving the untouched one as LRU.
+    ReusedBmp := Pool.Acquire(128, 128, False);
+    Pool.Release(ReusedBmp); // seq 3 (most recent)
+
+    // Releasing BmpC must evict the LRU entry and retain the other + BmpC
+    Pool.Release(BmpC); // seq 4
+    CheckEquals(2, Pool.Count, 'Pool should evict 1 LRU entry to stay within MaxSize');
+    CheckTrue(Pool.PoolSize <= Pool.MaxSize, 'PoolSize must stay within MaxSize');
+
+    // 3. Oversized bitmap (> MaxSize) is discarded without evicting existing entries
+    TooBigBmp := Pool.Acquire(512, 512, False); // 1 MB > 128 KB MaxSize
+    Pool.Release(TooBigBmp);
+    CheckEquals(2, Pool.Count, 'Oversized bitmap must be freed without evicting existing entries');
+  finally
+    Pool.Free;
   end;
 end;
 

@@ -94,6 +94,8 @@ type
     TPoolEntry = record
       Element: T;
       Size: Int64;
+      Generation: Cardinal; // FGeneration at the time the entry was released into the pool
+      Timestamp: UInt64; // FClock at the time the entry was released into the pool
     end;
 {$if not defined(FPC)}
     TPool = TList<TPoolEntry>; // List of maps ordered by byte size. Smallest first.
@@ -107,6 +109,10 @@ type
     FPool: TPool;
     FMaxSize: Int64;
     FPoolSize: Int64;
+    FGeneration: Cardinal; // Generation: Incremented when Sweep is called
+    FMaxAge: Cardinal;
+    FClock: UInt64; // Age: Incremented every time Release is called
+    function GetCount: Integer;
   protected
     function CreateNewMap: T; virtual; abstract;
     procedure PrepareMap(Map: T); virtual;
@@ -118,9 +124,12 @@ type
     destructor Destroy; override;
     function Acquire(AWidth, AHeight: Integer; AClear: Boolean = True): T;
     procedure Release(Map: T); virtual;
+    procedure Sweep; // Increments generation counter and sweeps based on generation age
     procedure Clear;
     property MaxSize: Int64 read FMaxSize write FMaxSize;
+    property MaxAge: Cardinal read FMaxAge write FMaxAge;
     property PoolSize: Int64 read FPoolSize;
+    property Count: Integer read GetCount;
   end;
 
 //------------------------------------------------------------------------------
@@ -227,6 +236,7 @@ type
     cMaxFilterDimension = 1024;
     cBitmapMaxOversize = 512*1024;
     cBitmapPoolMaxSize = 256*1024*1024;
+    cBitmapPoolMaxAge = 8;
 
   protected type
     TThemeColor = (tcStroke, tcFill);
@@ -1446,6 +1456,27 @@ begin
   FPoolSize := 0;
 end;
 
+function TMapPool<T, TElement>.GetCount: Integer;
+begin
+  Result := FPool.Count;
+end;
+
+procedure TMapPool<T, TElement>.Sweep;
+var
+  i: Integer;
+begin
+  Inc(FGeneration);
+  if (FMaxAge = 0) then
+    Exit;
+
+  // Sweep entries that have not been reused within the last FMaxAge frames.
+  // Preserves both large and small active surfaces while reclaiming stale
+  // buffers left over from previous zoom/pan states.
+  for i := FPool.Count - 1 downto 0 do
+    if (FGeneration - FPool.List[i].Generation) > FMaxAge then
+      PurgeFromPool(i);
+end;
+
 procedure TMapPool<T, TElement>.PrepareMap(Map: T);
 begin
 end;
@@ -1462,8 +1493,8 @@ procedure TMapPool<T, TElement>.Release(Map: T);
 var
   LowIdx, HighIdx, Index: Integer;
   TargetByteCount, TestByteCount: Int64;
-  OversizeByteCount: Int64;
-  Count: integer;
+  i, OldestIdx: Integer;
+  OldestTimestamp: UInt64;
   PoolEntry: TPoolEntry;
 {$ifend}
 begin
@@ -1477,61 +1508,30 @@ begin
   // Is there room in the pool?
   if (FMaxSize > 0) and (FPoolSize + TargetByteCount > FMaxSize) then
   begin
-    // No room. Can we make some?
-
-    if (FPool.Count = 0) then
+    // Map is simply too big to ever fit in the pool
+    if (TargetByteCount > FMaxSize) then
     begin
-      // Map is simply too big for the pool
       Map.Free;
       exit;
     end;
 
-    // How much room do we need to free?
-    OversizeByteCount := FPoolSize + TargetByteCount - FMaxSize;
-
-    // Can we make room by deleting the largest item in the pool?
-    // We only do this if the largest item is at least twice as big
-    // as the one we want to add. This gives priority to smaller
-    // items and avoids large items trashing the pool.
-    if (FPool.Last.Size >= OversizeByteCount) then
-      PurgeFromPool(FPool.Count-1)
-    else
-    // Can we make room by deleting some smaller items instead?
-    if (FPool.Count > 1) then
+    // Evict least-recently-used entries (lowest Timestamp) until there is room,
+    // preserving active surfaces of all sizes rather than biasing by size.
+    while (FPool.Count > 0) and (FPoolSize + TargetByteCount > FMaxSize) do
     begin
-      Count := 0;
-      TestByteCount := OversizeByteCount;
-      // Delete up to half of the pool
-      while (TestByteCount > 0) and (Count <= FPool.Count div 2) do
-      begin
-        Dec(TestByteCount, FPool.List[Count].Size);
-        Inc(Count);
-      end;
-
-      if (TestByteCount <= 0) then
-      begin
-        while (Count > 0) do
+      OldestIdx := 0;
+      OldestTimestamp := FPool.List[0].Timestamp;
+      for i := 1 to FPool.Count - 1 do
+        if (FPool.List[i].Timestamp < OldestTimestamp) then
         begin
-          PurgeFromPool(0);
-          Dec(Count);
+          OldestTimestamp := FPool.List[i].Timestamp;
+          OldestIdx := i;
         end;
-      end else
-      begin
-        Map.Free;
-        exit;
-      end;
-    end else
-    begin
-      // Corner case: Pool contains a single large bitmap and we are
-      // releasing another large bitmap; No good choice - just give up.
-      Map.Free;
-      exit;
+      PurgeFromPool(OldestIdx);
     end;
-
-    // Fall though to insert in pool
   end;
 
-  // Insert ordered by ByteCount
+  // Insert ordered by buffer size
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
   while (LowIdx <= HighIdx) do
@@ -1544,8 +1544,12 @@ begin
       LowIdx := Index + 1;
   end;
 
+  Inc(FClock); // Tick, tock
+
   PoolEntry.Element := Map;
   PoolEntry.Size := TargetByteCount;
+  PoolEntry.Generation := FGeneration;
+  PoolEntry.Timestamp := FClock;
   FPool.Insert(LowIdx, PoolEntry);
 
 {$ifdef DEBUG}
@@ -1620,6 +1624,7 @@ begin
   FBitmapPool := TSvgBitmapPool.Create;
   FBitmapPool.BitmapMaxOversize := cBitmapMaxOversize;
   FBitmapPool.MaxSize := cBitmapPoolMaxSize;
+  FBitmapPool.MaxAge := cBitmapPoolMaxAge;
   FProcessingMode := pmSecureStatic;
   FThemeFillColor := TSvgColor.Unset;
   FThemeStrokeColor := TSvgColor.Unset;
@@ -6413,6 +6418,8 @@ begin
   finally
     FTransformation.Pop;
   end;
+
+  FBitmapPool.Sweep; // Sweep stale pool entries
 end;
 
 procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect);
