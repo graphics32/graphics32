@@ -3428,57 +3428,60 @@ begin
 
     // 1. Calculate source bounds in screen/target space at full resolution.
 
-    if ANode is TSvgPathNode then
+    if (ANode is TSvgPathNode) and (OrigNodeBoundsEmpty) then
     begin
+      // Degenerate/1D path (e.g. horizontal/vertical line) or empty path:
+      // flatten to obtain exact bounds before applying stroke inflation.
       PathNode := TSvgPathNode(ANode);
       TransformedPoints := PathNode.GetPathData(FViewportRect, FTransformation, PolyClosed);
 
       if Length(TransformedPoints) > 0 then
-      begin
-        SourceBounds := PolyPolygonBounds(TransformedPoints);
-
-        StrokePoints := nil;
-        StrokeWidth := PathNode.GetSizePx(PathNode.Stroke.Width, FViewportRect.Width);
-        if (PathNode.Stroke.ResolvedPaintServer = nil) then
-          StrokeColor := GetEffectiveColor(PathNode, PathNode.Stroke.Color, tcStroke)
-        else
-          StrokeColor := TSvgColor.Unset;
-        HasStroke := (StrokeWidth > 0) and ((PathNode.Stroke.ResolvedPaintServer <> nil) or (StrokeColor.IsVisible));
-
-        if (HasStroke) then
-        begin
-          // Calculate how far beyond the polygon bounding box the stroke will potentially extend
-          StrokeWidth := StrokeWidth * FilterContext.Scale * 0.5;
-
-          if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
-            StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
-
-          GR32.InflateRect(SourceBounds, StrokeWidth, StrokeWidth);
-        end;
-
-      end else
-        SourceBounds := FloatRect(0, 0, 0, 0);
-
-    end else
-    begin
-      // For non-polygon nodes, calculate object bounds in world/screen space
-      if (OrigNodeBoundsEmpty) then
-        SourceBounds := FloatRect(0, 0, 0, 0)
+        SourceBounds := PolyPolygonBounds(TransformedPoints)
       else
-      begin
-        Pts[0] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Top));
-        Pts[1] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Top));
-        Pts[2] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Bottom));
-        Pts[3] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Bottom));
+        SourceBounds := FloatRect(0, 0, 0, 0);
+    end else
+    if (OrigNodeBoundsEmpty) then
+      SourceBounds := FloatRect(0, 0, 0, 0)
+    else
+    begin
+      // Transform cached local-space object bounds to world/screen space.
+      // Avoids redundantly flattening TSvgPathNode Beziers twice (once for ROI
+      // bounds here and again inside RenderNodeContent).
+      Pts[0] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Top));
+      Pts[1] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Top));
+      Pts[2] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Bottom));
+      Pts[3] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Bottom));
 
-        SourceBounds := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
-        for i := 1 to 3 do
-        begin
-          if (Pts[i].X < SourceBounds.Left) then SourceBounds.Left := Pts[i].X;
-          if (Pts[i].X > SourceBounds.Right) then SourceBounds.Right := Pts[i].X;
-          if (Pts[i].Y < SourceBounds.Top) then SourceBounds.Top := Pts[i].Y;
-          if (Pts[i].Y > SourceBounds.Bottom) then SourceBounds.Bottom := Pts[i].Y;
-        end;
+      SourceBounds := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
+      for i := 1 to 3 do
+      begin
+        if (Pts[i].X < SourceBounds.Left) then SourceBounds.Left := Pts[i].X;
+        if (Pts[i].X > SourceBounds.Right) then SourceBounds.Right := Pts[i].X;
+        if (Pts[i].Y < SourceBounds.Top) then SourceBounds.Top := Pts[i].Y;
+        if (Pts[i].Y > SourceBounds.Bottom) then SourceBounds.Bottom := Pts[i].Y;
+      end;
+    end;
+
+    if (ANode is TSvgPathNode) and (not SourceBounds.IsEmpty or (OrigNodeBoundsEmpty and (Length(TransformedPoints) > 0))) then
+    begin
+      PathNode := TSvgPathNode(ANode);
+      StrokePoints := nil;
+      StrokeWidth := PathNode.GetSizePx(PathNode.Stroke.Width, FViewportRect.Width);
+      if (PathNode.Stroke.ResolvedPaintServer = nil) then
+        StrokeColor := GetEffectiveColor(PathNode, PathNode.Stroke.Color, tcStroke)
+      else
+        StrokeColor := TSvgColor.Unset;
+      HasStroke := (StrokeWidth > 0) and ((PathNode.Stroke.ResolvedPaintServer <> nil) or (StrokeColor.IsVisible));
+
+      if (HasStroke) then
+      begin
+        // Calculate how far beyond the polygon bounding box the stroke will potentially extend
+        StrokeWidth := StrokeWidth * FilterContext.Scale * 0.5;
+
+        if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
+          StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
+
+        GR32.InflateRect(SourceBounds, StrokeWidth, StrokeWidth);
       end;
     end;
 
