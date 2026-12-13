@@ -1940,6 +1940,7 @@ var
   FloatRoi: TFloatRect;
   RoiRect: TRect;
   NeedsOffscreen: Boolean;
+  NodeOpacityFactor: Single;
   EffectiveBlendMode: TSvgBlendMode;
   RenderBmp, OffscreenBmp: TCustomBitmap32;
   FillColor, StrokeColor: TSvgColor;
@@ -2122,10 +2123,18 @@ begin
     Exit;
   end;
 
+  if (HasMarkers) then
+    // Note: Markers are in user space
+    MarkerVertices := APathNode.GetMarkerVertices(FViewportRect)
+  else
+    MarkerVertices := nil;
+  HasMarkers := HasMarkers and (MarkerVertices <> nil);
+
   // Per W3C SVG 1.1 Specification §15.2, when rendering the SourceGraphic input for a filter,
   // the target node's clip-path, mask, opacity, and mix-blend-mode are bypassed up front
   // so the filter primitives operate on unclipped raw graphic content. Those presentation
   // properties are subsequently applied to the filtered result surface in RenderFilter.
+  NodeOpacityFactor := 1.0;
   if (APathNode = FFilteredNode) then
   begin
     EffectiveBlendMode := bmNormal;
@@ -2134,15 +2143,19 @@ begin
   begin
     EffectiveBlendMode := GetEffectiveMixBlendMode(APathNode);
     NeedsOffscreen := (EffectiveBlendMode <> bmNormal) or (APathNode.ResolvedClipPath <> nil) or
-                      (APathNode.ResolvedMask <> nil) or (APathNode.Opacity < 1.0);
+                      (APathNode.ResolvedMask <> nil);
+    if (not NeedsOffscreen) and (APathNode.Opacity < 1.0) then
+    begin
+      // Offscreen isolation for element opacity is only needed when multiple paint layers
+      // (fill + stroke, or markers) can overlap each other. For a single paint layer,
+      // folding opacity directly into fill/stroke opacity produces the exact same result
+      // without allocating, clearing, or blending an offscreen surface.
+      if HasMarkers or (HasFill and (StrokePoints <> nil)) then
+        NeedsOffscreen := True
+      else
+        NodeOpacityFactor := APathNode.Opacity;
+    end;
   end;
-
-  if (HasMarkers) then
-    // Note: Markers are in user space
-    MarkerVertices := APathNode.GetMarkerVertices(FViewportRect)
-  else
-    MarkerVertices := nil;
-  HasMarkers := HasMarkers and (MarkerVertices <> nil);
 
   OffscreenBmp := nil;
   try
@@ -2193,7 +2206,7 @@ begin
                     FillPaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
+                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity * NodeOpacityFactor, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
               end;
 
             poStroke:
@@ -2212,7 +2225,7 @@ begin
                     StrokePaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
+                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity * NodeOpacityFactor, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
               end;
 
             poMarkers:
