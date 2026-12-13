@@ -304,6 +304,8 @@ type
     procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
     procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
+    function CanUseScreenSpaceFilter(AFilterNode: TSvgFilterNode; ANode: TSvgNode; const TotalMat: TFloatMatrixHelper;
+      const NodeBounds, UserFilterRegionRect: TFloatRect; out BlurMarginLocal: Single): Boolean;
     procedure RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
     procedure RenderNodeContent(ATarget: TCustomBitmap32; ANode: TSvgNode);
     procedure RenderNodeUnfiltered(ATarget: TCustomBitmap32; ANode: TSvgNode);
@@ -3218,6 +3220,115 @@ begin
 end;
 //------------------------------------------------------------------------------
 
+function TSvgRenderer.CanUseScreenSpaceFilter(AFilterNode: TSvgFilterNode; ANode: TSvgNode; const TotalMat: TFloatMatrixHelper;
+  const NodeBounds, UserFilterRegionRect: TFloatRect; out BlurMarginLocal: Single): Boolean;
+var
+  Node: TSvgNode;
+  BlurNode: TSvgFeGaussianBlurNode;
+  PrimitiveCount: Integer;
+  Scale, StdDevX, StdDevY, MaxStdDev, RadiusX, RadiusY: Single;
+  EffectiveLocalBounds: TFloatRect;
+  PathNode: TSvgPathNode;
+  StrokeWidth: Single;
+  StrokeColor: TSvgColor;
+  HasStroke: Boolean;
+begin
+  Result := False;
+  BlurMarginLocal := 0.0;
+
+  // 1. Exclude elements with clip-path or mask to avoid altering post-filter transform semantics.
+  if (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) then
+    Exit;
+
+  // 2. Transform must be a similarity transform (uniform scale + rotation/reflection + translation,
+  //    with zero shear and zero anisotropic scale) so an isotropic Gaussian kernel is invariant.
+  if not TotalMat.IsSimilarity then
+    Exit;
+
+  // 3. Restrict to primitiveUnits="userSpaceOnUse" (for objectBoundingBox, stdDeviation scales
+  //    independently by BBoxWidth and BBoxHeight).
+  if (AFilterNode.PrimitiveUnits <> guUserSpaceOnUse) then
+    Exit;
+
+  // 4. Filter primitive graph must contain exactly one TSvgFeGaussianBlurNode child.
+  BlurNode := nil;
+  PrimitiveCount := 0;
+  for Node in AFilterNode.Children do
+  begin
+    if not (Node is TSvgFilterPrimitiveNode) then
+      Continue;
+
+    Inc(PrimitiveCount);
+    if (PrimitiveCount > 1) or not (Node is TSvgFeGaussianBlurNode) then
+      Exit;
+
+    BlurNode := TSvgFeGaussianBlurNode(Node);
+  end;
+
+  if (BlurNode = nil) then
+    Exit;
+
+  // Input must be SourceGraphic (default) and no explicit primitive subregion overrides
+  // (a rotated primitive subregion rectangle would clip at an angle).
+  if (BlurNode.ResolvedIn1.Kind <> fikSourceGraphic) then
+    Exit;
+
+  if ([fppX, fppY, fppWidth, fppHeight] * BlurNode.Specified <> []) then
+    Exit;
+
+  // Blur must be isotropic (or below the minimum blur radius in both axes).
+  Scale := TotalMat.GetScale;
+  if (Scale <= 1e-6) then
+    Exit;
+
+  StdDevX := BlurNode.StdDeviationX;
+  StdDevY := BlurNode.StdDeviationY;
+  RadiusX := StdDevX * GaussianSigmaToRadius * Scale;
+  RadiusY := StdDevY * GaussianSigmaToRadius * Scale;
+
+  if (Abs(StdDevX - StdDevY) >= 1e-4) and not ((RadiusX < Blur32MinRadius) and (RadiusY < Blur32MinRadius)) then
+    Exit;
+
+  // 5. Filter region clipping safety check (W3C SVG 1.1 §15.5):
+  //    Verify that the element's local bounds (including stroke) inflated by the Gaussian blur
+  //    kernel support lie entirely inside UserFilterRegionRect, so the rotated filter region
+  //    never clips the blurred output.
+  EffectiveLocalBounds := NodeBounds;
+  if (ANode is TSvgPathNode) then
+  begin
+    PathNode := TSvgPathNode(ANode);
+    StrokeWidth := PathNode.GetSizePx(PathNode.Stroke.Width, FViewportRect.Width);
+    if (PathNode.Stroke.ResolvedPaintServer = nil) then
+      StrokeColor := GetEffectiveColor(PathNode, PathNode.Stroke.Color, tcStroke)
+    else
+      StrokeColor := TSvgColor.Unset;
+    HasStroke := (StrokeWidth > 0) and ((PathNode.Stroke.ResolvedPaintServer <> nil) or (StrokeColor.IsVisible));
+
+    if HasStroke then
+    begin
+      StrokeWidth := StrokeWidth * 0.5;
+      if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
+        StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
+
+      GR32.InflateRect(EffectiveLocalBounds, StrokeWidth, StrokeWidth);
+    end;
+  end;
+
+  if (RadiusX < Blur32MinRadius) and (RadiusY < Blur32MinRadius) then
+    BlurMarginLocal := 0.0
+  else
+  begin
+    MaxStdDev := Max(StdDevX, StdDevY);
+    BlurMarginLocal := Min(100.0 / Scale, MaxStdDev * GaussianSigmaToRadius);
+  end;
+
+  Result :=
+    (EffectiveLocalBounds.Left - BlurMarginLocal >= UserFilterRegionRect.Left) and
+    (EffectiveLocalBounds.Top - BlurMarginLocal >= UserFilterRegionRect.Top) and
+    (EffectiveLocalBounds.Right + BlurMarginLocal <= UserFilterRegionRect.Right) and
+    (EffectiveLocalBounds.Bottom + BlurMarginLocal <= UserFilterRegionRect.Bottom);
+end;
+
 procedure TSvgRenderer.RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
 var
   FilterContext: TFilterContext;
@@ -3230,6 +3341,8 @@ var
   StrokeWidth, BBoxWidth, BBoxHeight: Single;
   FilterRegionWidth, FilterRegionHeight: Single;
   NodeBounds, UserFilterRegionRect: TFloatRect;
+  OrigNodeBoundsEmpty: Boolean;
+  BlurMarginLocal: Single;
   Pts: array[0..3] of TFloatPoint;
   StrokeColor: TSvgColor;
   HasStroke: boolean;
@@ -3252,9 +3365,48 @@ begin
   FilterContext.OffscreenOffset := FOffscreenOffset;
 
   TotalMat.Matrix := Mult(FTransformation.Matrix, ANode.Transform);
-  IsAxisAligned := TotalMat.IsAxisAligned;
   OneOverS_local := 1.0;
   FilterScaleFactor := 1.0;
+
+  // Calculate local-space object bounds and filter region defined on AFilterNode
+  // (x, y, width, height, filterUnits) upfront so non-axis-aligned similarity transforms
+  // can be checked for the screen-space isotropic feGaussianBlur fast path.
+  //
+  // Fallback for empty or degenerate group bounding boxes;
+  // If GetObjectBoundingBox returns empty/inverted bounds,
+  // we fall back to the target canvas/viewport dimensions,
+  // ensuring offscreen surfaces are allocated properly
+  // rather than disappearing.
+  // See identical logic in TSvgRenderer.RenderNode & TSvgRenderer.RenderGroupNode
+  NodeBounds := ANode.GetObjectBoundingBox(FViewportRect);
+  OrigNodeBoundsEmpty := NodeBounds.IsEmpty;
+  if (OrigNodeBoundsEmpty) then
+    NodeBounds := FViewportRect;
+
+  BBoxWidth := NodeBounds.Right - NodeBounds.Left;
+  BBoxHeight := NodeBounds.Bottom - NodeBounds.Top;
+  // We have already handled these cases above, but whatever
+  if BBoxWidth <= 0 then BBoxWidth := 1.0;
+  if BBoxHeight <= 0 then BBoxHeight := 1.0;
+
+  if AFilterNode.FilterUnits = guObjectBoundingBox then
+  begin
+    // Note: Value returned by ToPixels is always treated as a factor
+    UserFilterRegionRect.Left := NodeBounds.Left + AFilterNode.GetSizePx(AFilterNode.X, 1.0) * BBoxWidth;
+    UserFilterRegionRect.Top := NodeBounds.Top + AFilterNode.GetSizePx(AFilterNode.Y, 1.0) * BBoxHeight;
+    UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, 1.0) * BBoxWidth;
+    UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, 1.0) * BBoxHeight;
+  end else
+  begin
+    UserFilterRegionRect.Left := AFilterNode.GetSizePx(AFilterNode.X, FViewportRect.Width);
+    UserFilterRegionRect.Top := AFilterNode.GetSizePx(AFilterNode.Y, FViewportRect.Height);
+    UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, FViewportRect.Width);
+    UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, FViewportRect.Height);
+  end;
+
+  IsAxisAligned := TotalMat.IsAxisAligned;
+  if (not IsAxisAligned) and (not OrigNodeBoundsEmpty) then
+    IsAxisAligned := CanUseScreenSpaceFilter(AFilterNode, ANode, TotalMat, NodeBounds, UserFilterRegionRect, BlurMarginLocal);
 
   FTransformation.Push;
   try
@@ -3279,7 +3431,6 @@ begin
     if ANode is TSvgPathNode then
     begin
       PathNode := TSvgPathNode(ANode);
-      NodeBounds := PathNode.GetObjectBoundingBox(FViewportRect);
       TransformedPoints := PathNode.GetPathData(FViewportRect, FTransformation, PolyClosed);
 
       if Length(TransformedPoints) > 0 then
@@ -3311,58 +3462,30 @@ begin
     end else
     begin
       // For non-polygon nodes, calculate object bounds in world/screen space
-      NodeBounds := ANode.GetObjectBoundingBox(FViewportRect);
-      Pts[0] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Top));
-      Pts[1] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Top));
-      Pts[2] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Bottom));
-      Pts[3] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Bottom));
-
-      SourceBounds := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
-      for i := 1 to 3 do
+      if (OrigNodeBoundsEmpty) then
+        SourceBounds := FloatRect(0, 0, 0, 0)
+      else
       begin
-        if (Pts[i].X < SourceBounds.Left) then SourceBounds.Left := Pts[i].X;
-        if (Pts[i].X > SourceBounds.Right) then SourceBounds.Right := Pts[i].X;
-        if (Pts[i].Y < SourceBounds.Top) then SourceBounds.Top := Pts[i].Y;
-        if (Pts[i].Y > SourceBounds.Bottom) then SourceBounds.Bottom := Pts[i].Y;
+        Pts[0] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Top));
+        Pts[1] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Top));
+        Pts[2] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Bottom));
+        Pts[3] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Bottom));
+
+        SourceBounds := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
+        for i := 1 to 3 do
+        begin
+          if (Pts[i].X < SourceBounds.Left) then SourceBounds.Left := Pts[i].X;
+          if (Pts[i].X > SourceBounds.Right) then SourceBounds.Right := Pts[i].X;
+          if (Pts[i].Y < SourceBounds.Top) then SourceBounds.Top := Pts[i].Y;
+          if (Pts[i].Y > SourceBounds.Bottom) then SourceBounds.Bottom := Pts[i].Y;
+        end;
       end;
     end;
-
-    // Calculate filter region defined on AFilterNode (x, y, width, height, filterUnits)
-    //
-    // Fallback for empty or degenerate group bounding boxes;
-    // If GetObjectBoundingBox returns empty/inverted bounds,
-    // we fall back to the target canvas/viewport dimensions,
-    // ensuring offscreen surfaces are allocated properly
-    // rather than disappearing.
-    // See identical logic in TSvgRenderer.RenderNode & TSvgRenderer.RenderGroupNode
-    if (NodeBounds.IsEmpty) then
-      NodeBounds := FViewportRect;
-
-    BBoxWidth := NodeBounds.Right - NodeBounds.Left;
-    BBoxHeight := NodeBounds.Bottom - NodeBounds.Top;
-    // We have already handled these cases above, but whatever
-    if BBoxWidth <= 0 then BBoxWidth := 1.0;
-    if BBoxHeight <= 0 then BBoxHeight := 1.0;
 
     FilterContext.NodeBounds := NodeBounds;
     FilterContext.BBoxWidth := BBoxWidth;
     FilterContext.BBoxHeight := BBoxHeight;
     FilterContext.PrimitiveUnits := AFilterNode.PrimitiveUnits;
-
-    if AFilterNode.FilterUnits = guObjectBoundingBox then
-    begin
-      // Note: Value returned by ToPixels is always treated as a factor
-      UserFilterRegionRect.Left := NodeBounds.Left + AFilterNode.GetSizePx(AFilterNode.X, 1.0) * BBoxWidth;
-      UserFilterRegionRect.Top := NodeBounds.Top + AFilterNode.GetSizePx(AFilterNode.Y, 1.0) * BBoxHeight;
-      UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, 1.0) * BBoxWidth;
-      UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, 1.0) * BBoxHeight;
-    end else
-    begin
-      UserFilterRegionRect.Left := AFilterNode.GetSizePx(AFilterNode.X, FViewportRect.Width);
-      UserFilterRegionRect.Top := AFilterNode.GetSizePx(AFilterNode.Y, FViewportRect.Height);
-      UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, FViewportRect.Width);
-      UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, FViewportRect.Height);
-    end;
 
     FilterRegionRect := UserFilterRegionRect;
 

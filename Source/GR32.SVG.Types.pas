@@ -797,6 +797,7 @@ type
     function TransformRect(const r: TFloatRect): TFloatRect;
     function IsIdentity: boolean;
     function IsAxisAligned: boolean;
+    function IsSimilarity(const Epsilon: Single = 1e-3): boolean;
     function Determinant: TFloat;
     function GetScale: Single;
     function GetScaleSqr: Single; // Square scale; Avoids a Sqrt
@@ -3000,6 +3001,36 @@ end;
 function TFloatMatrixHelper.IsIdentity: boolean;
 begin
   Result := IsIdentityMatrix(Matrix);
+end;
+
+function TFloatMatrixHelper.IsSimilarity(const Epsilon: Single): boolean;
+var
+  Col0Sq, Col1Sq, MaxSq, Dot: Single;
+begin
+  // A 2D affine matrix is a similarity transform (uniform scale + rotation/reflection
+  // + translation, with zero shear and zero anisotropic scale) iff its two column
+  // vectors have equal non-zero length and are orthogonal.
+  Col0Sq := Matrix[0, 0] * Matrix[0, 0] + Matrix[0, 1] * Matrix[0, 1];
+  if (Col0Sq <= 1e-6) then
+  begin
+    Result := False;
+    Exit;
+  end;
+
+  Col1Sq := Matrix[1, 0] * Matrix[1, 0] + Matrix[1, 1] * Matrix[1, 1];
+  if (Col0Sq >= Col1Sq) then
+    MaxSq := Col0Sq
+  else
+    MaxSq := Col1Sq;
+
+  if (Abs(Col0Sq - Col1Sq) > Epsilon * MaxSq) then
+  begin
+    Result := False;
+    Exit;
+  end;
+
+  Dot := Matrix[0, 0] * Matrix[1, 0] + Matrix[0, 1] * Matrix[1, 1];
+  Result := (Abs(Dot) <= Epsilon * Col0Sq);
 end;
 
 class operator TFloatMatrixHelper.Multiply(const Left: TFloatMatrix; const Right: TFloatMatrixHelper): TFloatMatrix;
