@@ -982,6 +982,13 @@ type
     FCenter: TFloatPoint;
     FFocalPt: TFloatPoint;
     FVertDist: TFloat;
+    FInvRadiusX: TFloat;
+    FInvRadiusY: TFloat;
+    FFocalNormX: TFloat;
+    FFocalNormY: TFloat;
+    FOneMinusFocalSqr: TFloat;
+    FInvOneMinusFocalSqr: TFloat;
+    FFocalIsCenter: Boolean;
 
     FFocalPointNative: TFloatPoint;
 
@@ -1189,14 +1196,38 @@ procedure FillLineAlpha(var Dst, AlphaValues: PColor32; Count: Integer;
   Color: TColor32; CombineMode: TCombineMode); {$IFDEF USEINLINING}inline;{$ENDIF}
 var
   X: Integer;
+  Alpha: TColor32;
   BlendMemEx: TBlendMemEx;
 begin
+  if (Color = 0) then
+    Exit;
+
   BlendMemEx := BLEND_MEM_EX[CombineMode]^;
-  for X := 0 to Count - 1 do
+  if (Color >= $FF000000) then
   begin
-    BlendMemEx(Color, Dst^, AlphaValues^);
-    Inc(Dst);
-    Inc(AlphaValues);
+    // Fully opaque color
+    for X := 0 to Count - 1 do
+    begin
+      Alpha := AlphaValues^;
+      if (Alpha = 255) then
+        Dst^ := Color
+      else
+      if (Alpha <> 0) then
+        BlendMemEx(Color, Dst^, Alpha);
+      Inc(Dst);
+      Inc(AlphaValues);
+    end;
+  end else
+  begin
+    // Semi-transparent color
+    for X := 0 to Count - 1 do
+    begin
+      Alpha := AlphaValues^;
+      if (Alpha <> 0) then
+        BlendMemEx(Color, Dst^, Alpha);
+      Inc(Dst);
+      Inc(AlphaValues);
+    end;
   end;
 end;
 
@@ -4713,42 +4744,26 @@ procedure TLinearGradientPolygonFiller.FillLineVerticalPad(
   Dst: PColor32; DstX, DstY, Length: Integer; AlphaValues: PColor32;
   CombineMode: TCombineMode);
 var
-  X: Integer;
   Color32: TColor32;
-  BlendMemEx: TBlendMemEx;
 begin
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   Color32 := FGradientLUT.Color32Ptr^[FWrapProc(Round(FGradientLUT.Mask *
     (DstY - FStartPoint.Y) * FIncline), FGradientLUT.Mask)];
 
-  for X := DstX to DstX + Length - 1 do
-  begin
-    BlendMemEx(Color32, Dst^, AlphaValues^);
-    Inc(Dst);
-    Inc(AlphaValues);
-  end;
+  FillLineAlpha(Dst, AlphaValues, Length, Color32, CombineMode);
 end;
 
 procedure TLinearGradientPolygonFiller.FillLineVerticalPadExtreme(
   Dst: PColor32; DstX, DstY, Length: Integer; AlphaValues: PColor32;
   CombineMode: TCombineMode);
 var
-  X: Integer;
   Color32: TColor32;
-  BlendMemEx: TBlendMemEx;
 begin
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   if DstY < FStartPoint.Y then
     Color32 := FGradientLUT.Color32Ptr^[0]
   else
     Color32 := FGradientLUT.Color32Ptr^[FGradientLUT.Mask];
 
-  for X := DstX to DstX + Length - 1 do
-  begin
-    BlendMemEx(Color32, Dst^, AlphaValues^);
-    Inc(Dst);
-    Inc(AlphaValues);
-  end;
+  FillLineAlpha(Dst, AlphaValues, Length, Color32, CombineMode);
 end;
 
 procedure TLinearGradientPolygonFiller.FillLineVerticalWrap(
@@ -4757,106 +4772,195 @@ procedure TLinearGradientPolygonFiller.FillLineVerticalWrap(
 var
   X: Integer;
   Color32: TColor32;
-  BlendMemEx: TBlendMemEx;
 begin
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   X := Round(FGradientLUT.Mask * (DstY - FStartPoint.Y) * FIncline);
   Color32 := FGradientLUT.Color32Ptr^[FWrapProc(X, Integer(FGradientLUT.Mask))];
 
-  for X := DstX to DstX + Length - 1 do
-  begin
-    BlendMemEx(Color32, Dst^, AlphaValues^);
-    Inc(Dst);
-    Inc(AlphaValues);
-  end;
+  FillLineAlpha(Dst, AlphaValues, Length, Color32, CombineMode);
 end;
 
 procedure TLinearGradientPolygonFiller.FillLineHorizontalPadPos(
   Dst: PColor32; DstX, DstY, Length: Integer; AlphaValues: PColor32;
   CombineMode: TCombineMode);
 var
-  X, XPos, Count, Mask: Integer;
+  X, XEnd, LeftEnd, MidEnd, MidCount, Idx, Mask: Integer;
   ColorLUT: PColor32Array;
-  Scale: TFloat;
-  XOffset: array [0..1] of TFloat;
+  Scale, XStartF, XEndF, SpanF: TFloat;
+  FixedPos, FixedStep: Int64;
+  Color32, Alpha: TColor32;
   BlendMemEx: TBlendMemEx;
 begin
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
-  XOffset[0] := FStartPoint.X + (FStartPoint.Y - DstY) * FIncline;
-  XOffset[1] := FEndPoint.X + (FEndPoint.Y - DstY) * FIncline;
-
-  XPos := Round(XOffset[0]);
-  Count := Round(XOffset[1]) - XPos;
+  XStartF := FStartPoint.X + (FStartPoint.Y - DstY) * FIncline;
+  XEndF := FEndPoint.X + (FEndPoint.Y - DstY) * FIncline;
   ColorLUT := FGradientLUT.Color32Ptr;
+  Mask := FGradientLUT.Mask;
+  XEnd := DstX + Length;
 
-  // check if only a solid start color should be drawn.
-  if XPos >= DstX + Length then
+  // Entire span is before start color
+  if (XStartF >= XEnd) then
   begin
     FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[0], CombineMode);
     Exit;
   end;
 
-  Mask := FGradientLUT.Mask;
-
-  // check if only a solid end color should be drawn.
-  if XPos + Count < DstX then
+  // Entire span is past end color
+  if (XEndF <= DstX) then
   begin
     FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
     Exit;
   end;
 
-  Scale := Mask / (XOffset[1] - XOffset[0]);
-  for X := DstX to DstX + Length - 1 do
+  // Left solid span (X <= XStartF)
+  LeftEnd := Ceil(XStartF);
+  if (LeftEnd > DstX) then
   begin
-    BlendMemEx(ColorLUT^[FWrapProc(Round((X - XOffset[0]) * Scale), Mask)], Dst^, AlphaValues^);
+    if (LeftEnd > XEnd) then
+      LeftEnd := XEnd;
 
-    Inc(Dst);
-    Inc(AlphaValues);
+    FillLineAlpha(Dst, AlphaValues, LeftEnd - DstX, ColorLUT^[0], CombineMode);
+
+    if (LeftEnd >= XEnd) then
+      Exit;
+  end else
+    LeftEnd := DstX;
+
+  // Middle gradient span (XStartF < X < XEndF)
+  MidEnd := Ceil(XEndF);
+  if (MidEnd > XEnd) then
+    MidEnd := XEnd;
+  if (MidEnd < LeftEnd) then
+    MidEnd := LeftEnd;
+
+  MidCount := MidEnd - LeftEnd;
+  if (MidCount > 0) then
+  begin
+    BlendMemEx := BLEND_MEM_EX[CombineMode]^;
+    SpanF := XEndF - XStartF;
+    if (SpanF > CFloatTolerance) then
+    begin
+      Scale := Mask / SpanF;
+      FixedStep := Round(Scale * 65536.0);
+      FixedPos := Round(((LeftEnd - XStartF) * Scale + 0.5) * 65536.0);
+      for X := 0 to MidCount - 1 do
+      begin
+        Idx := Integer(FixedPos shr 16);
+        if (Idx < 0) then
+          Idx := 0
+        else
+        if (Idx > Mask) then
+          Idx := Mask;
+
+        Alpha := AlphaValues^;
+        Color32 := ColorLUT^[Idx];
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if (Alpha <> 0) then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        Inc(FixedPos, FixedStep);
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end else
+      FillLineAlpha(Dst, AlphaValues, MidCount, ColorLUT^[Mask], CombineMode);
   end;
+
+  // Right solid span (X >= XEndF)
+  if (MidEnd < XEnd) then
+    FillLineAlpha(Dst, AlphaValues, XEnd - MidEnd, ColorLUT^[Mask], CombineMode);
 end;
 
 procedure TLinearGradientPolygonFiller.FillLineHorizontalPadNeg(
   Dst: PColor32; DstX, DstY, Length: Integer; AlphaValues: PColor32;
   CombineMode: TCombineMode);
 var
-  X, XPos, Count, Mask: Integer;
+  X, XEnd, LeftEnd, MidEnd, MidCount, Idx, Mask: Integer;
   ColorLUT: PColor32Array;
-  Scale: TFloat;
-  XOffset: array [0..1] of TFloat;
+  Scale, XStartF, XEndF, SpanF: TFloat;
+  FixedPos, FixedStep: Int64;
+  Color32, Alpha: TColor32;
   BlendMemEx: TBlendMemEx;
 begin
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
-  XOffset[0] := FEndPoint.X + (FEndPoint.Y - DstY) * FIncline;
-  XOffset[1] := FStartPoint.X + (FStartPoint.Y - DstY) * FIncline;
-
-  XPos := Round(XOffset[0]);
-  Count := Round(XOffset[1]) - XPos;
-
+  XStartF := FEndPoint.X + (FEndPoint.Y - DstY) * FIncline;
+  XEndF := FStartPoint.X + (FStartPoint.Y - DstY) * FIncline;
   Mask := FGradientLUT.Mask;
   ColorLUT := FGradientLUT.Color32Ptr;
+  XEnd := DstX + Length;
 
-  // check if only a solid start color should be drawn.
-  if XPos >= DstX + Length then
+  // Entire span is before end color
+  if (XStartF >= XEnd) then
   begin
     FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
     Exit;
   end;
 
-  // check if only a solid end color should be drawn.
-  if XPos + Count < DstX then
+  // Entire span is past start color
+  if (XEndF <= DstX) then
   begin
     FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[0], CombineMode);
     Exit;
   end;
 
-  Scale := Mask / (XOffset[1] - XOffset[0]);
-  for X := DstX to DstX + Length - 1 do
+  // Left solid span (X <= XStartF)
+  LeftEnd := Ceil(XStartF);
+  if (LeftEnd > DstX) then
   begin
-    BlendMemEx(ColorLUT^[FWrapProc(Round((XOffset[1] - X) * Scale), Mask)], Dst^, AlphaValues^);
+    if (LeftEnd > XEnd) then
+      LeftEnd := XEnd;
 
-    Inc(Dst);
-    Inc(AlphaValues);
+    FillLineAlpha(Dst, AlphaValues, LeftEnd - DstX, ColorLUT^[Mask], CombineMode);
+
+    if (LeftEnd >= XEnd) then
+      Exit;
+  end else
+    LeftEnd := DstX;
+
+  // Middle gradient span (XStartF < X < XEndF)
+  MidEnd := Ceil(XEndF);
+  if (MidEnd > XEnd) then
+    MidEnd := XEnd;
+  if (MidEnd < LeftEnd) then
+    MidEnd := LeftEnd;
+
+  MidCount := MidEnd - LeftEnd;
+  if (MidCount > 0) then
+  begin
+    BlendMemEx := BLEND_MEM_EX[CombineMode]^;
+    SpanF := XEndF - XStartF;
+    if (SpanF > CFloatTolerance) then
+    begin
+      Scale := Mask / SpanF;
+      FixedStep := Round(Scale * 65536.0);
+      FixedPos := Round(((XEndF - LeftEnd) * Scale + 0.5) * 65536.0);
+      for X := 0 to MidCount - 1 do
+      begin
+        Idx := Integer(FixedPos shr 16);
+        if (Idx < 0) then
+          Idx := 0
+        else
+        if (Idx > Mask) then
+          Idx := Mask;
+
+        Alpha := AlphaValues^;
+        Color32 := ColorLUT^[Idx];
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if (Alpha <> 0) then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        Dec(FixedPos, FixedStep);
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end else
+      FillLineAlpha(Dst, AlphaValues, MidCount, ColorLUT^[0], CombineMode);
   end;
+
+  // Right solid span (X >= XEndF)
+  if (MidEnd < XEnd) then
+    FillLineAlpha(Dst, AlphaValues, XEnd - MidEnd, ColorLUT^[0], CombineMode);
 end;
 
 procedure TLinearGradientPolygonFiller.FillLineHorizontalWrapPos(
@@ -5315,8 +5419,7 @@ end;
 
 procedure TSVGRadialGradientPolygonFiller.InitMembers;
 var
-  X, Y: TFloat;
-  Temp: TFloat;
+  FocalDistSqr, Scale: TFloat;
 begin
   FRadius.X := (FEllipseBounds.Right - FEllipseBounds.Left) * 0.5;
   FRadius.Y := (FEllipseBounds.Bottom - FEllipseBounds.Top) * 0.5;
@@ -5329,38 +5432,40 @@ begin
   FFocalPt.X := FFocalPointNative.X - FCenter.X;
   FFocalPt.Y := FFocalPointNative.Y - FCenter.Y;
 
-  // make sure the focal point stays within the bounding ellipse ...
-  if Abs(FFocalPt.X) < CFloatTolerance then
+  if (FRadius.X <= 0) or (FRadius.Y <= 0) then
   begin
-    X := 0;
-    if FFocalPt.Y < 0 then
-      Y := -1
-    else
-      Y := 1;
-  end
-  else
-  begin
-    Temp := FRadius.X * FFocalPt.Y / (FRadius.Y * FFocalPt.X);
-    X := 1 / FastSqrtBab1(1 + Sqr(Temp));
-    Y := Temp * X;
-  end;
-  if FFocalPt.X < 0 then
-  begin
-    X := -X;
-    Y := -Y;
-  end;
-  X := X * FRadius.X;
-  Y := Y * FRadius.Y;
-  if (Y * Y + X * X) < (Sqr(FFocalPt.X) + Sqr(FFocalPt.Y)) then
-  begin
-    FFocalPt.X := 0.999 * X;
-    FFocalPt.Y := 0.999 * Y;
+    FInvRadiusX := 0;
+    FInvRadiusY := 0;
+    FFocalNormX := 0;
+    FFocalNormY := 0;
+    FOneMinusFocalSqr := 1.0;
+    FInvOneMinusFocalSqr := 1.0;
+    FFocalIsCenter := True;
+    FVertDist := 0;
+    Exit;
   end;
 
-  // Because the slope of vertical lines is infinite, we need to find where a
-  // vertical line through the FocalPoint intersects with the Ellipse, and
-  // store the distances from the focal point to these 2 intersections points
-  FVertDist := FRadius.Y * FastSqrtBab1(1.0 - Sqr(FFocalPt.X) / Sqr(FRadius.X));
+  FInvRadiusX := 1.0 / FRadius.X;
+  FInvRadiusY := 1.0 / FRadius.Y;
+
+  // Normalize focal point into unit-circle space and clamp inside the circle
+  FFocalNormX := FFocalPt.X * FInvRadiusX;
+  FFocalNormY := FFocalPt.Y * FInvRadiusY;
+  FocalDistSqr := FFocalNormX * FFocalNormX + FFocalNormY * FFocalNormY;
+  if FocalDistSqr > 0.998001 then // Sqr(0.999)
+  begin
+    Scale := 0.999 / Sqrt(FocalDistSqr);
+    FFocalNormX := FFocalNormX * Scale;
+    FFocalNormY := FFocalNormY * Scale;
+    FFocalPt.X := FFocalNormX * FRadius.X;
+    FFocalPt.Y := FFocalNormY * FRadius.Y;
+    FocalDistSqr := 0.998001;
+  end;
+
+  FFocalIsCenter := (FocalDistSqr < CFloatTolerance * CFloatTolerance);
+  FOneMinusFocalSqr := 1.0 - FocalDistSqr;
+  FInvOneMinusFocalSqr := 1.0 / FOneMinusFocalSqr;
+  FVertDist := FRadius.Y * Sqrt(Max(0.0, 1.0 - FFocalNormX * FFocalNormX));
 end;
 
 procedure TSVGRadialGradientPolygonFiller.BeginRendering;
@@ -5392,23 +5497,20 @@ procedure TSVGRadialGradientPolygonFiller.FillLineEllipse(Dst: PColor32;
   DstX, DstY, Length: Integer; AlphaValues: PColor32;
   CombineMode: TCombineMode);
 var
-  X, Mask, Index, UnclippedIndex: Integer;
+  X, Mask, Index: Integer;
   ColorLUT: PColor32Array;
-  Rad, Rad2, X2, Y2: TFloat;
-  m, b, Qa, Qb, Qc, Qz, XSqr, YSqr: Double;
-  RelPos: TFloatPoint;
-  Color32: TColor32;
+  du, dv, dv2, duStep, DistSqr, A, B, K, MaskF, MaskInvK, fv_dv, t: Double;
+  Color32, Alpha: TColor32;
   BlendMemEx: TBlendMemEx;
   WrapProc: TWrapProc;
 begin
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
-  if (FRadius.X = 0) or (FRadius.Y = 0) then
+  if (FRadius.X <= 0) or (FRadius.Y <= 0) then
     Exit;
 
+  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   ColorLUT := FGradientLUT.Color32Ptr;
   Mask := Integer(FGradientLUT.Mask);
-
-  RelPos.Y := DstY - FCenter.Y - FFocalPt.Y;
+  MaskF := Mask;
 
   case FWrapMode of
     wmClamp: WrapProc := nil;
@@ -5421,117 +5523,136 @@ begin
     WrapProc := nil;
   end;
 
-  // check if out of bounds (vertically)
+  // Check if out of bounds vertically (clamped mode only)
   if (FWrapMode = wmClamp) and ((DstY < FOffset.Y) or (DstY >= (FRadius.Y * 2) + 1 + FOffset.Y)) then
   begin
     FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
     Exit;
   end;
 
-{$if defined(SQR_SLOW)}
-  XSqr := (FRadius.X * FRadius.X);
-  YSqr := (FRadius.Y * FRadius.Y);
-{$else}
-  XSqr := Sqr(FRadius.X);
-  YSqr := Sqr(FRadius.Y);
-{$ifend}
+  duStep := FInvRadiusX;
 
-  for X := DstX to DstX + Length - 1 do
+  if FFocalIsCenter then
   begin
-    // check if out of bounds (horizontally)
-    if (FWrapMode = wmClamp) and ((X < FOffset.X) or (X >= (FRadius.X * 2) + 1 + FOffset.X)) then
-      Color32 := ColorLUT^[Mask]
-    else
+    // Fast path: focal point coincides with ellipse center
+    dv := (DstY - FCenter.Y) * FInvRadiusY;
+    dv2 := dv * dv;
+    du := (DstX - FCenter.X) * FInvRadiusX;
+
+    if (FWrapMode = wmClamp) or (not Assigned(WrapProc)) then
     begin
-
-      RelPos.X := X - FCenter.X - FFocalPt.X;
-
-      if Abs(RelPos.X) < CFloatTolerance then // ie on the vertical line
+      if dv2 >= 1.0 then
       begin
-        Rad := Abs(RelPos.Y);
-        if RelPos.Y < 0 then
-          Rad2 := Abs(-FVertDist - FFocalPt.Y)
-        else
-          Rad2 := Abs(FVertDist - FFocalPt.Y);
+        FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
+        Exit;
+      end;
 
-        if Rad2 = 0 then
-          Index := 0
-        else
-        if (FWrapMode = wmClamp) and (Rad >= Rad2) then
-          Index := Mask
+      for X := 0 to Length - 1 do
+      begin
+        DistSqr := du * du + dv2;
+        if DistSqr >= 1.0 then
+          Color32 := ColorLUT^[Mask]
         else
         begin
-          UnclippedIndex := Round(Mask * Rad / Rad2);
-          if Assigned(WrapProc) then
-            Index := WrapProc(UnclippedIndex, Mask)
-          else
-            Index := Min(UnclippedIndex, Mask);
+          Index := Trunc(MaskF * Sqrt(DistSqr) + 0.5);
+          if Index > Mask then
+            Index := Mask;
+          Color32 := ColorLUT^[Index];
         end;
 
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end else
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        DistSqr := du * du + dv2;
+        Index := WrapProc(Round(MaskF * Sqrt(DistSqr)), Mask);
         Color32 := ColorLUT^[Index];
 
-      end else
-      begin
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
 
-        m := RelPos.Y / RelPos.X;
-        b := FFocalPt.Y - m * FFocalPt.X;
-
-        // apply quadratic equation ...
-        Qa := 2 * (YSqr + XSqr * m * m);
-        Qb := XSqr * 2 * m * b;
-        Qc := XSqr * (b * b - YSqr);
-        Qz := Qb * Qb - 2 * Qa * Qc;
-
-        if Qz >= 0 then
-        begin
-          Qz := FastSqrtBab2(Qz);
-          Qa := 1 / Qa;
-          X2 := (-Qb + Qz) * Qa;
-          if (FFocalPt.X > X2) = (RelPos.X > 0) then
-            X2 := -(Qb + Qz) * Qa;
-          Y2 := m * X2 + b;
-{$if defined(SQR_SLOW)}
-          Rad := RelPos.X * RelPos.X + RelPos.Y * RelPos.Y;
-          X2 := X2 - FFocalPt.X;
-          Y2 := Y2 - FFocalPt.Y;
-          Rad2 := X2*X2 + Y2*Y2;
-{$else}
-          Rad := Sqr(RelPos.X) + Sqr(RelPos.Y);
-          Rad2 := Sqr(X2 - FFocalPt.X) + Sqr(Y2 - FFocalPt.Y);
-{$ifend}
-
-          if Rad2 = 0 then
-            Index := 0
-          else
-          if (FWrapMode = wmClamp) and (Rad >= Rad2) then
-            Index := Mask
-          else
-          begin
-            UnclippedIndex := FastRound(Mask * FastSqrtBab1(Rad / Rad2));
-            if Assigned(WrapProc) then
-              Index := WrapProc(UnclippedIndex, Mask)
-            else
-              Index := Min(UnclippedIndex, Mask);
-          end;
-
-          Color32 := ColorLUT^[Index];
-
-        end else
-        begin
-
-          if (FWrapMode = wmClamp) or not Assigned(WrapProc) then
-            Color32 := ColorLUT^[Mask]
-          else
-            Color32 := ColorLUT^[WrapProc(Mask, Mask)];
-
-        end;
+        du := du + duStep;
+        Inc(Dst);
+        Inc(AlphaValues);
       end;
     end;
+  end else
+  begin
+    // General focal-point path in unit-circle space:
+    // Ray from F = (fx, fy) through P = (u, v) intersects unit circle at distance 1/t where
+    //   D = P - F, A = |D|^2, B = F.D, K = 1 - |F|^2 > 0
+    //   t = (B + Sqrt(B^2 + A*K)) / K
+    dv := (DstY - FCenter.Y) * FInvRadiusY - FFocalNormY;
+    dv2 := dv * dv;
+    fv_dv := FFocalNormY * dv;
+    du := (DstX - FCenter.X) * FInvRadiusX - FFocalNormX;
+    K := FOneMinusFocalSqr;
+    MaskInvK := MaskF * FInvOneMinusFocalSqr;
 
-    BlendMemEx(Color32, Dst^, AlphaValues^);
+    if (FWrapMode = wmClamp) or (not Assigned(WrapProc)) then
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        A := du * du + dv2;
+        B := FFocalNormX * du + fv_dv;
+        t := (B + Sqrt(B * B + A * K)) * MaskInvK;
+        if t >= MaskF then
+          Index := Mask
+        else
+        if t <= 0 then
+          Index := 0
+        else
+          Index := Trunc(t + 0.5);
 
-    Inc(Dst);
-    Inc(AlphaValues);
+        Color32 := ColorLUT^[Index];
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end else
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        A := du * du + dv2;
+        B := FFocalNormX * du + fv_dv;
+        t := (B + Sqrt(B * B + A * K)) * MaskInvK;
+        Index := WrapProc(Round(t), Mask);
+
+        Color32 := ColorLUT^[Index];
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end;
   end;
 end;
 
