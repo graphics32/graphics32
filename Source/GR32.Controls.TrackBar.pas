@@ -1461,6 +1461,12 @@ type
 
 {$ifndef FPC}
     procedure ScaleForPPI(NewPPI: Integer); override;
+// TControl.ScaleValue and TControl.ClientToScreen(TRect)
+// were introduced in Delphi 10.4
+{$if (CompilerVersion < 34.0)}
+    function ScaleValue(Value: integer): integer;
+    function ClientToScreen(const ARect: TRect): TRect; overload;
+{$ifend}
 {$else}
     function ScaleValue(Value: integer): integer;
     procedure ShouldAutoAdjust(var AWidth, AHeight: Boolean); override;
@@ -4626,6 +4632,21 @@ begin
 
   DoChangeScale(NewPPI, CurrentPPI);
 end;
+
+// TControl.ScaleValue and TControl.ClientToScreen(TRect)
+// were introduced in Delphi 10.4
+{$if (CompilerVersion < 34.0)}
+function TCustomTrackBar32.ScaleValue(Value: integer): integer;
+begin
+  Result := MulDiv(Value, FCurrentPPI, USER_DEFAULT_SCREEN_DPI);
+end;
+
+function TCustomTrackBar32.ClientToScreen(const ARect: TRect): TRect;
+begin
+  Result.TopLeft := ClientToScreen(ARect.TopLeft);
+  Result.BottomRight := ClientToScreen(ARect.BottomRight);
+end;
+{$ifend}
 {$else}
 function TCustomTrackBar32.ScaleValue(Value: integer): integer;
 begin

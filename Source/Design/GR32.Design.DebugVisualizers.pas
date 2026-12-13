@@ -85,7 +85,7 @@ type
     procedure ThreadNotify(Reason: TOTANotifyReason);
     procedure EvaluateComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
       ResultAddress, ResultSize: Cardinal; ReturnCode: Integer); overload;
-{$if (CompilerVersion = 32.0)}
+{$if (CompilerVersion <= 33.0)}
     procedure EvaluteComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
       ResultAddress, ResultSize: Cardinal; ReturnCode: Integer); // Nice going Embarcadero!
 {$ifend}
@@ -385,7 +385,7 @@ begin
     LongWord(ResultSize), ReturnCode);
 end;
 
-{$if (CompilerVersion = 32.0)}
+{$if (CompilerVersion <= 33.0)}
 procedure TGraphics32DebuggerVisualizer.EvaluteComplete(const ExprStr, ResultStr: string; CanModify: Boolean;
   ResultAddress, ResultSize: Cardinal; ReturnCode: Integer);
 begin
