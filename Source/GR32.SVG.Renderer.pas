@@ -1337,7 +1337,7 @@ begin
   Candidate := nil;
   CandidateSize := 0;
   CandidateIdx := -1;
-  TargetSize := AWidth * AHeight * SizeOf(TElement);
+  TargetSize := Int64(AWidth) * Int64(AHeight) * SizeOf(TElement);
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
   while (LowIdx <= HighIdx) do
@@ -1460,8 +1460,10 @@ end;
 procedure TMapPool<T, TElement>.Release(Map: T);
 {$if defined(SVG32_CACHE_BITMAPS)}
 var
-  LowIdx, HighIdx, MidIdx: Integer;
-  TargetByteCount, MidByteCount: Int64;
+  LowIdx, HighIdx, Index: Integer;
+  TargetByteCount, TestByteCount: Int64;
+  OversizeByteCount: Int64;
+  Count: integer;
   PoolEntry: TPoolEntry;
 {$ifend}
 begin
@@ -1475,30 +1477,71 @@ begin
   // Is there room in the pool?
   if (FMaxSize > 0) and (FPoolSize + TargetByteCount > FMaxSize) then
   begin
+    // No room. Can we make some?
+
+    if (FPool.Count = 0) then
+    begin
+      // Map is simply too big for the pool
+      Map.Free;
+      exit;
+    end;
+
+    // How much room do we need to free?
+    OversizeByteCount := FPoolSize + TargetByteCount - FMaxSize;
+
     // Can we make room by deleting the largest item in the pool?
     // We only do this if the largest item is at least twice as big
     // as the one we want to add. This gives priority to smaller
     // items and avoids large items trashing the pool.
-    if (FPool.Count = 0) or (FPoolSize + TargetByteCount - FPool.Last.Size > FMaxSize) then
+    if (FPool.Last.Size >= OversizeByteCount) then
+      PurgeFromPool(FPool.Count-1)
+    else
+    // Can we make room by deleting some smaller items instead?
+    if (FPool.Count > 1) then
     begin
+      Count := 0;
+      TestByteCount := OversizeByteCount;
+      // Delete up to half of the pool
+      while (TestByteCount > 0) and (Count <= FPool.Count div 2) do
+      begin
+        Dec(TestByteCount, FPool.List[Count].Size);
+        Inc(Count);
+      end;
+
+      if (TestByteCount <= 0) then
+      begin
+        while (Count > 0) do
+        begin
+          PurgeFromPool(0);
+          Dec(Count);
+        end;
+      end else
+      begin
+        Map.Free;
+        exit;
+      end;
+    end else
+    begin
+      // Corner case: Pool contains a single large bitmap and we are
+      // releasing another large bitmap; No good choice - just give up.
       Map.Free;
       exit;
-    end else
-      PurgeFromPool(FPool.Count-1);
+    end;
+
     // Fall though to insert in pool
   end;
 
   // Insert ordered by ByteCount
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
-  while LowIdx <= HighIdx do
+  while (LowIdx <= HighIdx) do
   begin
-    MidIdx := (LowIdx + HighIdx) div 2;
-    MidByteCount := FPool.List[MidIdx].Size;
-    if (TargetByteCount < MidByteCount) then
-      HighIdx := MidIdx - 1
+    Index := (LowIdx + HighIdx) div 2;
+    TestByteCount := FPool.List[Index].Size;
+    if (TargetByteCount < TestByteCount) then
+      HighIdx := Index - 1
     else
-      LowIdx := MidIdx + 1;
+      LowIdx := Index + 1;
   end;
 
   PoolEntry.Element := Map;
