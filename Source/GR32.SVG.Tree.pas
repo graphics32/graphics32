@@ -726,16 +726,25 @@ type
   TSvgGradientNode = class abstract(TSvgPaintServerNode)
   private type
     TSvgGradientProperties = set of (gpSpreadMethod, gpGradientUnits, gpGradientTransform);
+
+    TCachedLUT = record
+      LUT: TObject;
+      Opacity: Single;
+      CurrentColor: TColor32;
+      StopCount: Integer;
+    end;
   private
     FSpecified: TSvgGradientProperties;
     FStops: TList<TSvgGradientStop>;
     FSpreadMethod: TSvgSpreadMethod;
     FGradientUnits: TSvgGradientUnits;
     FHref: UTF8String;
+    FCachedLUT: TCachedLUT;
   protected
     function GetIsRenderable: Boolean; override;
     function DumpNode(Indent: Integer = 0): string; override;
     function DumpChildren(Indent: Integer = 0): string; override;
+  public var
   public
     constructor Create(AParent: TSvgNode = nil); override;
     destructor Destroy; override;
@@ -747,6 +756,9 @@ type
     function CanFill: boolean; virtual;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
     function ShouldApply(const AObjectBounds: TFloatRect): boolean; override;
+
+    function GetCachedLUT(AStopCount: integer; AOpacity: Single; ACurrentColor: TColor32; var LUT: TObject): boolean;
+    procedure SetCachedLUT(AStopCount: integer; AOpacity: Single; ACurrentColor: TColor32; LUT: TObject);
 
     property Stops: TList<TSvgGradientStop> read FStops;
     property SpreadMethod: TSvgSpreadMethod read FSpreadMethod write FSpreadMethod;
@@ -5290,6 +5302,7 @@ end;
 
 destructor TSvgGradientNode.Destroy;
 begin
+  FCachedLUT.LUT.Free;
   FStops.Free;
   inherited Destroy;
 end;
@@ -5442,6 +5455,22 @@ begin
     Result := False
   else
     Result := inherited;
+end;
+
+function TSvgGradientNode.GetCachedLUT(AStopCount: integer; AOpacity: Single; ACurrentColor: TColor32; var LUT: TObject): boolean;
+begin
+  LUT := FCachedLUT.LUT;
+  Result := (FCachedLUT.LUT <> nil) and (FCachedLUT.StopCount = AStopCount) and (FCachedLUT.Opacity = AOpacity) and (FCachedLUT.CurrentColor = ACurrentColor);
+end;
+
+procedure TSvgGradientNode.SetCachedLUT(AStopCount: integer; AOpacity: Single; ACurrentColor: TColor32; LUT: TObject);
+begin
+  if (FCachedLUT.LUT <> LUT) then
+    FCachedLUT.LUT.Free;
+  FCachedLUT.LUT := LUT;
+  FCachedLUT.StopCount := AStopCount;
+  FCachedLUT.Opacity := AOpacity;
+  FCachedLUT.CurrentColor := ACurrentColor;
 end;
 
 

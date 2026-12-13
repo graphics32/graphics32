@@ -38,6 +38,7 @@ uses
   SysUtils, Classes, Math, Types,
   GR32,
   GR32_Polygons,
+  GR32_ColorGradients,
   GR32.SVG.Types,
   GR32.SVG.Tree,
   GR32.SVG.Renderer;
@@ -88,6 +89,7 @@ type
     WrapMode: array[TSvgSpreadMethod] of TWrapMode = (wmClamp, wmReflect, wmRepeat);
   protected
     class function DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller; virtual; abstract;
+    class function GetCachedLUT(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; AOpacity: Single): TColor32LookupTable;
     class function ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AStop: TSvgGradientStop; AOpacity: Single): TColor32; overload;
     class function ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AColor: TSvgColor; AOpacity: Single): TColor32; overload;
   public
@@ -164,8 +166,7 @@ uses
   GR32_Math,
   GR32_Transforms,
   GR32_Resamplers,
-  GR32_VectorUtils,
-  GR32_ColorGradients;
+  GR32_VectorUtils;
 
 //------------------------------------------------------------------------------
 //
@@ -194,6 +195,42 @@ begin
     Exit;
 
   Result := DoCreateFiller(ARenderer, TSvgGradientNode(ANode), ABounds, AOpacity);
+end;
+
+class function TPaintServerRendererGradient.GetCachedLUT(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; AOpacity: Single): TColor32LookupTable;
+var
+  EffectiveCurrentColor: TColor32;
+  Gradient: TColor32Gradient;
+  i: Integer;
+  Stop: TSvgGradientStop;
+  StopColor: TColor32;
+begin
+  if ARenderer.CurrentColor.IsSet then
+    EffectiveCurrentColor := ARenderer.CurrentColor.ToColor32
+  else
+    EffectiveCurrentColor := AGradNode.Color.ToColor32;
+
+  if AGradNode.GetCachedLUT(AGradNode.Stops.Count, AOpacity, EffectiveCurrentColor, TObject(Result)) then
+    Exit;
+
+  // No LUT or cache key mismatch
+  if (Result = nil) then
+    Result := TColor32LookupTable.Create;
+
+  Gradient := TColor32Gradient.Create;
+  try
+    for i := 0 to AGradNode.Stops.Count - 1 do
+    begin
+      Stop := AGradNode.Stops[i];
+      StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
+      Gradient.AddColorStop(Stop.Offset, StopColor);
+    end;
+    Gradient.FillColorLookUpTable(Result);
+  finally
+    Gradient.Free;
+  end;
+
+  AGradNode.SetCachedLUT(AGradNode.Stops.Count, AOpacity, EffectiveCurrentColor, Result);
 end;
 
 class function TPaintServerRendererGradient.ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AStop: TSvgGradientStop; AOpacity: Single): TColor32;
@@ -242,14 +279,12 @@ end;
 
 class function TPaintServerRendererLinearGradient.DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller;
 var
-  i: Integer;
-  Stop: TSvgGradientStop;
-  StopColor: TColor32;
   BoundsWidth, BoundsHeight: Single;
   LinearNode: TSvgLinearGradientNode;
   LinearFiller: TLinearGradientPolygonFiller;
   Transform, TotalTransform, BboxMat: TFloatMatrixHelper;
   PointStart, PointEnd: TFloatPoint;
+  LUT: TColor32LookupTable;
 begin
   BoundsWidth := ABounds.Width;
   BoundsHeight := ABounds.Height;
@@ -289,20 +324,12 @@ begin
     PointEnd := TotalTransform.TransformPoint(PointEnd);
   end;
 
-  LinearFiller := TLinearGradientPolygonFiller.Create;
+  LUT := GetCachedLUT(ARenderer, AGradNode, AOpacity);
+  LinearFiller := TLinearGradientPolygonFiller.Create(LUT);
   try
     LinearFiller.StartPoint := PointStart;
     LinearFiller.EndPoint := PointEnd;
     LinearFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
-
-    LinearFiller.Gradient.ClearColorStops;
-    for i := 0 to AGradNode.Stops.Count - 1 do
-    begin
-      Stop := AGradNode.Stops[i];
-      StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
-      LinearFiller.Gradient.AddColorStop(Stop.Offset, StopColor);
-    end;
-
   except
     LinearFiller.Free;
     raise;
@@ -319,15 +346,13 @@ end;
 //------------------------------------------------------------------------------
 class function TPaintServerRendererRadialGradient.DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller;
 var
-  i: Integer;
-  Stop: TSvgGradientStop;
-  StopColor: TColor32;
   BoundsWidth, BoundsHeight: Single;
   RadialNode: TSvgRadialGradientNode;
   cx, cy, r, fx, fy, rx, ry, ScaleX, ScaleY: Single;
   RadialFiller: TSVGRadialGradientPolygonFiller;
   Transform, TotalTransform, BboxMat: TFloatMatrixHelper;
   PointC, PointF: TFloatPoint;
+  LUT: TColor32LookupTable;
 begin
   BoundsWidth := ABounds.Width;
   BoundsHeight := ABounds.Height;
@@ -382,19 +407,12 @@ begin
       ry := ry * ScaleY;
   end;
 
-  RadialFiller := TSVGRadialGradientPolygonFiller.Create;
+  LUT := GetCachedLUT(ARenderer, AGradNode, AOpacity);
+  RadialFiller := TSVGRadialGradientPolygonFiller.Create(LUT);
   try
     RadialFiller.EllipseBounds := FloatRect(PointC.X - rx, PointC.Y - ry, PointC.X + rx, PointC.Y + ry);
     RadialFiller.FocalPoint := PointF;
     RadialFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
-
-    RadialFiller.Gradient.ClearColorStops;
-    for i := 0 to AGradNode.Stops.Count - 1 do
-    begin
-      Stop := AGradNode.Stops[i];
-      StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
-      RadialFiller.Gradient.AddColorStop(Stop.Offset, StopColor);
-    end;
   except
     RadialFiller.Free;
     raise;
