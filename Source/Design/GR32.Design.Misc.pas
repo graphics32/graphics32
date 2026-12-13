@@ -837,7 +837,9 @@ type
     class procedure Finalize; static;
   end;
 
-{$if (CompilerVersion = 32.0)}
+// IOTASplashScreenServices270 is not declared in the
+// ToolsAPI of Delphi 10.2, 10.3 and 10.4
+{$if not declared(IOTASplashScreenServices270)}
 type
   IOTASplashScreenServices270 = IOTASplashScreenServices;
 {$ifend}
