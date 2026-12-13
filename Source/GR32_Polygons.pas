@@ -2939,17 +2939,14 @@ end;
 // CombineLineLCD
 //------------------------------------------------------------------------------
 procedure CombineLineLCD(Weights: PRGBTripleArray; Dst: PColor32Array; Color: TColor32; Count: Integer);
+{$IFDEF TEST_BLENDMEMRGB128SSE4}
 var
   I: Integer;
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
   Weights64: UInt64;
-{$ENDIF}
 begin
   I := 0;
   while Count <> 0 do
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
     if (Count shr 1) = 0 then
-{$ENDIF}
     begin
       if PColor32(@Weights[I])^ = $FFFFFFFF then
         Dst[I] := Color
@@ -2958,7 +2955,6 @@ begin
       Dec(Count);
       Inc(I);
     end
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
     else
     begin
       Weights64 := (UInt64(PColor32(@Weights[I + 1])^) shl 32) or
@@ -2972,9 +2968,13 @@ begin
         BlendMemRGB128(Color, Dst[I], Weights64);
       Dec(Count, 2);
       Inc(I, 2);
-    end
-{$ENDIF};
+    end;
 end;
+{$ELSE}
+begin
+  BlendLineRGB(Weights, PColor32(Dst), Color, Count);
+end;
+{$ENDIF}
 
 
 //------------------------------------------------------------------------------

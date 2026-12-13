@@ -132,6 +132,7 @@ type
 {$ENDIF}
   TBlendLine   = procedure(Src, Dst: PColor32; Count: Integer);
   TBlendLineEx = procedure(Src, Dst: PColor32; Count: Integer; M: Cardinal);
+  TBlendLineRGB = procedure(Weights: Pointer; Dst: PColor32; Color: TColor32; Count: Integer);
   TBlendLine1  = TBlendMems deprecated 'Use TBlendMems';
 //------------------------------------------------------------------------------
 // Combine
@@ -175,6 +176,7 @@ var
 
   BlendLine: TBlendLine;
   BlendLineEx: TBlendLineEx;
+  BlendLineRGB: TBlendLineRGB;
 
 //------------------------------------------------------------------------------
 // Merge
@@ -337,6 +339,7 @@ const
 {$IFDEF TEST_BLENDMEMRGB128SSE4}
   FID_BLENDMEMRGB128    = 37;
 {$ENDIF}
+  FID_BLENDLINERGB      = 38;
 
 
 //------------------------------------------------------------------------------
@@ -391,6 +394,26 @@ var
   /// </summary>
   {$ENDREGION}
   MulDiv255Table: TLUT88;
+
+  //
+  // MergeInvWeightTable contains the inverse weight of the merge operation,
+  // scaled to 256 and calculated from the exact (unrounded) result alpha:
+  //
+  //   Ra = Fa + Ba * (255 - Fa) / 255
+  //   MergeInvWeightTable[Fa, Ba] = 256 - Round(Fa * 256 / Ra)
+  //
+  // It is used to merge the color channels with a single rounding:
+  //
+  //   ResultColor = (F * (256 - InvW) + B * InvW + 128) shr 8
+  //
+  // The entries for Fa = 0 are not used.
+  //
+  {$REGION 'Documentation'}
+  /// <summary>
+  /// MergeInvWeightTable[Fa, Ba] = 256 - Round(Fa * 256 / (Fa + Ba * (255 - Fa) / 255))
+  /// </summary>
+  {$ENDREGION}
+  MergeInvWeightTable: TLUT88;
 
 
 // RcTable and DivTable are the old names of the above two tables.
@@ -516,6 +539,7 @@ end;
 procedure MakeMergeTables;
 var
   i, j: Integer;
+  Ra: Double;
 begin
   for j := 0 to 255 do
   begin
@@ -535,6 +559,15 @@ begin
         DivMul255Table[i, j] := 255;
     end;
   end;
+
+  // MergeInvWeightTable[Fa, Ba]
+  FillChar(MergeInvWeightTable[0], SizeOf(TLUT8), 255);
+  for i := 1 to 255 do
+    for j := 0 to 255 do
+    begin
+      Ra := 255 - (255 - i) * (255 - j) / 255.0;
+      MergeInvWeightTable[i, j] := 256 - Round(i * 256 / Ra);
+    end;
 end;
 
 
@@ -601,6 +634,7 @@ begin
 {$IFDEF TEST_BLENDMEMRGB128SSE4}
   BlendRegistry.RegisterBinding(FID_BLENDMEMRGB128,     @@BlendMemRGB128, 'BlendMemRGB128');
 {$ENDIF}
+  BlendRegistry.RegisterBinding(FID_BLENDLINERGB,       @@BlendLineRGB, 'BlendLineRGB');
 
   BlendRegistry.RegisterBinding(FID_MERGEREG,           @@MergeReg,     'MergeReg');
   BlendRegistry.RegisterBinding(FID_MERGEMEM,           @@MergeMem,     'MergeMem');

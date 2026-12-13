@@ -441,7 +441,6 @@ asm
         INC     R8D             // 255:256 range bias
         SHR     EAX,24          // EAX  <-  00 00 00 Fa
         IMUL    R8D,EAX         // R8D <-  00 00  W **
-        ADD     R8D,bias
         SHR     R8D,8           // R8D <-  00 00 00  W
         JZ      @1              // W = 0 ?  => write nothing
 
@@ -477,7 +476,8 @@ asm
         OR      EAX,R9D         // EAX  <-  00 Qr Qg Qb
 
   // Z = P + Q (assuming no overflow at each byte)
-        ADD     ECX,EAX         // ECX  <-  00 Zr Zg Zb
+        ADD     ECX,EAX         // ECX  <-  Za Zr Zg Zb
+        OR      ECX,$FF000000   // ECX  <-  FF Zr Zg Zb
 
         MOV     [RDX],ECX
 
@@ -1099,9 +1099,7 @@ begin
   BlendRegistry[@@BlendReg].Add(        @BlendReg_ASM,          [isAssembler]).Name := 'BlendReg_ASM';
   BlendRegistry[@@BlendMems].Add(       @BlendMems_ASM,         [isAssembler]).Name := 'BlendMems_ASM';
   BlendRegistry[@@BlendRegEx].Add(      @BlendRegEx_ASM,        [isAssembler]).Name := 'BlendRegEx_ASM';
-{$IFDEF TARGET_X86}
-  BlendRegistry[@@BlendMemEx].Add(      @BlendMemEx_ASM,        [isAssembler]).Name := 'BlendMemEx_ASM'; // Implemented on x64 but broken
-{$ENDIF}
+  BlendRegistry[@@BlendMemEx].Add(      @BlendMemEx_ASM,        [isAssembler]).Name := 'BlendMemEx_ASM';
   BlendRegistry[@@BlendLine].Add(       @BlendLine_ASM,         [isAssembler]).Name := 'BlendLine_ASM'; // TODO : Almost slower than Pascal version!
 end;
 {$ENDIF}

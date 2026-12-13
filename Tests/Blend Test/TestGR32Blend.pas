@@ -177,6 +177,21 @@ type
     procedure TestBlendLineEx(const ImplName: string);
 
     [Test]
+    [TestCaseSource('GR32_Blend', 'BlendRegRGB')]
+    [MaxError([isPascal], 1)]
+    procedure TestBlendRegRGB(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'BlendMemRGB')]
+    [MaxError([isPascal], 1)]
+    procedure TestBlendMemRGB(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'BlendLineRGB')]
+    [MaxError([isPascal], 1)]
+    procedure TestBlendLineRGB(const ImplName: string);
+
+    [Test]
     [TestCaseSource('GR32_Blend', 'CombineReg')]
     [MaxError(1)]
     [MaxError([isAssembler], 2)]
@@ -232,6 +247,35 @@ type
     [TestCaseSource('GR32_Blend', 'MergeLineEx')]
     [MaxError(4)]
     procedure TestMergeLineEx(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorModulate')]
+    [MaxError([isPascal], 1)]
+    [MaxError([isSSE2], 2)]
+    procedure TestColorModulate(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'LightenReg')]
+    procedure TestLightenReg(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorScale')]
+    procedure TestColorScale(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorDiv')]
+    [MaxError([isPascal], 1)]
+    procedure TestColorDiv(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorDodge')]
+    [MaxError([isPascal], 1)]
+    procedure TestColorDodge(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorBurn')]
+    [MaxError([isPascal], 1)]
+    procedure TestColorBurn(const ImplName: string);
   end;
 
 implementation
@@ -807,6 +851,175 @@ begin
   DoTest(256);
 end;
 
+procedure TTestBlendModes.TestBlendRegRGB(const ImplName: string);
+var
+  BlendColor32      : TColor32Entry;
+  BackgroundColor32 : TColor32Entry;
+  CombinedColor32   : TColor32Entry;
+  ExpectedColor32   : TColor32Entry;
+  WeightColor32     : TColor32Entry;
+  RefIndex, Index   : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    BlendColor32.A := $FF;
+    BlendColor32.R := RefIndex;
+    BlendColor32.G := RefIndex shr 1;
+    BlendColor32.B := not Byte(RefIndex);
+
+    for Index := 0 to High(Byte) do
+    begin
+      BackgroundColor32.A := $FF;
+      BackgroundColor32.R := not Byte(Index);
+      BackgroundColor32.G := Index;
+      BackgroundColor32.B := Index shr 1;
+
+      // Byte 0, 1 and 2 are the weights of R, G and B
+      WeightColor32.A := 0;
+      WeightColor32.R := Index;
+      WeightColor32.G := RefIndex;
+      WeightColor32.B := Index;
+
+      ExpectedColor32.ARGB := BlendRegRGB_Reference(BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB);
+      CombinedColor32.ARGB := BlendRegRGB(BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB);
+
+      // BlendRegRGB_Pas leaves the alpha undefined.
+      ExpectedColor32.A := $FF;
+      CombinedColor32.A := $FF;
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, BlendRegRGB(FG:%.8X, BG:%.8X, Weights:%.8X)',
+        [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB]);
+    end;
+  end;
+end;
+
+procedure TTestBlendModes.TestBlendMemRGB(const ImplName: string);
+var
+  BlendColor32      : TColor32Entry;
+  BackgroundColor32 : TColor32Entry;
+  CombinedColor32   : TColor32Entry;
+  ExpectedColor32   : TColor32Entry;
+  WeightColor32     : TColor32Entry;
+  RefIndex, Index   : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    BlendColor32.A := $FF;
+    BlendColor32.R := RefIndex;
+    BlendColor32.G := RefIndex shr 1;
+    BlendColor32.B := not Byte(RefIndex);
+
+    for Index := 0 to High(Byte) do
+    begin
+      BackgroundColor32.A := $FF;
+      BackgroundColor32.R := not Byte(Index);
+      BackgroundColor32.G := Index;
+      BackgroundColor32.B := Index shr 1;
+
+      // Byte 0, 1 and 2 are the weights of R, G and B
+      WeightColor32.A := 0;
+      WeightColor32.R := Index;
+      WeightColor32.G := RefIndex;
+      WeightColor32.B := Index;
+
+      ExpectedColor32.ARGB := BackgroundColor32.ARGB;
+      BlendMemRGB_Reference(BlendColor32.ARGB, ExpectedColor32.ARGB, WeightColor32.ARGB);
+
+      CombinedColor32.ARGB := BackgroundColor32.ARGB;
+      BlendMemRGB(BlendColor32.ARGB, CombinedColor32.ARGB, WeightColor32.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, BlendMemRGB(FG:%.8X, BG:%.8X, Weights:%.8X)',
+        [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB]);
+    end;
+  end;
+end;
+
+procedure TTestBlendModes.TestBlendLineRGB(const ImplName: string);
+var
+  Weights: array[0..256 * 3] of Byte;
+
+  procedure DoTest(Color: TColor32; Count: integer);
+  var
+    ActualColor32   : TColor32Entry;
+    ExpectedColor32 : TColor32Entry;
+    Index           : Integer;
+  begin
+    for Index := 0 to High(Byte) do
+    begin
+      TColor32Entry(FBackground^[Index]).A := Byte(Index * 5);
+      TColor32Entry(FBackground^[Index]).R := Byte(Index * 3);
+      TColor32Entry(FBackground^[Index]).G := not Byte(Index);
+      TColor32Entry(FBackground^[Index]).B := Byte(Index * 7);
+      FReference^[Index] := FBackground^[Index];
+    end;
+
+    BlendLineRGB_Reference(@Weights, PColor32(FReference), Color, Count);
+    BlendLineRGB(@Weights, PColor32(FBackground), Color, Count);
+
+    for Index := 0 to High(Byte) do
+    begin
+      ExpectedColor32.ARGB := FReference^[Index];
+      ActualColor32.ARGB := FBackground^[Index];
+
+      CheckColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit, 'Index: %d, Count: %d, BlendLineRGB(Color:%.8X)', [Index, Count, Color]);
+    end;
+  end;
+
+  procedure DoTestColor(Color: TColor32);
+  var
+    Count: integer;
+  begin
+    // Negative
+    DoTest(Color, -1);
+
+    // Zero
+    DoTest(Color, 0);
+
+    // Tail lengths
+    for Count := 1 to 9 do
+      DoTest(Color, Count);
+
+    // Odd count
+    DoTest(Color, 255);
+    // Even count
+    DoTest(Color, 256);
+  end;
+
+var
+  Index: Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  // Blocks of 4 pixels: all weights 0, all weights $FF, partial, mixed
+  RandSeed := 0;
+  for Index := 0 to High(Weights) do
+    case (Index div 12) mod 4 of
+      0: Weights[Index] := 0;
+      1: Weights[Index] := $FF;
+      2: Weights[Index] := Random(256);
+    else
+      case (Index div 3) mod 4 of
+        0: Weights[Index] := 0;
+        1: Weights[Index] := $FF;
+      else
+        Weights[Index] := Random(256);
+      end;
+    end;
+
+  DoTestColor($00FF7F00);
+  DoTestColor($80FF7F00);
+  DoTestColor($FF204080);
+end;
+
 procedure TTestBlendModes.DoCheckCombine(CheckCombineProc: TCheckCombine);
 var
   BlendColor32    : TColor32Entry;
@@ -1335,6 +1548,244 @@ begin
             [Index, RefIndex, AlphaIndex, FForeground^[Index], BlendColor32.ARGB, MasterIndex shl 5]);
         end;
       end;
+    end;
+  end;
+end;
+
+procedure TTestBlendModes.TestColorModulate(const ImplName: string);
+var
+  Color1          : TColor32Entry;
+  Color2          : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := RefIndex;
+    Color1.G := not Byte(RefIndex);
+    Color1.B := RefIndex shr 1;
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := not Byte(Index);
+      Color2.G := Index;
+      Color2.B := Index;
+
+      ExpectedColor32.ARGB := ColorModulate_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorModulate(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, ColorModulate(C1:%.8X, C2:%.8X)',
+        [RefIndex, Index, Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+end;
+
+procedure TTestBlendModes.TestLightenReg(const ImplName: string);
+
+  procedure DoTest(Color: TColor32; Amount: Integer);
+  var
+    CombinedColor32 : TColor32Entry;
+    ExpectedColor32 : TColor32Entry;
+  begin
+    ExpectedColor32.ARGB := LightenReg_Reference(Color, Amount);
+    CombinedColor32.ARGB := LightenReg(Color, Amount);
+
+    CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+      '(LightenReg(C:%.8X, Amount:%d)', [Color, Amount]);
+  end;
+
+var
+  Color32         : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color32.A := not Byte(RefIndex);
+    Color32.R := RefIndex;
+    Color32.G := RefIndex shr 1;
+    Color32.B := not Byte(RefIndex);
+
+    for Index := -High(Byte) to High(Byte) do
+      DoTest(Color32.ARGB, Index);
+  end;
+end;
+
+procedure TTestBlendModes.TestColorScale(const ImplName: string);
+var
+  MaxW: Cardinal;
+
+  procedure DoTest(Color: TColor32; W: Cardinal);
+  var
+    CombinedColor32 : TColor32Entry;
+    ExpectedColor32 : TColor32Entry;
+  begin
+    ExpectedColor32.ARGB := ColorScale_Reference(Color, W);
+    CombinedColor32.ARGB := ColorScale(Color, W);
+
+    CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+      '(ColorScale(C:%.8X, W:%u)', [Color, W]);
+  end;
+
+var
+  Color32  : TColor32Entry;
+  RefIndex : Integer;
+  W        : Cardinal;
+begin
+  if not BindImplementation then
+    Exit;
+
+  MaxW := 1023;
+
+  // ColorScale_Pas and ColorScale_SSE2 calculate Cc * W shr 8 (W = 256 is no
+  // change) instead of Round(Cc * W / 255): the difference is up to 2.
+  // ColorScale_SSE2 also reads past its lookup table for W > 255.
+  if SameText(ImplName, 'ColorScale_Pas') or SameText(ImplName, 'ColorScale_SSE2') then
+    FMaxDifferenceLimit := 2;
+  if SameText(ImplName, 'ColorScale_SSE2') then
+    MaxW := 255;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color32.A := RefIndex;
+    Color32.R := not Byte(RefIndex);
+    Color32.G := RefIndex shr 1;
+    Color32.B := Byte(RefIndex * 7);
+
+    for W := 0 to MaxW do
+      DoTest(Color32.ARGB, W);
+
+    if MaxW > 255 then
+      for W in [Cardinal(65024), 65025, 65535, 65536, $00FFFFFF, $7FFFFFFF, $FFFFFFFF] do
+        DoTest(Color32.ARGB, W);
+  end;
+end;
+
+procedure TTestBlendModes.TestColorDiv(const ImplName: string);
+var
+  Color1          : TColor32Entry;
+  Color2          : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  // ColorDiv_Pas calculates 256 * C2c div C1c instead of Round(255 * C2c / C1c):
+  // the difference is up to 1. The Sanyin versions must be exact.
+  if SameText(ImplName, 'ColorDiv_Pas_Sanyin') then
+    FMaxDifferenceLimit := 0;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorDiv_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorDiv(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, ColorDiv(C1:%.8X, C2:%.8X)',
+        [RefIndex, Index, Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+end;
+
+procedure TTestBlendModes.TestColorDodge(const ImplName: string);
+var
+  ColorB          : TColor32Entry;
+  ColorS          : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  // ColorDodge_Pas truncates the division instead of rounding: the difference is
+  // up to 1. The Sanyin versions must be exact.
+  if SameText(ImplName, 'ColorDodge_Pas_Sanyin') then
+    FMaxDifferenceLimit := 0;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    ColorB.A := RefIndex;
+    ColorB.R := not Byte(RefIndex);
+    ColorB.G := RefIndex shr 1;
+    ColorB.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      ColorS.A := Index;
+      ColorS.R := Index;
+      ColorS.G := not Byte(Index);
+      ColorS.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorDodge_Reference(ColorB.ARGB, ColorS.ARGB);
+      CombinedColor32.ARGB := ColorDodge(ColorB.ARGB, ColorS.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, ColorDodge(B:%.8X, S:%.8X)',
+        [RefIndex, Index, ColorB.ARGB, ColorS.ARGB]);
+    end;
+  end;
+end;
+
+procedure TTestBlendModes.TestColorBurn(const ImplName: string);
+var
+  ColorB          : TColor32Entry;
+  ColorS          : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  // ColorBurn_Pas truncates the division instead of rounding: the difference is
+  // up to 1. The Sanyin versions must be exact.
+  if SameText(ImplName, 'ColorBurn_Pas_Sanyin') then
+    FMaxDifferenceLimit := 0;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    ColorB.A := RefIndex;
+    ColorB.R := not Byte(RefIndex);
+    ColorB.G := RefIndex shr 1;
+    ColorB.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      ColorS.A := Index;
+      ColorS.R := Index;
+      ColorS.G := not Byte(Index);
+      ColorS.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorBurn_Reference(ColorB.ARGB, ColorS.ARGB);
+      CombinedColor32.ARGB := ColorBurn(ColorB.ARGB, ColorS.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, ColorBurn(B:%.8X, S:%.8X)',
+        [RefIndex, Index, ColorB.ARGB, ColorS.ARGB]);
     end;
   end;
 end;

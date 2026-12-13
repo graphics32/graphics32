@@ -62,6 +62,9 @@ function BlendRegEx_Reference(Foreground, Background: TColor32; Master: Cardinal
 procedure BlendMemEx_Reference(Foreground: TColor32; var Background: TColor32; Master: Cardinal);
 procedure BlendLine_Reference(Source, Destination: PColor32; Count: Integer);
 procedure BlendLineEx_Reference(Source, Destination: PColor32; Count: Integer; Master: Cardinal);
+function BlendRegRGB_Reference(Foreground, Background: TColor32; Weights: Cardinal): TColor32;
+procedure BlendMemRGB_Reference(Foreground: TColor32; var Background: TColor32; Weights: Cardinal);
+procedure BlendLineRGB_Reference(Weights: Pointer; Destination: PColor32; Color: TColor32; Count: Integer);
 
 function CombineReg_Reference(ForeGround, Background: TColor32; Weight: Cardinal): TColor32;
 procedure CombineMem_Reference(ForeGround: TColor32; var Background: TColor32; Weight: Cardinal);
@@ -73,6 +76,13 @@ function MergeRegEx_Reference(Foreground, Background: TColor32; Master: Cardinal
 procedure MergeMemEx_Reference(Foreground: TColor32; var Background: TColor32; Master: Cardinal);
 procedure MergeLine_Reference(Source, Destination: PColor32; Count: Cardinal);
 procedure MergeLineEx_Reference(Source, Destination: PColor32; Count: Cardinal; Master: Cardinal);
+
+function ColorModulate_Reference(Color1, Color2: TColor32): TColor32;
+function LightenReg_Reference(Color: TColor32; Amount: Integer): TColor32;
+function ColorScale_Reference(Color: TColor32; W: Cardinal): TColor32;
+function ColorDiv_Reference(Color1, Color2: TColor32): TColor32;
+function ColorDodge_Reference(B, S: TColor32): TColor32;
+function ColorBurn_Reference(B, S: TColor32): TColor32;
 
 implementation
 
@@ -303,6 +313,43 @@ begin
   begin
     BlendMemEx_Reference(Source^, Destination^, Master);
     Inc(Source);
+    Inc(Destination);
+    Dec(Count);
+  end;
+end;
+
+function BlendRegRGB_Reference(Foreground, Background: TColor32; Weights: Cardinal): TColor32;
+begin
+  Result := Background;
+  BlendMemRGB_Reference(Foreground, Result, Weights);
+end;
+
+procedure BlendMemRGB_Reference(Foreground: TColor32; var Background: TColor32; Weights: Cardinal);
+var
+  ForegroundColor : TColor32Entry absolute Foreground;
+  BackgroundColor : TColor32Entry absolute Background;
+  WeightColor     : TColor32Entry absolute Weights;
+begin
+  if (Weights and $00FFFFFF) = $00FFFFFF then
+  begin
+    Background := Foreground;
+    Exit;
+  end;
+
+  BackgroundColor.R := Round((WeightColor.B * ForegroundColor.R + (255 - WeightColor.B) * BackgroundColor.R) * COne255th);
+  BackgroundColor.G := Round((WeightColor.G * ForegroundColor.G + (255 - WeightColor.G) * BackgroundColor.G) * COne255th);
+  BackgroundColor.B := Round((WeightColor.R * ForegroundColor.B + (255 - WeightColor.R) * BackgroundColor.B) * COne255th);
+end;
+
+procedure BlendLineRGB_Reference(Weights: Pointer; Destination: PColor32; Color: TColor32; Count: Integer);
+var
+  Weight: PByte;
+begin
+  Weight := Weights;
+  while Count > 0 do
+  begin
+    BlendMemRGB_Reference(Color, Destination^, PCardinal(Weight)^);
+    Inc(Weight, 3);
     Inc(Destination);
     Dec(Count);
   end;
@@ -553,6 +600,102 @@ begin
   TempColor.ARGB := Foreground;
   TempColor.A := Round(TempColor.A * MasterAlpha / 255);
   Background := MergeReg_Reference(TempColor.ARGB, Background);
+end;
+
+
+function ColorModulate_Reference(Color1, Color2: TColor32): TColor32;
+var
+  Color1Entry : TColor32Entry absolute Color1;
+  Color2Entry : TColor32Entry absolute Color2;
+  ResultColor : TColor32Entry absolute Result;
+begin
+  ResultColor.A := Round(Color1Entry.A * Color2Entry.A * COne255th);
+  ResultColor.R := Round(Color1Entry.R * Color2Entry.R * COne255th);
+  ResultColor.G := Round(Color1Entry.G * Color2Entry.G * COne255th);
+  ResultColor.B := Round(Color1Entry.B * Color2Entry.B * COne255th);
+end;
+
+function LightenReg_Reference(Color: TColor32; Amount: Integer): TColor32;
+var
+  ColorEntry  : TColor32Entry absolute Color;
+  ResultColor : TColor32Entry absolute Result;
+begin
+  ResultColor.A := ColorEntry.A;
+  ResultColor.R := EnsureRange(Int64(ColorEntry.R) + Amount, 0, $FF);
+  ResultColor.G := EnsureRange(Int64(ColorEntry.G) + Amount, 0, $FF);
+  ResultColor.B := EnsureRange(Int64(ColorEntry.B) + Amount, 0, $FF);
+end;
+
+// Rc = Min(Round(Cc * W / 255), 255): W = 255 is no change, W > 255 makes the color brighter
+function ColorScale_Reference(Color: TColor32; W: Cardinal): TColor32;
+var
+  ColorEntry  : TColor32Entry absolute Color;
+  ResultColor : TColor32Entry absolute Result;
+begin
+  ResultColor.A := Min(Round(ColorEntry.A * Int64(W) / 255), $FF);
+  ResultColor.R := Min(Round(ColorEntry.R * Int64(W) / 255), $FF);
+  ResultColor.G := Min(Round(ColorEntry.G * Int64(W) / 255), $FF);
+  ResultColor.B := Min(Round(ColorEntry.B * Int64(W) / 255), $FF);
+end;
+
+// Rc = Min(Round(255 * C2c / C1c), 255), ties rounded up; C1c = 0 gives 255
+function ColorDiv_Reference(Color1, Color2: TColor32): TColor32;
+
+  function DivChannel(C1c, C2c: Integer): Byte;
+  begin
+    if C2c >= C1c then
+      Result := $FF
+    else
+      Result := (510 * C2c + C1c) div (2 * C1c);
+  end;
+
+var
+  Color1Entry : TColor32Entry absolute Color1;
+  Color2Entry : TColor32Entry absolute Color2;
+  ResultColor : TColor32Entry absolute Result;
+begin
+  ResultColor.A := DivChannel(Color1Entry.A, Color2Entry.A);
+  ResultColor.R := DivChannel(Color1Entry.R, Color2Entry.R);
+  ResultColor.G := DivChannel(Color1Entry.G, Color2Entry.G);
+  ResultColor.B := DivChannel(Color1Entry.B, Color2Entry.B);
+end;
+
+// Bc = 0: 0; Bc >= Ac: 255; else Round(255 * Bc / Ac), ties rounded up
+function DivCore_Reference(Ac, Bc: Integer): Integer;
+begin
+  if Bc = 0 then
+    Result := 0
+  else
+  if Bc >= Ac then
+    Result := $FF
+  else
+    Result := (510 * Bc + Ac) div (2 * Ac);
+end;
+
+// Rc = 0 when Bc = 0, else Min(Round(255 * Bc / (255 - Sc)), 255)
+function ColorDodge_Reference(B, S: TColor32): TColor32;
+var
+  BEntry      : TColor32Entry absolute B;
+  SEntry      : TColor32Entry absolute S;
+  ResultColor : TColor32Entry absolute Result;
+begin
+  ResultColor.A := DivCore_Reference(255 - SEntry.A, BEntry.A);
+  ResultColor.R := DivCore_Reference(255 - SEntry.R, BEntry.R);
+  ResultColor.G := DivCore_Reference(255 - SEntry.G, BEntry.G);
+  ResultColor.B := DivCore_Reference(255 - SEntry.B, BEntry.B);
+end;
+
+// Rc = 255 when Bc = 255, else 255 - Min(Round(255 * (255 - Bc) / Sc), 255)
+function ColorBurn_Reference(B, S: TColor32): TColor32;
+var
+  BEntry      : TColor32Entry absolute B;
+  SEntry      : TColor32Entry absolute S;
+  ResultColor : TColor32Entry absolute Result;
+begin
+  ResultColor.A := 255 - DivCore_Reference(SEntry.A, 255 - BEntry.A);
+  ResultColor.R := 255 - DivCore_Reference(SEntry.R, 255 - BEntry.R);
+  ResultColor.G := 255 - DivCore_Reference(SEntry.G, 255 - BEntry.G);
+  ResultColor.B := 255 - DivCore_Reference(SEntry.B, 255 - BEntry.B);
 end;
 
 
