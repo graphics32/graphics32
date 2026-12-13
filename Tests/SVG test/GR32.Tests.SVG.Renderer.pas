@@ -136,6 +136,9 @@ type
     procedure TestMixedXmlSpaceRendering;
     procedure TestKerningAndFontKerningRendering;
     procedure TestImageClipProperty;
+    procedure TestMatrixIsSimilarity;
+    procedure TestSimilarityTransformGaussianBlurFastPath;
+    procedure TestBitmapPoolAgeAndLRUEviction;
   end;
 
 implementation
@@ -5253,6 +5256,199 @@ begin
     CheckEquals(clRed32, Bmp.Pixel[40, 40], 'Nested svg center should be red');
   finally
     Bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestMatrixIsSimilarity;
+var
+  M: TFloatMatrixHelper;
+begin
+  M.Matrix := IdentityMatrix;
+  CheckTrue(M.IsSimilarity, 'Identity matrix should be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Translate(15, -25);
+  CheckTrue(M.IsSimilarity, 'Translation should be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Scale(2.5, 2.5);
+  CheckTrue(M.IsSimilarity, 'Uniform scale should be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Rotate(37);
+  CheckTrue(M.IsSimilarity, 'Rotation should be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Scale(-1.5, 1.5);
+  M.Rotate(25);
+  CheckTrue(M.IsSimilarity, 'Reflection + uniform scale + rotation should be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Scale(2.0, 1.0);
+  CheckFalse(M.IsSimilarity, 'Anisotropic scale should not be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Skew(0.3, 0);
+  CheckFalse(M.IsSimilarity, 'Shear/skew should not be a similarity transform');
+
+  M.Matrix := IdentityMatrix;
+  M.Scale(0, 0);
+  CheckFalse(M.IsSimilarity, 'Singular zero-scale matrix should not be a similarity transform');
+end;
+
+procedure TTestSvgRenderer.TestSimilarityTransformGaussianBlurFastPath;
+var
+  Bmp: TBitmap32;
+
+  procedure RenderXml(const AXml: UTF8String);
+  var
+    DocNode: TSvgDocumentNode;
+    Renderer: TSvgRenderer;
+  begin
+    DocNode := ParseSvgXml(AXml);
+    Check(DocNode <> nil, 'docNode should not be nil');
+    Renderer := TSvgRenderer.Create;
+    try
+      DocNode.Resolve;
+      Bmp.Clear(clWhite32);
+      Renderer.RenderDocument(Bmp, DocNode);
+    finally
+      Renderer.Free;
+      DocNode.Free;
+    end;
+  end;
+
+begin
+  Bmp := TBitmap32.Create;
+  try
+    Bmp.SetSize(120, 120);
+
+    // 1. Rotated 45deg rect with isotropic feGaussianBlur and generous filter region
+    //    (eligible for screen-space fast path).
+    RenderXml(
+      '<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">' +
+      '  <defs>' +
+      '    <filter id="blurGen" x="-50%" y="-50%" width="200%" height="200%">' +
+      '      <feGaussianBlur stdDeviation="3"/>' +
+      '    </filter>' +
+      '  </defs>' +
+      '  <rect x="40" y="40" width="40" height="40" fill="black" filter="url(#blurGen)" transform="rotate(45 60 60)"/>' +
+      '</svg>');
+    CheckTrue(RedComponent(Bmp.Pixel[60, 60]) < 20, 'Center of rotated blurred rect should be dark');
+    // At 45deg, top corner of 40x40 rect centered at (60,60) is at (60, 60 - 20*sqrt(2)) ~= (60, 31.7).
+    // With stdDeviation=3 blur, (60, 29) should be partially blurred (not pure white, not pure black).
+    CheckTrue((RedComponent(Bmp.Pixel[60, 29]) > 30) and (RedComponent(Bmp.Pixel[60, 29]) < 245),
+      'Blur halo just outside rotated corner should be soft gray');
+    CheckEquals(clWhite32, Bmp.Pixel[5, 5], 'Far corner outside blur reach should remain white');
+
+    // 2. Reflected rect (negative X scale, similarity transform with det < 0)
+    RenderXml(
+      '<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">' +
+      '  <defs>' +
+      '    <filter id="blurRefl" x="-50%" y="-50%" width="200%" height="200%">' +
+      '      <feGaussianBlur stdDeviation="2"/>' +
+      '    </filter>' +
+      '  </defs>' +
+      '  <rect x="10" y="40" width="30" height="40" fill="black" filter="url(#blurRefl)" transform="translate(120 0) scale(-1 1)"/>' +
+      '</svg>');
+    // Mirrored rect maps x=[10..40] to x=[80..110]
+    CheckTrue(RedComponent(Bmp.Pixel[95, 60]) < 20, 'Center of reflected blurred rect should be dark');
+    CheckEquals(clWhite32, Bmp.Pixel[25, 60], 'Original un-reflected location should remain white');
+
+    // 3. Rotated 45deg rect with TIGHT filter region (x="0" y="0" width="1" height="1")
+    //    Must fall back to local-space + Transform so the rotated filter region clips at 45deg!
+    RenderXml(
+      '<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">' +
+      '  <defs>' +
+      '    <filter id="blurTight" x="0" y="0" width="1" height="1">' +
+      '      <feGaussianBlur stdDeviation="6"/>' +
+      '    </filter>' +
+      '  </defs>' +
+      '  <rect x="40" y="40" width="40" height="40" fill="black" filter="url(#blurTight)" transform="rotate(45 60 60)"/>' +
+      '</svg>');
+    // (35, 35) is inside the screen-space AABB [31.7..88.3] of the rotated rect,
+    // but strictly outside the rotated 40x40 square itself (distance from center along (-1,-1)/sqrt(2) is 25*sqrt(2) ~= 35.4 > 20).
+    // With x=0,y=0,width=1,height=1, the rotated filter region clips it to white.
+    CheckEquals(clWhite32, Bmp.Pixel[35, 35],
+      'Tight rotated filter region must clip outside the rotated square (fallback to local-space)');
+    CheckTrue(RedComponent(Bmp.Pixel[60, 60]) < 150, 'Center of tight-clipped blurred rect should be visibly darkened');
+
+    // 4. Skewed rect (non-similarity transform -> fallback to local-space)
+    RenderXml(
+      '<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">' +
+      '  <defs>' +
+      '    <filter id="blurSkew" x="-50%" y="-50%" width="200%" height="200%">' +
+      '      <feGaussianBlur stdDeviation="2"/>' +
+      '    </filter>' +
+      '  </defs>' +
+      '  <rect x="20" y="40" width="40" height="40" fill="black" filter="url(#blurSkew)" transform="skewX(30)"/>' +
+      '</svg>');
+    // At y=60, skewX(30) shifts x by 60 * tan(30deg) ~= +34.6, so x=[20..60] maps to [54.6..94.6]
+    CheckTrue(RedComponent(Bmp.Pixel[75, 60]) < 20, 'Center of skewed blurred rect should be dark');
+  finally
+    Bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestBitmapPoolAgeAndLRUEviction;
+var
+  Pool: TSvgBitmapPool;
+  SmallBmp, LargeBmp, BmpA, BmpB, BmpC, ReusedBmp, TooBigBmp: TCustomBitmap32;
+  Frame: Integer;
+begin
+  Pool := TSvgBitmapPool.Create;
+  try
+    Pool.BitmapMaxOversize := 64 * 1024;
+    Pool.MaxAge := 3;
+
+    // 1. Frame-generation aging: active small bitmap survives while stale large bitmap is evicted
+    SmallBmp := Pool.Acquire(32, 32, False);    // 4 KB
+    LargeBmp := Pool.Acquire(512, 512, False);  // 1 MB
+    Pool.Release(SmallBmp);
+    Pool.Release(LargeBmp);
+    CheckEquals(2, Pool.Count, 'Pool should hold both small and large bitmaps initially');
+
+    for Frame := 1 to 4 do
+    begin
+      Pool.Sweep;
+      // Keep reusing only the small bitmap each frame
+      ReusedBmp := Pool.Acquire(32, 32, False);
+      Check(ReusedBmp = SmallBmp, 'Small bitmap should be reused across frames');
+      Pool.Release(ReusedBmp);
+    end;
+
+    CheckEquals(1, Pool.Count, 'Stale large bitmap should be evicted after MaxAge frames');
+    CheckEquals(32 * 32 * SizeOf(TColor32), Pool.PoolSize, 'PoolSize should reflect only the remaining small bitmap');
+
+    // 2. Sequence-counter LRU eviction on MaxSize pressure
+    Pool.Clear;
+    Pool.MaxAge := 0; // Disable frame aging to isolate LRU eviction
+    // Budget fits exactly 2 bitmaps of 128x128 (64 KB each = 128 KB total)
+    Pool.MaxSize := 2 * 128 * 128 * SizeOf(TColor32);
+
+    BmpA := Pool.Acquire(128, 128, False);
+    BmpB := Pool.Acquire(128, 128, False);
+    BmpC := Pool.Acquire(128, 128, False);
+    Pool.Release(BmpA); // seq 1 (oldest)
+    Pool.Release(BmpB); // seq 2
+    CheckEquals(2, Pool.Count, 'Pool should hold BmpA and BmpB');
+
+    // Touch BmpA by acquiring and releasing it; note both are 128x128 so Acquire returns one,
+    // and releasing it gives it seq 3, leaving the untouched one as LRU.
+    ReusedBmp := Pool.Acquire(128, 128, False);
+    Pool.Release(ReusedBmp); // seq 3 (most recent)
+
+    // Releasing BmpC must evict the LRU entry and retain the other + BmpC
+    Pool.Release(BmpC); // seq 4
+    CheckEquals(2, Pool.Count, 'Pool should evict 1 LRU entry to stay within MaxSize');
+    CheckTrue(Pool.PoolSize <= Pool.MaxSize, 'PoolSize must stay within MaxSize');
+
+    // 3. Oversized bitmap (> MaxSize) is discarded without evicting existing entries
+    TooBigBmp := Pool.Acquire(512, 512, False); // 1 MB > 128 KB MaxSize
+    Pool.Release(TooBigBmp);
+    CheckEquals(2, Pool.Count, 'Oversized bitmap must be freed without evicting existing entries');
+  finally
+    Pool.Free;
   end;
 end;
 

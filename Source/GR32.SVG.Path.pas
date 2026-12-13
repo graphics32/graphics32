@@ -951,6 +951,14 @@ function TSvgPathCommands.Flatten(const AViewport: TFloatRect; ATransformation: 
 var
   PolyIndex: integer;
 
+  // FastTransform replaces ATransformation.Transform and saves us a call
+  // through a virtual method that can't be inlined.
+  function FastTransform(const M: TFloatMatrix; const Pt: TFloatPoint): TFloatPoint; inline;
+  begin
+    Result.X := M[0, 0] * Pt.X + M[1, 0] * Pt.Y + M[2, 0];
+    Result.Y := M[0, 1] * Pt.X + M[1, 1] * Pt.Y + M[2, 1];
+  end;
+
   procedure ReplayCommands(Path: TCustomPath);
   var
     i: Integer;
@@ -958,6 +966,7 @@ var
     ScaleX, ScaleY: Single;
     CurrPt, P, C1, C2, P1: TFloatPoint;
     Command, LastCommand: TSvgPathCommandKind;
+    M: TFloatMatrix;
 {$if defined(SVG32_CULL_SHAPES)}
     r: TFloatRect;
     Viewport: TFloatRect;
@@ -965,10 +974,12 @@ var
   const
     MinCurveSpan: Single = 0.5; // Minimum span below which we convert a curve to a straight line
   begin
+    M := ATransformation.Matrix;
+
     CurrPt := FloatPoint(0, 0);
 {$if defined(SVG32_CULL_SHAPES)}
-    Viewport.TopLeft := ATransformation.Transform(AViewport.TopLeft);
-    Viewport.BottomRight := ATransformation.Transform(AViewport.BottomRight);
+    Viewport.TopLeft := FastTransform(M, AViewport.TopLeft);
+    Viewport.BottomRight := FastTransform(M, AViewport.BottomRight);
 {$ifend}
 
     Command := pckMoveTo;
@@ -986,21 +997,21 @@ var
               APolyClosed[PolyIndex] := False;
               Inc(PolyIndex);
             end;
-            CurrPt := ATransformation.Transform(FCommands[i].MoveTo.P);
+            CurrPt := FastTransform(M, FCommands[i].MoveTo.P);
             Path.MoveTo(CurrPt);
           end;
 
         pckLineTo:
           begin
-            CurrPt := ATransformation.Transform(FCommands[i].LineTo.P);
+            CurrPt := FastTransform(M, FCommands[i].LineTo.P);
             Path.LineTo(CurrPt);
           end;
 
         pckCurveTo:
           begin
-            C1 := ATransformation.Transform(FCommands[i].CurveTo.C1);
-            C2 := ATransformation.Transform(FCommands[i].CurveTo.C2);
-            P  := ATransformation.Transform(FCommands[i].CurveTo.P);
+            C1 := FastTransform(M, FCommands[i].CurveTo.C1);
+            C2 := FastTransform(M, FCommands[i].CurveTo.C2);
+            P  := FastTransform(M, FCommands[i].CurveTo.P);
 {$if defined(SVG32_MIN_CURVE_SPAN)}
             // If the entire cubic curve bounding box in world space is smaller than 0.5 px,
             // its curvature cannot be resolved by the rasterizer; emit a straight LineTo:
@@ -1029,8 +1040,8 @@ var
 
         pckConicTo:
           begin
-            P1 := ATransformation.Transform(FCommands[i].ConicTo.P1);
-            P  := ATransformation.Transform(FCommands[i].ConicTo.P);
+            P1 := FastTransform(M, FCommands[i].ConicTo.P1);
+            P  := FastTransform(M, FCommands[i].ConicTo.P);
 
 {$if defined(SVG32_MIN_CURVE_SPAN)}
             // Sub-pixel quadratic curve bailout

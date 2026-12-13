@@ -594,16 +594,24 @@ type
     P0, P1, P2: TFloatPoint;
     Params: TFlattenParams;
   end;
+  {$POINTERMATH ON}
+  TQuadPieceBuffer = array[0..0] of TQuadPiece;
+  PQuadPieceBuffer = ^TQuadPieceBuffer;
 
-  TQuadPieceArray = array of TQuadPiece;
-
+const
+  // Max capacity of the stack-allocated TQuadPiece buffer.
+  // If we exceed this limit, then we switch to a heap-allocated buffer.
+  cStackQuadsCapacity = 32;//16;
 var
-  Quads: TQuadPieceArray;
-  QuadCount, I, N: Integer;
+  StackQuads: array[0..cStackQuadsCapacity - 1] of TQuadPiece;
+  HeapQuads: PQuadPieceBuffer;
+  Quads: PQuadPieceBuffer; // array of TQuadPiece
+  QuadCount, QuadIdx, i, n: Integer;
   Accuracy, SqrtTolerance, SqrtRemainingTolerance: TFloat;
   MaxHypot2, Error, Ratio, Sum, Step, ValSum, Target: TFloat;
-  SubP0, SubP3, SubC1, SubC2: TFloatPoint;
-  T0, T1, DT, T: TFloat;
+  SubP0, SubP3, SubC1, SubC2, QuadP1: TFloatPoint;
+  T0, T1, DT, InvQuadCount, T: TFloat;
+  Dx, Dy, L2, D1x, D1y, D2x, D2y, Proj, Cross1, Cross2, TolSqL2: TFloat;
   Params: TFlattenParams;
 
   function Add(const A, B: TFloatPoint): TFloatPoint; inline;
@@ -703,7 +711,7 @@ var
     X0 := Dot(D01, DD) / CrossValue;
     X2 := Dot(D12, DD) / CrossValue;
 
-    if X2 = X0 then
+    if (X2 = X0) then
       Exit;
 
     Scale := Abs(CrossValue / (Hypot(DD) * (X2 - X0)));
@@ -743,7 +751,7 @@ var
     R.A2 := A2;
     R.U0 := U0;
 
-    if U2 <> U0 then
+    if (U2 <> U0) then
       R.UScale := 1 / (U2 - U0);
 
     if IsNan(R.Value) or IsInfinite(R.Value) or (R.Value < 0) then
@@ -757,7 +765,7 @@ var
     A := R.A0 + (R.A2 - R.A0) * Fraction;
     U := ApproxParabolaInverseIntegral(A);
 
-    if R.UScale = 0 then
+    if (R.UScale = 0) then
       Result := Fraction
     else
       Result := (U - R.U0) * R.UScale;
@@ -785,11 +793,51 @@ begin
     Exit;
   end;
 
+  // Fast convex-hull flatness early-out (zero divisions, zero sqrts):
+  // - If both control points P2 and P3 project onto segment [P1, P4] and lie
+  //   within Tolerance of the chord line, the entire cubic curve lies within
+  //   Tolerance of the chord by the convex hull property.
+  Dx := P4.X - P1.X;
+  Dy := P4.Y - P1.Y;
+  L2 := Dx * Dx + Dy * Dy;
+  D1x := P2.X - P1.X;
+  D1y := P2.Y - P1.Y;
+  D2x := P3.X - P1.X;
+  D2y := P3.Y - P1.Y;
+  if (L2 > 1e-12) then
+  begin
+    Proj := D1x * Dx + D1y * Dy;
+    if (Proj >= 0) and (Proj <= L2) then
+    begin
+      Proj := D2x * Dx + D2y * Dy;
+      if (Proj >= 0) and (Proj <= L2) then
+      begin
+        TolSqL2 := Tolerance * Tolerance * L2;
+        Cross1 := D1x * Dy - D1y * Dx;
+        if (Cross1 * Cross1 <= TolSqL2) then
+        begin
+          Cross2 := D2x * Dy - D2y * Dx;
+          if Cross2 * Cross2 <= TolSqL2 then
+          begin
+            AddPoint(P4);
+            Exit;
+          end;
+        end;
+      end;
+    end;
+  end else
+  if (D1x * D1x + D1y * D1y <= Tolerance * Tolerance) and
+     (D2x * D2x + D2y * D2y <= Tolerance * Tolerance) then
+  begin
+    AddPoint(P4);
+    Exit;
+  end;
+
   Accuracy := Tolerance * ToQuadTolerance;
   SqrtTolerance := FastSqrt(Tolerance);
   SqrtRemainingTolerance := SqrtTolerance * FastSqrt(1 - ToQuadTolerance);
 
-  if SqrtRemainingTolerance = 0 then
+  if (SqrtRemainingTolerance = 0) then
   begin
     AddPoint(P4);
     Exit;
@@ -802,13 +850,13 @@ begin
   SubC2 := Subtract(ScalePoint(P3, 3), P4);
   Error := Dot(Subtract(SubC2, SubC1), Subtract(SubC2, SubC1));
 
-  if MaxHypot2 <= 0 then
+  if (MaxHypot2 <= 0) then
     QuadCount := 1
   else
   begin
     Ratio := Error / MaxHypot2;
 
-    if Ratio <= 1 then
+    if (Ratio <= 1) then
       QuadCount := 1
     else
     if IsNan(Ratio) or IsInfinite(Ratio) or (Ratio >= MaxQuadPieces6) then
@@ -816,21 +864,61 @@ begin
     else
       QuadCount := Ceil(Power(Ratio, OneOverSix));
 
-    if QuadCount < 1 then
-      QuadCount := 1;
-    if QuadCount > MaxQuadPieces then
+    if (QuadCount < 1) then
+      QuadCount := 1
+    else
+    if (QuadCount > MaxQuadPieces) then
       QuadCount := MaxQuadPieces;
   end;
 
-  SetLength(Quads, QuadCount);
+  // Fast path for single quadratic approximation (most common case):
+  // Avoids CubicEval/CubicDerivative calls and any array allocation.
+  // Note: SubC1 = 3*P2 - P1 and SubC2 = 3*P3 - P4 were already computed above.
+  if (QuadCount = 1) then
+  begin
+    QuadP1.X := (SubC1.X + SubC2.X) * OneQuarter;
+    QuadP1.Y := (SubC1.Y + SubC2.Y) * OneQuarter;
+
+    EstimateQuadratic(P1, QuadP1, P4, SqrtRemainingTolerance, Params);
+
+    n := Ceil(OneHalf * Params.Value / SqrtRemainingTolerance);
+    if (n > 1) then
+    begin
+      Step := 1.0 / n;
+      for i := 1 to n - 1 do
+      begin
+        T := DetermineQuadraticT(Params, i * Step);
+        AddPoint(QuadraticEval(P1, QuadP1, P4, T));
+      end;
+    end;
+
+    AddPoint(P4);
+    Exit;
+  end;
+
+  if (QuadCount <= cStackQuadsCapacity) then
+  begin
+    // Use stack-allocated array
+    Quads := @StackQuads[0];
+    HeapQuads := nil;
+  end else
+  begin
+    // Use heap-allocated array
+    GetMem(HeapQuads, QuadCount * SizeOf(TQuadPiece));
+    Quads := HeapQuads;
+    // We have no try...except resource protection here on purpose.
+    // The overhead is too high compared to the risk of a minor leak.
+  end;
+
   Sum := 0;
+  InvQuadCount := 1.0 / QuadCount;
 
   // Convert each cubic subsegment to its approximating quadratic and
   // estimate that quadratic's analytic flattening effort.
-  for I := 0 to QuadCount - 1 do
+  for i := 0 to QuadCount - 1 do
   begin
-    T0 := I / QuadCount;
-    T1 := (I + 1) / QuadCount;
+    T0 := i * InvQuadCount;
+    T1 := (i + 1) * InvQuadCount;
     DT := T1 - T0;
 
     SubP0 := CubicEval(P1, P2, P3, P4, T0);
@@ -843,58 +931,59 @@ begin
     SubC2 := Subtract(SubP3,
       ScalePoint(CubicDerivative(P1, P2, P3, P4, T1), DT / 3));
 
-    Quads[I].P0 := SubP0;
-    Quads[I].P1 := ScalePoint(
+    Quads[i].P0 := SubP0;
+    Quads[i].P1 := ScalePoint(
       Add(
         Subtract(ScalePoint(SubC1, 3), SubP0),
         Subtract(ScalePoint(SubC2, 3), SubP3)),
       OneQuarter);
-    Quads[I].P2 := SubP3;
+    Quads[i].P2 := SubP3;
 
-    EstimateQuadratic(Quads[I].P0, Quads[I].P1, Quads[I].P2,
-      SqrtRemainingTolerance, Params);
+    EstimateQuadratic(Quads[i].P0, Quads[i].P1, Quads[i].P2, SqrtRemainingTolerance, Params);
 
-    Quads[I].Params := Params;
+    Quads[i].Params := Params;
     Sum := Sum + Params.Value;
   end;
 
-  N := Ceil(OneHalf * Sum / SqrtRemainingTolerance);
-  if N < 1 then
-    N := 1;
+  n := Ceil(OneHalf * Sum / SqrtRemainingTolerance);
+  if (n < 1) then
+    n := 1;
 
-  Step := Sum / N;
-  I := 1;
+  Step := Sum / n;
+  i := 1;
   ValSum := 0;
 
   // Distribute line samples across the quadratic pieces according to
   // their accumulated analytic flattening estimates.
-  for QuadCount := 0 to High(Quads) do
+  for QuadIdx := 0 to QuadCount - 1 do
   begin
-    Params := Quads[QuadCount].Params;
-    Target := I * Step;
+    Params := Quads[QuadIdx].Params;
+    Target := i * Step;
 
     while (Params.Value > 0) and (Target < ValSum + Params.Value) do
     begin
-      T := DetermineQuadraticT(Params,
-        (Target - ValSum) / Params.Value);
+      T := DetermineQuadraticT(Params, (Target - ValSum) / Params.Value);
 
       AddPoint(QuadraticEval(
-        Quads[QuadCount].P0,
-        Quads[QuadCount].P1,
-        Quads[QuadCount].P2,
+        Quads[QuadIdx].P0,
+        Quads[QuadIdx].P1,
+        Quads[QuadIdx].P2,
         T));
 
-      Inc(I);
-      if I = N + 1 then
+      Inc(i);
+      if i = n + 1 then
         Break;
 
-      Target := I * Step;
+      Target := i * Step;
     end;
 
     ValSum := ValSum + Params.Value;
   end;
 
   AddPoint(P4);
+
+  if (HeapQuads <> nil) then
+    FreeMem(HeapQuads);
 end;
 
 //------------------------------------------------------------------------------

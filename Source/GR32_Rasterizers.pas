@@ -1027,21 +1027,44 @@ end;
 //------------------------------------------------------------------------------
 {$if defined(USE_PPL)}
 procedure TParallelRegularRasterizer.DoRasterize(Dst: TCustomBitmap32; DstRect: TRect);
+const
+  // Avoid PPL thread-pool dispatch overhead for small rectangles where
+  // single-threaded rasterization completes much faster than TParallel.For wakeup.
+  MinParallelPixels = 65536;
+  MinParallelRows = 16;
+var
+  i, j: Integer;
+  p: PColor32;
+  GetSample: TGetSampleInt;
 begin
-  TParallel.For(DstRect.Top, DstRect.Bottom-1,
-    procedure(ScanLine: integer)
-    var
-      i: Integer;
-      p: PColor32;
+  if (DstRect.Height < MinParallelRows) or
+     (Int64(DstRect.Width) * Int64(DstRect.Height) < MinParallelPixels) then
+  begin
+    GetSample := FSampler.GetSampleInt;
+    for j := DstRect.Top to DstRect.Bottom - 1 do
     begin
-      p := @Dst.Bits[DstRect.Left + ScanLine * Dst.Width];
-
+      p := @Dst.Bits[DstRect.Left + j * Dst.Width];
       for i := DstRect.Left to DstRect.Right - 1 do
       begin
-        AssignColor(p^, Sampler.GetSampleInt(i, ScanLine));
+        AssignColor(p^, GetSample(i, j));
         Inc(p);
       end;
-    end);
+    end;
+  end else
+    TParallel.For(DstRect.Top, DstRect.Bottom-1,
+      procedure(ScanLine: integer)
+      var
+        i: Integer;
+        p: PColor32;
+      begin
+        p := @Dst.Bits[DstRect.Left + ScanLine * Dst.Width];
+
+        for i := DstRect.Left to DstRect.Right - 1 do
+        begin
+          AssignColor(p^, Sampler.GetSampleInt(i, ScanLine));
+          Inc(p);
+        end;
+      end);
 
   Dst.Changed(DstRect);
 end;

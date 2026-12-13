@@ -90,13 +90,33 @@ uses
 //------------------------------------------------------------------------------
 type
   TMapPool<T: TCustomMap; TElement> = class abstract(TObject)
+  private type
+    TPoolEntry = record
+      Element: T;
+      Size: Int64;
+      Generation: Cardinal; // FGeneration at the time the entry was released into the pool
+      Timestamp: UInt64; // FClock at the time the entry was released into the pool
+    end;
+{$if not defined(FPC)}
+    TPool = TList<TPoolEntry>; // List of maps ordered by byte size. Smallest first.
+{$else}
+    TPool = class(TList<TPoolEntry>)
+    public
+      property List: TArray<TPoolEntry> read FItems;
+    end;
+{$ifend}
   private
-    FPool: TObjectList<T>; // List of maps ordered by byte size. Smallest first.
+    FPool: TPool;
     FMaxSize: Int64;
     FPoolSize: Int64;
+    FGeneration: Cardinal; // Generation: Incremented when Sweep is called
+    FMaxAge: Cardinal;
+    FClock: UInt64; // Age: Incremented every time Release is called
+    function GetCount: Integer;
   protected
     function CreateNewMap: T; virtual; abstract;
     procedure PrepareMap(Map: T); virtual;
+    function GetMapBufferSize(Map: T): Int64; virtual;
     function CandidateWouldReallocate(Candidate: T; TargetSize: Int64): boolean; virtual;
     procedure PurgeFromPool(Index: integer);
   public
@@ -104,9 +124,12 @@ type
     destructor Destroy; override;
     function Acquire(AWidth, AHeight: Integer; AClear: Boolean = True): T;
     procedure Release(Map: T); virtual;
+    procedure Sweep; // Increments generation counter and sweeps based on generation age
     procedure Clear;
     property MaxSize: Int64 read FMaxSize write FMaxSize;
+    property MaxAge: Cardinal read FMaxAge write FMaxAge;
     property PoolSize: Int64 read FPoolSize;
+    property Count: Integer read GetCount;
   end;
 
 //------------------------------------------------------------------------------
@@ -126,6 +149,7 @@ type
   protected
     function CreateNewMap: TCustomBitmap32; override;
     procedure PrepareMap(Map: TCustomBitmap32); override;
+    function GetMapBufferSize(Map: TCustomBitmap32): Int64; override;
     function CandidateWouldReallocate(Candidate: TCustomBitmap32; TargetSize: Int64): boolean; override;
   public
     procedure Release(Map: TCustomBitmap32); override;
@@ -212,6 +236,7 @@ type
     cMaxFilterDimension = 1024;
     cBitmapMaxOversize = 512*1024;
     cBitmapPoolMaxSize = 256*1024*1024;
+    cBitmapPoolMaxAge = 8;
 
   protected type
     TThemeColor = (tcStroke, tcFill);
@@ -304,6 +329,8 @@ type
     procedure RenderMaskNode(AMaskBmp: TCustomBitmap32; AMaskNode: TSvgMaskNode; const AUserObjectBounds, ATargetBounds: TFloatRect; const ARoiRect: TRect);
     procedure RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single); // Angle is in radians!
     procedure RenderMarkers(ATarget: TCustomBitmap32; APathNode: TSvgPathNode; const AMarkerVertices: TSvgPathNode.TMarkerVertices; AStrokeWidth: Single);
+    function CanUseScreenSpaceFilter(AFilterNode: TSvgFilterNode; ANode: TSvgNode; const TotalMat: TFloatMatrixHelper;
+      const NodeBounds, UserFilterRegionRect: TFloatRect; out BlurMarginLocal: Single): Boolean;
     procedure RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
     procedure RenderNodeContent(ATarget: TCustomBitmap32; ANode: TSvgNode);
     procedure RenderNodeUnfiltered(ATarget: TCustomBitmap32; ANode: TSvgNode);
@@ -1291,38 +1318,48 @@ end;
 constructor TMapPool<T, TElement>.Create(AMaxSize: Int64);
 begin
   inherited Create;
-  FPool := TObjectList<T>.Create(True);
+  FPool := TPool.Create;
   FMaxSize := AMaxSize;
 end;
 
 destructor TMapPool<T, TElement>.Destroy;
 begin
+  Clear;
   FPool.Free;
   inherited Destroy;
+end;
+
+function TMapPool<T, TElement>.GetMapBufferSize(Map: T): Int64;
+begin
+  Result := Map.ByteCount;
 end;
 
 function TMapPool<T, TElement>.Acquire(AWidth, AHeight: Integer; AClear: Boolean): T;
 var
   LowIdx, HighIdx, MidIdx, CandidateIdx: Integer;
-  TargetSize, CandidateSize: Int64;
+  TargetSize, CandidateSize, TestSize: Int64;
   Candidate: T;
   i: integer;
 begin
   // Binary search the pool for candidate surface with existing buffer size (in
   // bytes) sufficient for requested bounds, in order to avoid costly buffer
   // reallocations.
+  Candidate := nil;
+  CandidateSize := 0;
   CandidateIdx := -1;
-  TargetSize := AWidth * AHeight * SizeOf(TElement);
+  TargetSize := Int64(AWidth) * Int64(AHeight) * SizeOf(TElement);
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
-  while LowIdx <= HighIdx do
+  while (LowIdx <= HighIdx) do
   begin
     MidIdx := (LowIdx + HighIdx) div 2;
-    Candidate := FPool[MidIdx];
-    CandidateSize := Candidate.ByteCount;
-    if (CandidateSize >= TargetSize) then
+    TestSize := FPool.List[MidIdx].Size;
+    if (TestSize >= TargetSize) then
     begin
       CandidateIdx := MidIdx;
+      Candidate := FPool.List[CandidateIdx].Element;
+      CandidateSize := TestSize;
+
       if (CandidateSize = TargetSize) then
         break;
       HighIdx := MidIdx - 1;
@@ -1333,14 +1370,13 @@ begin
   // If the candidate is oversize and would cause a reallocation
   // once resized below, we might as well keep it in the pool and
   // instead create a new item
-  if (CandidateIdx <> -1) then
+  if (Candidate <> nil) then
   begin
-    Candidate := FPool[CandidateIdx];
-    if (Candidate.ByteCount > TargetSize) and CandidateWouldReallocate(Candidate, TargetSize) then
-       CandidateIdx := -1;
+    if (CandidateSize > TargetSize) and CandidateWouldReallocate(Candidate, TargetSize) then
+       Candidate := nil;
   end;
 
-  if (CandidateIdx = -1) then
+  if (Candidate = nil) then
   begin
     // Instantiate a new map if no candidate with sufficient buffer dimensions
     // exists in pool
@@ -1391,16 +1427,9 @@ begin
     end;
   end else
   begin
-{$if not defined(FPC)}
-{$if (CompilerVersion >= 33.0)} // Delphi 10.3?
-    Result := FPool.ExtractAt(CandidateIdx);
-{$else} // Delphi 10.2 doesn't have ExtractAt
-    Result := FPool.Extract(FPool[CandidateIdx]);
-{$ifend}
-{$else LetsMimicTheGrownupsButFail}
-    Result := FPool.ExtractIndex(CandidateIdx);
-{$ifend}
-    Dec(FPoolSize, Result.ByteCount);
+    Result := Candidate;
+    FPool.Delete(CandidateIdx);
+    Dec(FPoolSize, CandidateSize);
 
     // Set dimensions. If we're lucky then this doesn't cause a reallocation
     Result.SetSize(AWidth, AHeight, AClear);
@@ -1418,8 +1447,34 @@ begin
 end;
 
 procedure TMapPool<T, TElement>.Clear;
+var
+  i: integer;
 begin
+  for i := 0 to FPool.Count-1 do
+    FPool.List[i].Element.Free;
   FPool.Clear;
+  FPoolSize := 0;
+end;
+
+function TMapPool<T, TElement>.GetCount: Integer;
+begin
+  Result := FPool.Count;
+end;
+
+procedure TMapPool<T, TElement>.Sweep;
+var
+  i: Integer;
+begin
+  Inc(FGeneration);
+  if (FMaxAge = 0) then
+    Exit;
+
+  // Sweep entries that have not been reused within the last FMaxAge frames.
+  // Preserves both large and small active surfaces while reclaiming stale
+  // buffers left over from previous zoom/pan states.
+  for i := FPool.Count - 1 downto 0 do
+    if (FGeneration - FPool.List[i].Generation) > FMaxAge then
+      PurgeFromPool(i);
 end;
 
 procedure TMapPool<T, TElement>.PrepareMap(Map: T);
@@ -1428,58 +1483,79 @@ end;
 
 procedure TMapPool<T, TElement>.PurgeFromPool(Index: integer);
 begin
-  Dec(FPoolSize, FPool[Index].ByteCount);
+  FPool.List[Index].Element.Free;
+  Dec(FPoolSize, FPool.List[Index].Size);
   FPool.Delete(Index);
 end;
 
 procedure TMapPool<T, TElement>.Release(Map: T);
 {$if defined(SVG32_CACHE_BITMAPS)}
 var
-  LowIdx, HighIdx, MidIdx: Integer;
-  TargetByteCount, MidByteCount: Int64;
+  LowIdx, HighIdx, Index: Integer;
+  TargetByteCount, TestByteCount: Int64;
+  i, OldestIdx: Integer;
+  OldestTimestamp: UInt64;
+  PoolEntry: TPoolEntry;
 {$ifend}
 begin
-  if Map = nil then
+  if (Map = nil) then
     exit;
 
 {$if defined(SVG32_CACHE_BITMAPS)}
 
+  TargetByteCount := GetMapBufferSize(Map);
+
   // Is there room in the pool?
-  if (FMaxSize > 0) and (FPoolSize + Map.ByteCount > FMaxSize) then
+  if (FMaxSize > 0) and (FPoolSize + TargetByteCount > FMaxSize) then
   begin
-    // Can we make room by deleting the largest item in the pool?
-    // We only do this if the largest item is at least twice as big
-    // as the one we want to add. This gives priority to smaller
-    // items and avoids large items trashing the pool.
-    if (FPool.Count = 0) or (FPoolSize + Map.ByteCount - FPool.Last.ByteCount > FMaxSize) then
+    // Map is simply too big to ever fit in the pool
+    if (TargetByteCount > FMaxSize) then
     begin
       Map.Free;
       exit;
-    end else
-      PurgeFromPool(FPool.Count-1);
-    // Fall though to insert in pool
+    end;
+
+    // Evict least-recently-used entries (lowest Timestamp) until there is room,
+    // preserving active surfaces of all sizes rather than biasing by size.
+    while (FPool.Count > 0) and (FPoolSize + TargetByteCount > FMaxSize) do
+    begin
+      OldestIdx := 0;
+      OldestTimestamp := FPool.List[0].Timestamp;
+      for i := 1 to FPool.Count - 1 do
+        if (FPool.List[i].Timestamp < OldestTimestamp) then
+        begin
+          OldestTimestamp := FPool.List[i].Timestamp;
+          OldestIdx := i;
+        end;
+      PurgeFromPool(OldestIdx);
+    end;
   end;
 
-  // Insert ordered by ByteCount
-  TargetByteCount := Map.ByteCount;
+  // Insert ordered by buffer size
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
-  while LowIdx <= HighIdx do
+  while (LowIdx <= HighIdx) do
   begin
-    MidIdx := (LowIdx + HighIdx) div 2;
-    MidByteCount := FPool[MidIdx].ByteCount;
-    if (TargetByteCount < MidByteCount) then
-      HighIdx := MidIdx - 1
+    Index := (LowIdx + HighIdx) div 2;
+    TestByteCount := FPool.List[Index].Size;
+    if (TargetByteCount < TestByteCount) then
+      HighIdx := Index - 1
     else
-      LowIdx := MidIdx + 1;
+      LowIdx := Index + 1;
   end;
 
-  FPool.Insert(LowIdx, Map);
+  Inc(FClock); // Tick, tock
+
+  PoolEntry.Element := Map;
+  PoolEntry.Size := TargetByteCount;
+  PoolEntry.Generation := FGeneration;
+  PoolEntry.Timestamp := FClock;
+  FPool.Insert(LowIdx, PoolEntry);
 
 {$ifdef DEBUG}
   Map.BeginLockUpdate; // For debug: Signal that bitmap is in pool
 {$endif DEBUG}
-  Inc(FPoolSize, Map.ByteCount);
+  Inc(FPoolSize, TargetByteCount);
 
 {$else}
   Map.Free;
@@ -1490,9 +1566,9 @@ end;
 
 function TSvgBitmapPool.CandidateWouldReallocate(Candidate: TCustomBitmap32; TargetSize: Int64): boolean;
 begin
-  if (Candidate.Backend is TMemoryBackend) and (TMemoryBackend(Candidate.Backend).MaxOversize <> 0) then
+  if (TMemoryBackend(Candidate.Backend).MaxOversize <> 0) then
   begin
-    Result := (Candidate.ByteCount - TargetSize > TMemoryBackend(Candidate.Backend).MaxOversize);
+    Result := (GetMapBufferSize(Candidate) - TargetSize > TMemoryBackend(Candidate.Backend).MaxOversize);
   end else
     Result := False;
 end;
@@ -1503,6 +1579,11 @@ begin
   TMemoryBackend(Result.Backend).MaxOversize := BitmapMaxOversize;
   // Prevent update notification overhead; Nobody's listening
   Result.BeginLockUpdate;
+end;
+
+function TSvgBitmapPool.GetMapBufferSize(Map: TCustomBitmap32): Int64;
+begin
+  Result := TMemoryBackend(Map.Backend).Size;
 end;
 
 procedure TSvgBitmapPool.PrepareMap(Map: TCustomBitmap32);
@@ -1543,6 +1624,7 @@ begin
   FBitmapPool := TSvgBitmapPool.Create;
   FBitmapPool.BitmapMaxOversize := cBitmapMaxOversize;
   FBitmapPool.MaxSize := cBitmapPoolMaxSize;
+  FBitmapPool.MaxAge := cBitmapPoolMaxAge;
   FProcessingMode := pmSecureStatic;
   FThemeFillColor := TSvgColor.Unset;
   FThemeStrokeColor := TSvgColor.Unset;
@@ -1858,6 +1940,7 @@ var
   FloatRoi: TFloatRect;
   RoiRect: TRect;
   NeedsOffscreen: Boolean;
+  NodeOpacityFactor: Single;
   EffectiveBlendMode: TSvgBlendMode;
   RenderBmp, OffscreenBmp: TCustomBitmap32;
   FillColor, StrokeColor: TSvgColor;
@@ -2040,10 +2123,18 @@ begin
     Exit;
   end;
 
+  if (HasMarkers) then
+    // Note: Markers are in user space
+    MarkerVertices := APathNode.GetMarkerVertices(FViewportRect)
+  else
+    MarkerVertices := nil;
+  HasMarkers := HasMarkers and (MarkerVertices <> nil);
+
   // Per W3C SVG 1.1 Specification §15.2, when rendering the SourceGraphic input for a filter,
   // the target node's clip-path, mask, opacity, and mix-blend-mode are bypassed up front
   // so the filter primitives operate on unclipped raw graphic content. Those presentation
   // properties are subsequently applied to the filtered result surface in RenderFilter.
+  NodeOpacityFactor := 1.0;
   if (APathNode = FFilteredNode) then
   begin
     EffectiveBlendMode := bmNormal;
@@ -2052,15 +2143,19 @@ begin
   begin
     EffectiveBlendMode := GetEffectiveMixBlendMode(APathNode);
     NeedsOffscreen := (EffectiveBlendMode <> bmNormal) or (APathNode.ResolvedClipPath <> nil) or
-                      (APathNode.ResolvedMask <> nil) or (APathNode.Opacity < 1.0);
+                      (APathNode.ResolvedMask <> nil);
+    if (not NeedsOffscreen) and (APathNode.Opacity < 1.0) then
+    begin
+      // Offscreen isolation for element opacity is only needed when multiple paint layers
+      // (fill + stroke, or markers) can overlap each other. For a single paint layer,
+      // folding opacity directly into fill/stroke opacity produces the exact same result
+      // without allocating, clearing, or blending an offscreen surface.
+      if HasMarkers or (HasFill and (StrokePoints <> nil)) then
+        NeedsOffscreen := True
+      else
+        NodeOpacityFactor := APathNode.Opacity;
+    end;
   end;
-
-  if (HasMarkers) then
-    // Note: Markers are in user space
-    MarkerVertices := APathNode.GetMarkerVertices(FViewportRect)
-  else
-    MarkerVertices := nil;
-  HasMarkers := HasMarkers and (MarkerVertices <> nil);
 
   OffscreenBmp := nil;
   try
@@ -2111,7 +2206,7 @@ begin
                     FillPaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
+                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity * NodeOpacityFactor, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
               end;
 
             poStroke:
@@ -2130,7 +2225,7 @@ begin
                     StrokePaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
+                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity * NodeOpacityFactor, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
               end;
 
             poMarkers:
@@ -3218,6 +3313,115 @@ begin
 end;
 //------------------------------------------------------------------------------
 
+function TSvgRenderer.CanUseScreenSpaceFilter(AFilterNode: TSvgFilterNode; ANode: TSvgNode; const TotalMat: TFloatMatrixHelper;
+  const NodeBounds, UserFilterRegionRect: TFloatRect; out BlurMarginLocal: Single): Boolean;
+var
+  Node: TSvgNode;
+  BlurNode: TSvgFeGaussianBlurNode;
+  PrimitiveCount: Integer;
+  Scale, StdDevX, StdDevY, MaxStdDev, RadiusX, RadiusY: Single;
+  EffectiveLocalBounds: TFloatRect;
+  PathNode: TSvgPathNode;
+  StrokeWidth: Single;
+  StrokeColor: TSvgColor;
+  HasStroke: Boolean;
+begin
+  Result := False;
+  BlurMarginLocal := 0.0;
+
+  // 1. Exclude elements with clip-path or mask to avoid altering post-filter transform semantics.
+  if (ANode.ResolvedClipPath <> nil) or (ANode.ResolvedMask <> nil) then
+    Exit;
+
+  // 2. Transform must be a similarity transform (uniform scale + rotation/reflection + translation,
+  //    with zero shear and zero anisotropic scale) so an isotropic Gaussian kernel is invariant.
+  if not TotalMat.IsSimilarity then
+    Exit;
+
+  // 3. Restrict to primitiveUnits="userSpaceOnUse" (for objectBoundingBox, stdDeviation scales
+  //    independently by BBoxWidth and BBoxHeight).
+  if (AFilterNode.PrimitiveUnits <> guUserSpaceOnUse) then
+    Exit;
+
+  // 4. Filter primitive graph must contain exactly one TSvgFeGaussianBlurNode child.
+  BlurNode := nil;
+  PrimitiveCount := 0;
+  for Node in AFilterNode.Children do
+  begin
+    if not (Node is TSvgFilterPrimitiveNode) then
+      Continue;
+
+    Inc(PrimitiveCount);
+    if (PrimitiveCount > 1) or not (Node is TSvgFeGaussianBlurNode) then
+      Exit;
+
+    BlurNode := TSvgFeGaussianBlurNode(Node);
+  end;
+
+  if (BlurNode = nil) then
+    Exit;
+
+  // Input must be SourceGraphic (default) and no explicit primitive subregion overrides
+  // (a rotated primitive subregion rectangle would clip at an angle).
+  if (BlurNode.ResolvedIn1.Kind <> fikSourceGraphic) then
+    Exit;
+
+  if ([fppX, fppY, fppWidth, fppHeight] * BlurNode.Specified <> []) then
+    Exit;
+
+  // Blur must be isotropic (or below the minimum blur radius in both axes).
+  Scale := TotalMat.GetScale;
+  if (Scale <= 1e-6) then
+    Exit;
+
+  StdDevX := BlurNode.StdDeviationX;
+  StdDevY := BlurNode.StdDeviationY;
+  RadiusX := StdDevX * GaussianSigmaToRadius * Scale;
+  RadiusY := StdDevY * GaussianSigmaToRadius * Scale;
+
+  if (Abs(StdDevX - StdDevY) >= 1e-4) and not ((RadiusX < Blur32MinRadius) and (RadiusY < Blur32MinRadius)) then
+    Exit;
+
+  // 5. Filter region clipping safety check (W3C SVG 1.1 §15.5):
+  //    Verify that the element's local bounds (including stroke) inflated by the Gaussian blur
+  //    kernel support lie entirely inside UserFilterRegionRect, so the rotated filter region
+  //    never clips the blurred output.
+  EffectiveLocalBounds := NodeBounds;
+  if (ANode is TSvgPathNode) then
+  begin
+    PathNode := TSvgPathNode(ANode);
+    StrokeWidth := PathNode.GetSizePx(PathNode.Stroke.Width, FViewportRect.Width);
+    if (PathNode.Stroke.ResolvedPaintServer = nil) then
+      StrokeColor := GetEffectiveColor(PathNode, PathNode.Stroke.Color, tcStroke)
+    else
+      StrokeColor := TSvgColor.Unset;
+    HasStroke := (StrokeWidth > 0) and ((PathNode.Stroke.ResolvedPaintServer <> nil) or (StrokeColor.IsVisible));
+
+    if HasStroke then
+    begin
+      StrokeWidth := StrokeWidth * 0.5;
+      if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
+        StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
+
+      GR32.InflateRect(EffectiveLocalBounds, StrokeWidth, StrokeWidth);
+    end;
+  end;
+
+  if (RadiusX < Blur32MinRadius) and (RadiusY < Blur32MinRadius) then
+    BlurMarginLocal := 0.0
+  else
+  begin
+    MaxStdDev := Max(StdDevX, StdDevY);
+    BlurMarginLocal := Min(100.0 / Scale, MaxStdDev * GaussianSigmaToRadius);
+  end;
+
+  Result :=
+    (EffectiveLocalBounds.Left - BlurMarginLocal >= UserFilterRegionRect.Left) and
+    (EffectiveLocalBounds.Top - BlurMarginLocal >= UserFilterRegionRect.Top) and
+    (EffectiveLocalBounds.Right + BlurMarginLocal <= UserFilterRegionRect.Right) and
+    (EffectiveLocalBounds.Bottom + BlurMarginLocal <= UserFilterRegionRect.Bottom);
+end;
+
 procedure TSvgRenderer.RenderFilter(ATarget: TCustomBitmap32; AFilterNode: TSvgFilterNode; ANode: TSvgNode);
 var
   FilterContext: TFilterContext;
@@ -3230,6 +3434,8 @@ var
   StrokeWidth, BBoxWidth, BBoxHeight: Single;
   FilterRegionWidth, FilterRegionHeight: Single;
   NodeBounds, UserFilterRegionRect: TFloatRect;
+  OrigNodeBoundsEmpty: Boolean;
+  BlurMarginLocal: Single;
   Pts: array[0..3] of TFloatPoint;
   StrokeColor: TSvgColor;
   HasStroke: boolean;
@@ -3252,9 +3458,48 @@ begin
   FilterContext.OffscreenOffset := FOffscreenOffset;
 
   TotalMat.Matrix := Mult(FTransformation.Matrix, ANode.Transform);
-  IsAxisAligned := TotalMat.IsAxisAligned;
   OneOverS_local := 1.0;
   FilterScaleFactor := 1.0;
+
+  // Calculate local-space object bounds and filter region defined on AFilterNode
+  // (x, y, width, height, filterUnits) upfront so non-axis-aligned similarity transforms
+  // can be checked for the screen-space isotropic feGaussianBlur fast path.
+  //
+  // Fallback for empty or degenerate group bounding boxes;
+  // If GetObjectBoundingBox returns empty/inverted bounds,
+  // we fall back to the target canvas/viewport dimensions,
+  // ensuring offscreen surfaces are allocated properly
+  // rather than disappearing.
+  // See identical logic in TSvgRenderer.RenderNode & TSvgRenderer.RenderGroupNode
+  NodeBounds := ANode.GetObjectBoundingBox(FViewportRect);
+  OrigNodeBoundsEmpty := NodeBounds.IsEmpty;
+  if (OrigNodeBoundsEmpty) then
+    NodeBounds := FViewportRect;
+
+  BBoxWidth := NodeBounds.Right - NodeBounds.Left;
+  BBoxHeight := NodeBounds.Bottom - NodeBounds.Top;
+  // We have already handled these cases above, but whatever
+  if BBoxWidth <= 0 then BBoxWidth := 1.0;
+  if BBoxHeight <= 0 then BBoxHeight := 1.0;
+
+  if AFilterNode.FilterUnits = guObjectBoundingBox then
+  begin
+    // Note: Value returned by ToPixels is always treated as a factor
+    UserFilterRegionRect.Left := NodeBounds.Left + AFilterNode.GetSizePx(AFilterNode.X, 1.0) * BBoxWidth;
+    UserFilterRegionRect.Top := NodeBounds.Top + AFilterNode.GetSizePx(AFilterNode.Y, 1.0) * BBoxHeight;
+    UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, 1.0) * BBoxWidth;
+    UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, 1.0) * BBoxHeight;
+  end else
+  begin
+    UserFilterRegionRect.Left := AFilterNode.GetSizePx(AFilterNode.X, FViewportRect.Width);
+    UserFilterRegionRect.Top := AFilterNode.GetSizePx(AFilterNode.Y, FViewportRect.Height);
+    UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, FViewportRect.Width);
+    UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, FViewportRect.Height);
+  end;
+
+  IsAxisAligned := TotalMat.IsAxisAligned;
+  if (not IsAxisAligned) and (not OrigNodeBoundsEmpty) then
+    IsAxisAligned := CanUseScreenSpaceFilter(AFilterNode, ANode, TotalMat, NodeBounds, UserFilterRegionRect, BlurMarginLocal);
 
   FTransformation.Push;
   try
@@ -3276,42 +3521,25 @@ begin
 
     // 1. Calculate source bounds in screen/target space at full resolution.
 
-    if ANode is TSvgPathNode then
+    if (ANode is TSvgPathNode) and (OrigNodeBoundsEmpty) then
     begin
+      // Degenerate/1D path (e.g. horizontal/vertical line) or empty path:
+      // flatten to obtain exact bounds before applying stroke inflation.
       PathNode := TSvgPathNode(ANode);
-      NodeBounds := PathNode.GetObjectBoundingBox(FViewportRect);
       TransformedPoints := PathNode.GetPathData(FViewportRect, FTransformation, PolyClosed);
 
       if Length(TransformedPoints) > 0 then
-      begin
-        SourceBounds := PolyPolygonBounds(TransformedPoints);
-
-        StrokePoints := nil;
-        StrokeWidth := PathNode.GetSizePx(PathNode.Stroke.Width, FViewportRect.Width);
-        if (PathNode.Stroke.ResolvedPaintServer = nil) then
-          StrokeColor := GetEffectiveColor(PathNode, PathNode.Stroke.Color, tcStroke)
-        else
-          StrokeColor := TSvgColor.Unset;
-        HasStroke := (StrokeWidth > 0) and ((PathNode.Stroke.ResolvedPaintServer <> nil) or (StrokeColor.IsVisible));
-
-        if (HasStroke) then
-        begin
-          // Calculate how far beyond the polygon bounding box the stroke will potentially extend
-          StrokeWidth := StrokeWidth * FilterContext.Scale * 0.5;
-
-          if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
-            StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
-
-          GR32.InflateRect(SourceBounds, StrokeWidth, StrokeWidth);
-        end;
-
-      end else
+        SourceBounds := PolyPolygonBounds(TransformedPoints)
+      else
         SourceBounds := FloatRect(0, 0, 0, 0);
-
     end else
+    if (OrigNodeBoundsEmpty) then
+      SourceBounds := FloatRect(0, 0, 0, 0)
+    else
     begin
-      // For non-polygon nodes, calculate object bounds in world/screen space
-      NodeBounds := ANode.GetObjectBoundingBox(FViewportRect);
+      // Transform cached local-space object bounds to world/screen space.
+      // Avoids redundantly flattening TSvgPathNode Beziers twice (once for ROI
+      // bounds here and again inside RenderNodeContent).
       Pts[0] := FTransformation.Transform(FloatPoint(NodeBounds.Left, NodeBounds.Top));
       Pts[1] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Top));
       Pts[2] := FTransformation.Transform(FloatPoint(NodeBounds.Right, NodeBounds.Bottom));
@@ -3327,42 +3555,33 @@ begin
       end;
     end;
 
-    // Calculate filter region defined on AFilterNode (x, y, width, height, filterUnits)
-    //
-    // Fallback for empty or degenerate group bounding boxes;
-    // If GetObjectBoundingBox returns empty/inverted bounds,
-    // we fall back to the target canvas/viewport dimensions,
-    // ensuring offscreen surfaces are allocated properly
-    // rather than disappearing.
-    // See identical logic in TSvgRenderer.RenderNode & TSvgRenderer.RenderGroupNode
-    if (NodeBounds.IsEmpty) then
-      NodeBounds := FViewportRect;
+    if (ANode is TSvgPathNode) and (not SourceBounds.IsEmpty or (OrigNodeBoundsEmpty and (Length(TransformedPoints) > 0))) then
+    begin
+      PathNode := TSvgPathNode(ANode);
+      StrokePoints := nil;
+      StrokeWidth := PathNode.GetSizePx(PathNode.Stroke.Width, FViewportRect.Width);
+      if (PathNode.Stroke.ResolvedPaintServer = nil) then
+        StrokeColor := GetEffectiveColor(PathNode, PathNode.Stroke.Color, tcStroke)
+      else
+        StrokeColor := TSvgColor.Unset;
+      HasStroke := (StrokeWidth > 0) and ((PathNode.Stroke.ResolvedPaintServer <> nil) or (StrokeColor.IsVisible));
 
-    BBoxWidth := NodeBounds.Right - NodeBounds.Left;
-    BBoxHeight := NodeBounds.Bottom - NodeBounds.Top;
-    // We have already handled these cases above, but whatever
-    if BBoxWidth <= 0 then BBoxWidth := 1.0;
-    if BBoxHeight <= 0 then BBoxHeight := 1.0;
+      if (HasStroke) then
+      begin
+        // Calculate how far beyond the polygon bounding box the stroke will potentially extend
+        StrokeWidth := StrokeWidth * FilterContext.Scale * 0.5;
+
+        if (PathNode.Stroke.JoinStyle in [sjsMiter, sjsArcs]) then
+          StrokeWidth := StrokeWidth * Max(1.0, PathNode.Stroke.MiterLimit);
+
+        GR32.InflateRect(SourceBounds, StrokeWidth, StrokeWidth);
+      end;
+    end;
 
     FilterContext.NodeBounds := NodeBounds;
     FilterContext.BBoxWidth := BBoxWidth;
     FilterContext.BBoxHeight := BBoxHeight;
     FilterContext.PrimitiveUnits := AFilterNode.PrimitiveUnits;
-
-    if AFilterNode.FilterUnits = guObjectBoundingBox then
-    begin
-      // Note: Value returned by ToPixels is always treated as a factor
-      UserFilterRegionRect.Left := NodeBounds.Left + AFilterNode.GetSizePx(AFilterNode.X, 1.0) * BBoxWidth;
-      UserFilterRegionRect.Top := NodeBounds.Top + AFilterNode.GetSizePx(AFilterNode.Y, 1.0) * BBoxHeight;
-      UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, 1.0) * BBoxWidth;
-      UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, 1.0) * BBoxHeight;
-    end else
-    begin
-      UserFilterRegionRect.Left := AFilterNode.GetSizePx(AFilterNode.X, FViewportRect.Width);
-      UserFilterRegionRect.Top := AFilterNode.GetSizePx(AFilterNode.Y, FViewportRect.Height);
-      UserFilterRegionRect.Right := UserFilterRegionRect.Left + AFilterNode.GetSizePx(AFilterNode.Width, FViewportRect.Width);
-      UserFilterRegionRect.Bottom := UserFilterRegionRect.Top + AFilterNode.GetSizePx(AFilterNode.Height, FViewportRect.Height);
-    end;
 
     FilterRegionRect := UserFilterRegionRect;
 
@@ -6212,6 +6431,8 @@ begin
   finally
     FTransformation.Pop;
   end;
+
+  FBitmapPool.Sweep; // Sweep stale pool entries
 end;
 
 procedure TSvgRenderer.RenderDocument(ATarget: TCustomBitmap32; ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect);
