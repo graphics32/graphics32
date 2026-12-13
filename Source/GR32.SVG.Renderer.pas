@@ -90,13 +90,27 @@ uses
 //------------------------------------------------------------------------------
 type
   TMapPool<T: TCustomMap; TElement> = class abstract(TObject)
+  private type
+    TPoolEntry = record
+      Element: T;
+      Size: Int64;
+    end;
+{$if not defined(FPC)}
+    TPool = TList<TPoolEntry>; // List of maps ordered by byte size. Smallest first.
+{$else}
+    TPool = class(TList<TPoolEntry>)
+    public
+      property List: TArray<TPoolEntry> read FItems;
+    end;
+{$ifend}
   private
-    FPool: TObjectList<T>; // List of maps ordered by byte size. Smallest first.
+    FPool: TPool;
     FMaxSize: Int64;
     FPoolSize: Int64;
   protected
     function CreateNewMap: T; virtual; abstract;
     procedure PrepareMap(Map: T); virtual;
+    function GetMapBufferSize(Map: T): Int64; virtual;
     function CandidateWouldReallocate(Candidate: T; TargetSize: Int64): boolean; virtual;
     procedure PurgeFromPool(Index: integer);
   public
@@ -126,6 +140,7 @@ type
   protected
     function CreateNewMap: TCustomBitmap32; override;
     procedure PrepareMap(Map: TCustomBitmap32); override;
+    function GetMapBufferSize(Map: TCustomBitmap32): Int64; override;
     function CandidateWouldReallocate(Candidate: TCustomBitmap32; TargetSize: Int64): boolean; override;
   public
     procedure Release(Map: TCustomBitmap32); override;
@@ -1293,38 +1308,48 @@ end;
 constructor TMapPool<T, TElement>.Create(AMaxSize: Int64);
 begin
   inherited Create;
-  FPool := TObjectList<T>.Create(True);
+  FPool := TPool.Create;
   FMaxSize := AMaxSize;
 end;
 
 destructor TMapPool<T, TElement>.Destroy;
 begin
+  Clear;
   FPool.Free;
   inherited Destroy;
+end;
+
+function TMapPool<T, TElement>.GetMapBufferSize(Map: T): Int64;
+begin
+  Result := Map.ByteCount;
 end;
 
 function TMapPool<T, TElement>.Acquire(AWidth, AHeight: Integer; AClear: Boolean): T;
 var
   LowIdx, HighIdx, MidIdx, CandidateIdx: Integer;
-  TargetSize, CandidateSize: Int64;
+  TargetSize, CandidateSize, TestSize: Int64;
   Candidate: T;
   i: integer;
 begin
   // Binary search the pool for candidate surface with existing buffer size (in
   // bytes) sufficient for requested bounds, in order to avoid costly buffer
   // reallocations.
+  Candidate := nil;
+  CandidateSize := 0;
   CandidateIdx := -1;
   TargetSize := AWidth * AHeight * SizeOf(TElement);
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
-  while LowIdx <= HighIdx do
+  while (LowIdx <= HighIdx) do
   begin
     MidIdx := (LowIdx + HighIdx) div 2;
-    Candidate := FPool[MidIdx];
-    CandidateSize := Candidate.ByteCount;
-    if (CandidateSize >= TargetSize) then
+    TestSize := FPool.List[MidIdx].Size;
+    if (TestSize >= TargetSize) then
     begin
       CandidateIdx := MidIdx;
+      Candidate := FPool.List[CandidateIdx].Element;
+      CandidateSize := TestSize;
+
       if (CandidateSize = TargetSize) then
         break;
       HighIdx := MidIdx - 1;
@@ -1335,14 +1360,13 @@ begin
   // If the candidate is oversize and would cause a reallocation
   // once resized below, we might as well keep it in the pool and
   // instead create a new item
-  if (CandidateIdx <> -1) then
+  if (Candidate <> nil) then
   begin
-    Candidate := FPool[CandidateIdx];
-    if (Candidate.ByteCount > TargetSize) and CandidateWouldReallocate(Candidate, TargetSize) then
-       CandidateIdx := -1;
+    if (CandidateSize > TargetSize) and CandidateWouldReallocate(Candidate, TargetSize) then
+       Candidate := nil;
   end;
 
-  if (CandidateIdx = -1) then
+  if (Candidate = nil) then
   begin
     // Instantiate a new map if no candidate with sufficient buffer dimensions
     // exists in pool
@@ -1393,16 +1417,9 @@ begin
     end;
   end else
   begin
-{$if not defined(FPC)}
-{$if (CompilerVersion >= 33.0)} // Delphi 10.3?
-    Result := FPool.ExtractAt(CandidateIdx);
-{$else} // Delphi 10.2 doesn't have ExtractAt
-    Result := FPool.Extract(FPool[CandidateIdx]);
-{$ifend}
-{$else LetsMimicTheGrownupsButFail}
-    Result := FPool.ExtractIndex(CandidateIdx);
-{$ifend}
-    Dec(FPoolSize, Result.ByteCount);
+    Result := Candidate;
+    FPool.Delete(CandidateIdx);
+    Dec(FPoolSize, CandidateSize);
 
     // Set dimensions. If we're lucky then this doesn't cause a reallocation
     Result.SetSize(AWidth, AHeight, AClear);
@@ -1420,8 +1437,13 @@ begin
 end;
 
 procedure TMapPool<T, TElement>.Clear;
+var
+  i: integer;
 begin
+  for i := 0 to FPool.Count-1 do
+    FPool.List[i].Element.Free;
   FPool.Clear;
+  FPoolSize := 0;
 end;
 
 procedure TMapPool<T, TElement>.PrepareMap(Map: T);
@@ -1430,7 +1452,8 @@ end;
 
 procedure TMapPool<T, TElement>.PurgeFromPool(Index: integer);
 begin
-  Dec(FPoolSize, FPool[Index].ByteCount);
+  FPool.List[Index].Element.Free;
+  Dec(FPoolSize, FPool.List[Index].Size);
   FPool.Delete(Index);
 end;
 
@@ -1439,21 +1462,24 @@ procedure TMapPool<T, TElement>.Release(Map: T);
 var
   LowIdx, HighIdx, MidIdx: Integer;
   TargetByteCount, MidByteCount: Int64;
+  PoolEntry: TPoolEntry;
 {$ifend}
 begin
-  if Map = nil then
+  if (Map = nil) then
     exit;
 
 {$if defined(SVG32_CACHE_BITMAPS)}
 
+  TargetByteCount := GetMapBufferSize(Map);
+
   // Is there room in the pool?
-  if (FMaxSize > 0) and (FPoolSize + Map.ByteCount > FMaxSize) then
+  if (FMaxSize > 0) and (FPoolSize + TargetByteCount > FMaxSize) then
   begin
     // Can we make room by deleting the largest item in the pool?
     // We only do this if the largest item is at least twice as big
     // as the one we want to add. This gives priority to smaller
     // items and avoids large items trashing the pool.
-    if (FPool.Count = 0) or (FPoolSize + Map.ByteCount - FPool.Last.ByteCount > FMaxSize) then
+    if (FPool.Count = 0) or (FPoolSize + TargetByteCount - FPool.Last.Size > FMaxSize) then
     begin
       Map.Free;
       exit;
@@ -1463,25 +1489,26 @@ begin
   end;
 
   // Insert ordered by ByteCount
-  TargetByteCount := Map.ByteCount;
   LowIdx := 0;
   HighIdx := FPool.Count - 1;
   while LowIdx <= HighIdx do
   begin
     MidIdx := (LowIdx + HighIdx) div 2;
-    MidByteCount := FPool[MidIdx].ByteCount;
+    MidByteCount := FPool.List[MidIdx].Size;
     if (TargetByteCount < MidByteCount) then
       HighIdx := MidIdx - 1
     else
       LowIdx := MidIdx + 1;
   end;
 
-  FPool.Insert(LowIdx, Map);
+  PoolEntry.Element := Map;
+  PoolEntry.Size := TargetByteCount;
+  FPool.Insert(LowIdx, PoolEntry);
 
 {$ifdef DEBUG}
   Map.BeginLockUpdate; // For debug: Signal that bitmap is in pool
 {$endif DEBUG}
-  Inc(FPoolSize, Map.ByteCount);
+  Inc(FPoolSize, TargetByteCount);
 
 {$else}
   Map.Free;
@@ -1492,9 +1519,9 @@ end;
 
 function TSvgBitmapPool.CandidateWouldReallocate(Candidate: TCustomBitmap32; TargetSize: Int64): boolean;
 begin
-  if (Candidate.Backend is TMemoryBackend) and (TMemoryBackend(Candidate.Backend).MaxOversize <> 0) then
+  if (TMemoryBackend(Candidate.Backend).MaxOversize <> 0) then
   begin
-    Result := (Candidate.ByteCount - TargetSize > TMemoryBackend(Candidate.Backend).MaxOversize);
+    Result := (GetMapBufferSize(Candidate) - TargetSize > TMemoryBackend(Candidate.Backend).MaxOversize);
   end else
     Result := False;
 end;
@@ -1505,6 +1532,11 @@ begin
   TMemoryBackend(Result.Backend).MaxOversize := BitmapMaxOversize;
   // Prevent update notification overhead; Nobody's listening
   Result.BeginLockUpdate;
+end;
+
+function TSvgBitmapPool.GetMapBufferSize(Map: TCustomBitmap32): Int64;
+begin
+  Result := TMemoryBackend(Map.Backend).Size;
 end;
 
 procedure TSvgBitmapPool.PrepareMap(Map: TCustomBitmap32);
