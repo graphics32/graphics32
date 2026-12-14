@@ -54,6 +54,7 @@ type
     procedure TestHslToRgb;
     procedure TestSvgKeywordDictionary;
     procedure TestSvgClipRectParse;
+    procedure TestSvgClipShapeParse;
   end;
 
 implementation
@@ -316,6 +317,114 @@ begin
   CheckTrue(TSvgClipRect.Parse('rect(10,,20,30)').IsAuto, 'double comma should be invalid');
   CheckTrue(TSvgClipRect.Parse('rect(foo, 10, 10, 10)').IsAuto, 'non-numeric token should be invalid');
   CheckTrue(TSvgClipRect.Parse('circle(10, 10, 10, 10)').IsAuto, 'non-rect function should be invalid');
+end;
+
+procedure TTestSvgTypes.TestSvgClipShapeParse;
+var
+  Shape: TSvgClipShape;
+begin
+  // Default shorthand: circle()
+  CheckTrue(TSvgClipShape.TryParse('circle()', Shape), 'circle() should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskCircle), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.CircleRadius.Kind));
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterX.Edge));
+  CheckEquals(50.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.CircleCenterX.Offset.UnitType));
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterY.Edge));
+  CheckEquals(50.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.CircleCenterY.Offset.UnitType));
+
+  // Geometry box after and before circle()
+  CheckTrue(TSvgClipShape.TryParse('circle() stroke-box', Shape), 'circle() stroke-box should parse');
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('view-box circle()', Shape), 'view-box circle() should parse');
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('CIRCLE( 50px ) FILL-BOX', Shape), 'case-insensitive circle + fill-box should parse');
+  CheckEquals(Ord(cgbFillBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(crkLength), Ord(Shape.CircleRadius.Kind));
+  CheckEquals(50.0, Shape.CircleRadius.Value.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.CircleRadius.Value.UnitType));
+
+  // Percentage radius and keyword radii
+  CheckTrue(TSvgClipShape.TryParse('circle(40%)', Shape));
+  CheckEquals(Ord(crkLength), Ord(Shape.CircleRadius.Kind));
+  CheckEquals(40.0, Shape.CircleRadius.Value.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.CircleRadius.Value.UnitType));
+
+  CheckTrue(TSvgClipShape.TryParse('circle(farthest-side)', Shape));
+  CheckEquals(Ord(crkFarthestSide), Ord(Shape.CircleRadius.Kind));
+
+  CheckTrue(TSvgClipShape.TryParse('circle(closest-side)', Shape));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.CircleRadius.Kind));
+
+  // Zero radius is valid
+  CheckTrue(TSvgClipShape.TryParse('circle(0)', Shape));
+  CheckEquals(Ord(crkLength), Ord(Shape.CircleRadius.Kind));
+  CheckEquals(0.0, Shape.CircleRadius.Value.Value, 1E-4);
+
+  // Position: 1-value forms
+  CheckTrue(TSvgClipShape.TryParse('circle(at left)', Shape));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.CircleRadius.Kind));
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterX.Edge));
+  CheckEquals(0.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(50.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('circle(at bottom)', Shape));
+  CheckEquals(50.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeEnd), Ord(Shape.CircleCenterY.Edge));
+  CheckEquals(0.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('circle(20px at 30px)', Shape));
+  CheckEquals(20.0, Shape.CircleRadius.Value.Value, 1E-4);
+  CheckEquals(30.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.CircleCenterX.Offset.UnitType));
+  CheckEquals(50.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.CircleCenterY.Offset.UnitType));
+
+  // Position: 2-value forms (including reversed keyword order)
+  CheckTrue(TSvgClipShape.TryParse('circle(50% at top right)', Shape));
+  CheckEquals(Ord(cpeEnd), Ord(Shape.CircleCenterX.Edge));
+  CheckEquals(0.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterY.Edge));
+  CheckEquals(0.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('circle(30px at -10px 25%)', Shape));
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterX.Edge));
+  CheckEquals(-10.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterY.Edge));
+  CheckEquals(25.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+
+  // Position: 3-value and 4-value edge-offset forms
+  CheckTrue(TSvgClipShape.TryParse('circle(at right 10px center)', Shape));
+  CheckEquals(Ord(cpeEnd), Ord(Shape.CircleCenterX.Edge));
+  CheckEquals(10.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeStart), Ord(Shape.CircleCenterY.Edge));
+  CheckEquals(50.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('circle(farthest-side at right 10px bottom 20%) border-box', Shape));
+  CheckEquals(Ord(cgbBorderBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(crkFarthestSide), Ord(Shape.CircleRadius.Kind));
+  CheckEquals(Ord(cpeEnd), Ord(Shape.CircleCenterX.Edge));
+  CheckEquals(10.0, Shape.CircleCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeEnd), Ord(Shape.CircleCenterY.Edge));
+  CheckEquals(20.0, Shape.CircleCenterY.Offset.Value, 1E-4);
+
+  // Invalid inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('', Shape), 'empty string should fail');
+  CheckFalse(TSvgClipShape.TryParse('none', Shape), 'none should fail');
+  CheckFalse(TSvgClipShape.TryParse('url(#clip1)', Shape), 'url() should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle(-10px)', Shape), 'negative radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle(-5%)', Shape), 'negative percentage radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle(50px at)', Shape), 'missing position after at should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle(50px 50px)', Shape), 'position without at keyword should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle(at top 10px)', Shape), 'invalid 2-value vertical keyword + length should fail');
+  CheckFalse(TSvgClipShape.TryParse('fill-box circle() stroke-box', Shape), 'duplicate geometry-box should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle() invalid-box', Shape), 'unknown geometry-box should fail');
+  CheckFalse(TSvgClipShape.TryParse('circle(50px', Shape), 'unclosed paren should fail');
 end;
 
 initialization

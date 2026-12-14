@@ -461,6 +461,7 @@ type
     FClip: TSvgClipRect;
     FOpacity: Single;
     FClipPathID: UTF8String;
+    FClipPathShape: TSvgClipShape;
     FMaskID: UTF8String;
     FResolvedClipPath: TSvgClipPathNode;
     FResolvedMask: TSvgMaskNode;
@@ -504,6 +505,7 @@ type
     function GetVisible: Boolean;
     procedure SetVisible(const Value: Boolean);
     function GetIsRendering: boolean;
+    function GetHasClipPath: Boolean;
   protected
     function GetIsDisplayNone: Boolean;
     function GetIsRenderable: Boolean; virtual;
@@ -582,6 +584,8 @@ type
     property Clip: TSvgClipRect read FClip write FClip;
     property Opacity: Single read FOpacity write FOpacity;
     property ClipPathID: UTF8String read FClipPathID write FClipPathID;
+    property ClipPathShape: TSvgClipShape read FClipPathShape write FClipPathShape;
+    property HasClipPath: Boolean read GetHasClipPath;
     property MaskID: UTF8String read FMaskID write FMaskID;
     property ResolvedClipPath: TSvgClipPathNode read FResolvedClipPath write FResolvedClipPath;
     property ResolvedMask: TSvgMaskNode read FResolvedMask write FResolvedMask;
@@ -3325,6 +3329,7 @@ begin
   FClip := TSvgClipRect.Auto;
   FOpacity := 1.0;
   FClipPathID := '';
+  FClipPathShape := TSvgClipShape.None;
   FMaskID := '';
   FResolvedClipPath := nil;
   FResolvedMask := nil;
@@ -3445,6 +3450,11 @@ begin
   Result := (nsRendering in FState);
 end;
 
+function TSvgNode.GetHasClipPath: Boolean;
+begin
+  Result := (FResolvedClipPath <> nil) or (not FClipPathShape.IsNone);
+end;
+
 procedure TSvgNode.BeginRender;
 begin
   Include(FState, nsRendering);
@@ -3521,6 +3531,7 @@ begin
   Result.FClip := FClip;
   Result.FOpacity := FOpacity;
   Result.FClipPathID := FClipPathID;
+  Result.FClipPathShape := FClipPathShape;
   Result.FMaskID := FMaskID;
   Result.FResolvedClipPath := FResolvedClipPath;
   Result.FResolvedMask := FResolvedMask;
@@ -4226,6 +4237,7 @@ var
   Val: TValuePUtf8Char;
   WhiteSpaceValue: TSvgWhiteSpace;
   FontKerningValue: TSvgFontKerning;
+  ClipShape: TSvgClipShape;
 begin
   case AKeyword of
     attrId:
@@ -4397,7 +4409,34 @@ begin
         FClip := TSvgClipRect.Parse(AValue);
 
     attrClipPath:
-      FClipPathID := AValue.ToUtf8;
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('none') then
+        begin
+          FClipPathID := '';
+          FClipPathShape := TSvgClipShape.None;
+        end else
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent <> nil) then
+          begin
+            FClipPathID := FParent.ClipPathID;
+            FClipPathShape := FParent.ClipPathShape;
+          end;
+        end else
+        if Val.StartsText('url(', False) then
+        begin
+          FClipPathID := Val.ToUtf8;
+          FClipPathShape := TSvgClipShape.None;
+        end else
+        if TSvgClipShape.TryParse(Val, ClipShape) then
+        begin
+          FClipPathShape := ClipShape;
+          FClipPathID := '';
+        end;
+      end;
 
     attrMask:
       FMaskID := AValue.ToUtf8;
