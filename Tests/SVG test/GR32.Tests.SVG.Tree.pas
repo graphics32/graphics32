@@ -96,6 +96,7 @@ type
     procedure TestXmlSpaceAndMixedTSpanWhitespace;
     procedure TestTextAreaWhiteSpaceModes;
     procedure TestKerningAndFontKerningParsingAndInheritance;
+    procedure TestClipPathCircleParsing;
   end;
 
 implementation
@@ -2357,6 +2358,90 @@ begin
       CheckFalse(ClonedNode.Kerning.IsAuto);
       CheckEquals(4.0, ClonedNode.GetKerningPx(200.0), 0.001);
       CheckEquals(Ord(kernNone), Ord(ClonedNode.FontKerning));
+    finally
+      ClonedNode.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestClipPathCircleParsing;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  rDefault, rStroke, rView, rCss, rInline, rOverrideNone, rInvalid: TSvgNode;
+  ClonedNode: TSvgNode;
+begin
+  xml := '<svg width="200" height="200">' +
+         '  <style>.css-clip { clip-path: circle(35px at 25% 75%) view-box; }</style>' +
+         '  <defs><clipPath id="c1"><rect width="10" height="10"/></clipPath></defs>' +
+         '  <rect id="rDefault" x="20" y="20" width="160" height="160" clip-path="circle()"/>' +
+         '  <rect id="rStroke" x="40" y="40" width="120" height="120" clip-path="circle() stroke-box"/>' +
+         '  <rect id="rView" x="20" y="20" width="160" height="160" clip-path="view-box circle(farthest-side at left 10px top 20px)"/>' +
+         '  <rect id="rCss" class="css-clip" width="100" height="100"/>' +
+         '  <rect id="rInline" style="clip-path: circle(40% at center);" width="100" height="100"/>' +
+         '  <rect id="rOverrideNone" clip-path="circle()" style="clip-path: none;" width="100" height="100"/>' +
+         '  <rect id="rInvalid" clip-path="circle(-10px)" width="100" height="100"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should not be nil');
+  try
+    rDefault := docNode.FindNodeById('rDefault');
+    Check(rDefault <> nil);
+    CheckTrue(rDefault.HasClipPath, 'rDefault should have clip-path');
+    CheckEquals('', string(rDefault.ClipPathID));
+    CheckEquals(Ord(cskCircle), Ord(rDefault.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbDefault), Ord(rDefault.ClipPathShape.GeometryBox));
+    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.CircleRadius.Kind));
+
+    rStroke := docNode.FindNodeById('rStroke');
+    Check(rStroke <> nil);
+    CheckTrue(rStroke.HasClipPath);
+    CheckEquals(Ord(cskCircle), Ord(rStroke.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbStrokeBox), Ord(rStroke.ClipPathShape.GeometryBox));
+
+    rView := docNode.FindNodeById('rView');
+    Check(rView <> nil);
+    CheckTrue(rView.HasClipPath);
+    CheckEquals(Ord(cgbViewBox), Ord(rView.ClipPathShape.GeometryBox));
+    CheckEquals(Ord(crkFarthestSide), Ord(rView.ClipPathShape.CircleRadius.Kind));
+    CheckEquals(10.0, rView.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
+    CheckEquals(20.0, rView.ClipPathShape.CircleCenterY.Offset.Value, 1E-4);
+
+    rCss := docNode.FindNodeById('rCss');
+    Check(rCss <> nil);
+    CheckTrue(rCss.HasClipPath);
+    CheckEquals(Ord(cskCircle), Ord(rCss.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbViewBox), Ord(rCss.ClipPathShape.GeometryBox));
+    CheckEquals(35.0, rCss.ClipPathShape.CircleRadius.Value.Value, 1E-4);
+    CheckEquals(25.0, rCss.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
+    CheckEquals(75.0, rCss.ClipPathShape.CircleCenterY.Offset.Value, 1E-4);
+
+    rInline := docNode.FindNodeById('rInline');
+    Check(rInline <> nil);
+    CheckTrue(rInline.HasClipPath);
+    CheckEquals(40.0, rInline.ClipPathShape.CircleRadius.Value.Value, 1E-4);
+    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.CircleRadius.Value.UnitType));
+
+    rOverrideNone := docNode.FindNodeById('rOverrideNone');
+    Check(rOverrideNone <> nil);
+    CheckFalse(rOverrideNone.HasClipPath, 'style clip-path: none should clear presentation attribute clip-path');
+    CheckTrue(rOverrideNone.ClipPathShape.IsNone);
+
+    rInvalid := docNode.FindNodeById('rInvalid');
+    Check(rInvalid <> nil);
+    CheckFalse(rInvalid.HasClipPath, 'invalid negative circle radius should be ignored');
+
+    // Verify Clone preserves ClipPathShape
+    ClonedNode := rView.Clone;
+    try
+      CheckTrue(ClonedNode.HasClipPath);
+      CheckEquals(Ord(cskCircle), Ord(ClonedNode.ClipPathShape.Kind));
+      CheckEquals(Ord(cgbViewBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
+      CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.CircleRadius.Kind));
+      CheckEquals(10.0, ClonedNode.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
     finally
       ClonedNode.Free;
     end;
