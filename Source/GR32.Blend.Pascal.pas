@@ -494,10 +494,29 @@ end;
 //   W  = M * Fa                                   (0..65025, not rounded)
 //   Bc = Round((Fc * W + Bc * (65025 - W)) / 65025)
 //   Ba = 255
+//
+// - Calculated with one multiplication per channel:
+//
+//     Round((Fc * W + Bc * (65025 - W)) / 65025) = Bc + Round((Fc - Bc) * W / 65025)
+//
+//   W / 65025 is calculated once as K = Round(W * 2^24 / 65025), using
+//   2^24 / 65025 = 258 + 766 / 65025, and then for each channel:
+//
+//     Rc = Bc + ((Fc - Bc) * K + 2^23) shr 24
+//
+// - Why this is exact: the error of K is at most 1/2, so the error of
+//   (Fc - Bc) * K / 2^24 is at most 255 / 2^25 < 1 / 130050. Because 65025 is
+//   odd, (Fc - Bc) * W / 65025 is never exactly x.5 and is always at least
+//   1 / 130050 away from it, so both round to the same value.
+//
+// - The products are calculated modulo 2^32. Only the low 8 bits of the
+//   channel are needed, and the true result is always in [0, 255].
 //------------------------------------------------------------------------------
+{$IFOPT Q+}{$DEFINE BLENDMEMEX_PAS_SANYIN_Q}{$Q-}{$ENDIF}
+{$IFOPT R+}{$DEFINE BLENDMEMEX_PAS_SANYIN_R}{$R-}{$ENDIF}
 procedure BlendMemEx_Pas_Sanyin(F: TColor32; var B: TColor32; M: Cardinal);
 var
-  W, InvW, C: Cardinal;
+  W, K, C, Bc, R, G: Cardinal;
 begin
   W := (M and $FF) * (F shr 24);
 
@@ -510,14 +529,21 @@ begin
     Exit;
   end;
 
-  InvW := 65025 - W;
+  K := 258 * W + (766 * W + 32512) div 65025; // K = Round(W * 2^24 / 65025)
   C := B;
 
-  B := $FF000000 or
-    (((((F shr 16) and $FF) * W + ((C shr 16) and $FF) * InvW + 32512) div 65025) shl 16) or
-    (((((F shr 8) and $FF) * W + ((C shr 8) and $FF) * InvW + 32512) div 65025) shl 8) or
-    (((F and $FF) * W + (C and $FF) * InvW + 32512) div 65025);
+  Bc := (C shr 16) and $FF;
+  R := (Bc + (((F shr 16) and $FF - Bc) * K + $800000) shr 24) and $FF;
+
+  Bc := (C shr 8) and $FF;
+  G := (Bc + (((F shr 8) and $FF - Bc) * K + $800000) shr 24) and $FF;
+
+  Bc := C and $FF;
+  B := $FF000000 or (R shl 16) or (G shl 8) or
+    ((Bc + ((F and $FF - Bc) * K + $800000) shr 24) and $FF);
 end;
+{$IFDEF BLENDMEMEX_PAS_SANYIN_Q}{$Q+}{$UNDEF BLENDMEMEX_PAS_SANYIN_Q}{$ENDIF}
+{$IFDEF BLENDMEMEX_PAS_SANYIN_R}{$R+}{$UNDEF BLENDMEMEX_PAS_SANYIN_R}{$ENDIF}
 
 
 //------------------------------------------------------------------------------

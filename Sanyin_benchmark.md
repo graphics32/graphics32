@@ -69,14 +69,14 @@ CPU Caches:
 
 | Function | Errors | Error % | Max error | 32-bit | 64-bit | Early exit<br>32-bit | Early exit<br>64-bit |
 |---|---|---|---|---|---|---|---|
-| BlendMemEx\_SSE41\_Sanyin\_2 | 2.946 | 0,6% | 1 | 8,32 ms | **9,28 ms** | 4,79 ms | **5,27 ms** |
-| BlendMemEx\_SSE41\_Sanyin | 93.939 | 17,9% | 1 | 7,94 ms | 9,76 ms | 4,57 ms | 5,57 ms |
-| BlendMemEx\_SSE2\_Sanyin | 93.939 | 17,9% | 1 | 7,98 ms | 9,80 ms | 4,59 ms | 5,60 ms |
-| BlendMemEx\_SSE41\_Float\_Sanyin | **0** | **0%** | **0** | **7,64 ms** | 10,2 ms | **4,48 ms** | 5,82 ms |
+| BlendMemEx\_SSE41\_Sanyin\_2 | 2.946 | 0,6% | 1 | 8,32 ms | **9,28 ms** | 4,79 ms | **5,28 ms** |
+| BlendMemEx\_SSE41\_Sanyin | 93.939 | 17,9% | 1 | 7,94 ms | 9,77 ms | 4,58 ms | 5,60 ms |
+| BlendMemEx\_SSE2\_Sanyin | 93.939 | 17,9% | 1 | 7,97 ms | 9,80 ms | 4,59 ms | 5,61 ms |
+| BlendMemEx\_SSE41\_Float\_Sanyin | **0** | **0%** | **0** | **7,64 ms** | 10,2 ms | **4,48 ms** | 5,87 ms |
 | BlendMemEx\_SSE2\_Sanyin\_2 | 2.946 | 0,6% | 1 | 9,11 ms | 10,1 ms | 5,24 ms | 5,75 ms |
-| BlendMemEx\_ASM | 170.860 | 32,6% | 2 | 11,7 ms | 12,7 ms | 6,08 ms | 6,63 ms |
-| BlendMemEx\_Pas | 93.939 | 17,9% | 1 | 13,5 ms | 13,7 ms | 7,74 ms | 7,47 ms |
-| BlendMemEx\_Pas\_Sanyin | **0** | **0%** | **0** | 21,6 ms | 18,0 ms | 11,6 ms | 9,58 ms |
+| BlendMemEx\_ASM | 170.860 | 32,6% | 2 | 11,7 ms | 12,7 ms | 6,08 ms | 6,64 ms |
+| BlendMemEx\_Pas | 93.939 | 17,9% | 1 | 13,6 ms | 13,8 ms | 7,75 ms | 7,48 ms |
+| BlendMemEx\_Pas\_Sanyin | **0** | **0%** | **0** | 17,5 ms | 18,1 ms | 9,51 ms | 9,63 ms |
 
 ### BlendLine
 
