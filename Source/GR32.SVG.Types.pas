@@ -621,23 +621,39 @@ type
     Offset: TSvgLength;
   end;
 
+
   TSvgClipShape = record
+  private type
+    TSvgClipCircle = record
+      Radius: TSvgClipRadius;
+      CenterX: TSvgClipPositionCoord;
+      CenterY: TSvgClipPositionCoord;
+    end;
+
+    TSvgClipEllipse = record
+      RadiusX: TSvgClipRadius;
+      RadiusY: TSvgClipRadius;
+      CenterX: TSvgClipPositionCoord;
+      CenterY: TSvgClipPositionCoord;
+    end;
   public
-    Kind: TSvgClipShapeKind;
-    GeometryBox: TSvgClipGeometryBox;
-    CircleRadius: TSvgClipRadius;
-    CircleCenterX: TSvgClipPositionCoord;
-    CircleCenterY: TSvgClipPositionCoord;
-    EllipseRadiusX: TSvgClipRadius;
-    EllipseRadiusY: TSvgClipRadius;
-    EllipseCenterX: TSvgClipPositionCoord;
-    EllipseCenterY: TSvgClipPositionCoord;
     function IsNone: Boolean; inline;
     class function None: TSvgClipShape; static;
     class function TryParse(const AStr: TValuePUtf8Char; out AShape: TSvgClipShape): Boolean; overload; static;
 {$if defined(UNIT_TEST)}
     class function TryParse(const AStr: UTF8String; out AShape: TSvgClipShape): Boolean; overload; static;
 {$ifend}
+  public
+    Kind: TSvgClipShapeKind;
+    GeometryBox: TSvgClipGeometryBox;
+
+    // Note: Managed fields for future shapes (e.g. polygon(), path()) must reside
+    // outside (before) the variant part below.
+    case TSvgClipShapeKind of
+      cskNone: ();
+      cskCircle: (Circle: TSvgClipCircle);
+      cskEllipse: (Ellipse: TSvgClipEllipse);
+      // TODO: cskInset, cskRect, cskXywh (unmanaged); cskPolygon, cskPath (managed fields above)
   end;
 
 //------------------------------------------------------------------------------
@@ -2637,22 +2653,9 @@ end;
 
 class function TSvgClipShape.None: TSvgClipShape;
 begin
+  Result := Default(TSvgClipShape);
   Result.Kind := cskNone;
   Result.GeometryBox := cgbDefault;
-  Result.CircleRadius.Kind := crkClosestSide;
-  Result.CircleRadius.Value := TSvgLength.Create(0, suPx);
-  Result.CircleCenterX.Edge := cpeStart;
-  Result.CircleCenterX.Offset := TSvgLength.Create(50, suPercent);
-  Result.CircleCenterY.Edge := cpeStart;
-  Result.CircleCenterY.Offset := TSvgLength.Create(50, suPercent);
-  Result.EllipseRadiusX.Kind := crkClosestSide;
-  Result.EllipseRadiusX.Value := TSvgLength.Create(0, suPx);
-  Result.EllipseRadiusY.Kind := crkClosestSide;
-  Result.EllipseRadiusY.Value := TSvgLength.Create(0, suPx);
-  Result.EllipseCenterX.Edge := cpeStart;
-  Result.EllipseCenterX.Offset := TSvgLength.Create(50, suPercent);
-  Result.EllipseCenterY.Edge := cpeStart;
-  Result.EllipseCenterY.Offset := TSvgLength.Create(50, suPercent);
 end;
 
 class function TSvgClipShape.TryParse(const AStr: TValuePUtf8Char; out AShape: TSvgClipShape): Boolean;
@@ -3081,17 +3084,17 @@ begin
   case ShapeKind of
     cskCircle:
       begin
-        AShape.CircleRadius := Radius;
-        AShape.CircleCenterX := CenterX;
-        AShape.CircleCenterY := CenterY;
+        AShape.Circle.Radius := Radius;
+        AShape.Circle.CenterX := CenterX;
+        AShape.Circle.CenterY := CenterY;
       end;
 
     cskEllipse:
       begin
-        AShape.EllipseRadiusX := RadiusX;
-        AShape.EllipseRadiusY := RadiusY;
-        AShape.EllipseCenterX := CenterX;
-        AShape.EllipseCenterY := CenterY;
+        AShape.Ellipse.RadiusX := RadiusX;
+        AShape.Ellipse.RadiusY := RadiusY;
+        AShape.Ellipse.CenterX := CenterX;
+        AShape.Ellipse.CenterY := CenterY;
       end;
   end;
   Result := True;

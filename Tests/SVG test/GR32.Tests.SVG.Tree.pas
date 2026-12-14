@@ -2395,7 +2395,7 @@ begin
     CheckEquals('', string(rDefault.ClipPathID));
     CheckEquals(Ord(cskCircle), Ord(rDefault.ClipPathShape.Kind));
     CheckEquals(Ord(cgbDefault), Ord(rDefault.ClipPathShape.GeometryBox));
-    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.CircleRadius.Kind));
+    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.Circle.Radius.Kind));
 
     rStroke := docNode.FindNodeById('rStroke');
     Check(rStroke <> nil);
@@ -2407,24 +2407,24 @@ begin
     Check(rView <> nil);
     CheckTrue(rView.HasClipPath);
     CheckEquals(Ord(cgbViewBox), Ord(rView.ClipPathShape.GeometryBox));
-    CheckEquals(Ord(crkFarthestSide), Ord(rView.ClipPathShape.CircleRadius.Kind));
-    CheckEquals(10.0, rView.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
-    CheckEquals(20.0, rView.ClipPathShape.CircleCenterY.Offset.Value, 1E-4);
+    CheckEquals(Ord(crkFarthestSide), Ord(rView.ClipPathShape.Circle.Radius.Kind));
+    CheckEquals(10.0, rView.ClipPathShape.Circle.CenterX.Offset.Value, 1E-4);
+    CheckEquals(20.0, rView.ClipPathShape.Circle.CenterY.Offset.Value, 1E-4);
 
     rCss := docNode.FindNodeById('rCss');
     Check(rCss <> nil);
     CheckTrue(rCss.HasClipPath);
     CheckEquals(Ord(cskCircle), Ord(rCss.ClipPathShape.Kind));
     CheckEquals(Ord(cgbViewBox), Ord(rCss.ClipPathShape.GeometryBox));
-    CheckEquals(35.0, rCss.ClipPathShape.CircleRadius.Value.Value, 1E-4);
-    CheckEquals(25.0, rCss.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
-    CheckEquals(75.0, rCss.ClipPathShape.CircleCenterY.Offset.Value, 1E-4);
+    CheckEquals(35.0, rCss.ClipPathShape.Circle.Radius.Value.Value, 1E-4);
+    CheckEquals(25.0, rCss.ClipPathShape.Circle.CenterX.Offset.Value, 1E-4);
+    CheckEquals(75.0, rCss.ClipPathShape.Circle.CenterY.Offset.Value, 1E-4);
 
     rInline := docNode.FindNodeById('rInline');
     Check(rInline <> nil);
     CheckTrue(rInline.HasClipPath);
-    CheckEquals(40.0, rInline.ClipPathShape.CircleRadius.Value.Value, 1E-4);
-    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.CircleRadius.Value.UnitType));
+    CheckEquals(40.0, rInline.ClipPathShape.Circle.Radius.Value.Value, 1E-4);
+    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.Circle.Radius.Value.UnitType));
 
     rOverrideNone := docNode.FindNodeById('rOverrideNone');
     Check(rOverrideNone <> nil);
@@ -2441,8 +2441,8 @@ begin
       CheckTrue(ClonedNode.HasClipPath);
       CheckEquals(Ord(cskCircle), Ord(ClonedNode.ClipPathShape.Kind));
       CheckEquals(Ord(cgbViewBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
-      CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.CircleRadius.Kind));
-      CheckEquals(10.0, ClonedNode.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
+      CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.Circle.Radius.Kind));
+      CheckEquals(10.0, ClonedNode.ClipPathShape.Circle.CenterX.Offset.Value, 1E-4);
     finally
       ClonedNode.Free;
     end;
@@ -2479,8 +2479,8 @@ begin
     CheckEquals('', string(rDefault.ClipPathID));
     CheckEquals(Ord(cskEllipse), Ord(rDefault.ClipPathShape.Kind));
     CheckEquals(Ord(cgbDefault), Ord(rDefault.ClipPathShape.GeometryBox));
-    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.EllipseRadiusX.Kind));
-    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.EllipseRadiusY.Kind));
+    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.Ellipse.RadiusX.Kind));
+    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.Ellipse.RadiusY.Kind));
 
     rStroke := docNode.FindNodeById('rStroke');
     Check(rStroke <> nil);
@@ -2493,29 +2493,29 @@ begin
     CheckTrue(rView.HasClipPath);
     CheckEquals(Ord(cskEllipse), Ord(rView.ClipPathShape.Kind));
     CheckEquals(Ord(cgbViewBox), Ord(rView.ClipPathShape.GeometryBox));
-    CheckEquals(Ord(crkClosestSide), Ord(rView.ClipPathShape.EllipseRadiusX.Kind));
-    CheckEquals(Ord(crkFarthestSide), Ord(rView.ClipPathShape.EllipseRadiusY.Kind));
-    CheckEquals(10.0, rView.ClipPathShape.EllipseCenterX.Offset.Value, 1E-4);
-    CheckEquals(20.0, rView.ClipPathShape.EllipseCenterY.Offset.Value, 1E-4);
+    CheckEquals(Ord(crkClosestSide), Ord(rView.ClipPathShape.Ellipse.RadiusX.Kind));
+    CheckEquals(Ord(crkFarthestSide), Ord(rView.ClipPathShape.Ellipse.RadiusY.Kind));
+    CheckEquals(10.0, rView.ClipPathShape.Ellipse.CenterX.Offset.Value, 1E-4);
+    CheckEquals(20.0, rView.ClipPathShape.Ellipse.CenterY.Offset.Value, 1E-4);
 
     rCss := docNode.FindNodeById('rCss');
     Check(rCss <> nil);
     CheckTrue(rCss.HasClipPath);
     CheckEquals(Ord(cskEllipse), Ord(rCss.ClipPathShape.Kind));
     CheckEquals(Ord(cgbViewBox), Ord(rCss.ClipPathShape.GeometryBox));
-    CheckEquals(45.0, rCss.ClipPathShape.EllipseRadiusX.Value.Value, 1E-4);
-    CheckEquals(25.0, rCss.ClipPathShape.EllipseRadiusY.Value.Value, 1E-4);
-    CheckEquals(25.0, rCss.ClipPathShape.EllipseCenterX.Offset.Value, 1E-4);
-    CheckEquals(75.0, rCss.ClipPathShape.EllipseCenterY.Offset.Value, 1E-4);
+    CheckEquals(45.0, rCss.ClipPathShape.Ellipse.RadiusX.Value.Value, 1E-4);
+    CheckEquals(25.0, rCss.ClipPathShape.Ellipse.RadiusY.Value.Value, 1E-4);
+    CheckEquals(25.0, rCss.ClipPathShape.Ellipse.CenterX.Offset.Value, 1E-4);
+    CheckEquals(75.0, rCss.ClipPathShape.Ellipse.CenterY.Offset.Value, 1E-4);
 
     rInline := docNode.FindNodeById('rInline');
     Check(rInline <> nil);
     CheckTrue(rInline.HasClipPath);
     CheckEquals(Ord(cskEllipse), Ord(rInline.ClipPathShape.Kind));
-    CheckEquals(40.0, rInline.ClipPathShape.EllipseRadiusX.Value.Value, 1E-4);
-    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.EllipseRadiusX.Value.UnitType));
-    CheckEquals(20.0, rInline.ClipPathShape.EllipseRadiusY.Value.Value, 1E-4);
-    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.EllipseRadiusY.Value.UnitType));
+    CheckEquals(40.0, rInline.ClipPathShape.Ellipse.RadiusX.Value.Value, 1E-4);
+    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.Ellipse.RadiusX.Value.UnitType));
+    CheckEquals(20.0, rInline.ClipPathShape.Ellipse.RadiusY.Value.Value, 1E-4);
+    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.Ellipse.RadiusY.Value.UnitType));
 
     rOverrideNone := docNode.FindNodeById('rOverrideNone');
     Check(rOverrideNone <> nil);
@@ -2536,10 +2536,10 @@ begin
       CheckTrue(ClonedNode.HasClipPath);
       CheckEquals(Ord(cskEllipse), Ord(ClonedNode.ClipPathShape.Kind));
       CheckEquals(Ord(cgbViewBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
-      CheckEquals(Ord(crkClosestSide), Ord(ClonedNode.ClipPathShape.EllipseRadiusX.Kind));
-      CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.EllipseRadiusY.Kind));
-      CheckEquals(10.0, ClonedNode.ClipPathShape.EllipseCenterX.Offset.Value, 1E-4);
-      CheckEquals(20.0, ClonedNode.ClipPathShape.EllipseCenterY.Offset.Value, 1E-4);
+      CheckEquals(Ord(crkClosestSide), Ord(ClonedNode.ClipPathShape.Ellipse.RadiusX.Kind));
+      CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.Ellipse.RadiusY.Kind));
+      CheckEquals(10.0, ClonedNode.ClipPathShape.Ellipse.CenterX.Offset.Value, 1E-4);
+      CheckEquals(20.0, ClonedNode.ClipPathShape.Ellipse.CenterY.Offset.Value, 1E-4);
     finally
       ClonedNode.Free;
     end;
