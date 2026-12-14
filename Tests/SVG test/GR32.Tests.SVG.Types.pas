@@ -425,6 +425,98 @@ begin
   CheckFalse(TSvgClipShape.TryParse('fill-box circle() stroke-box', Shape), 'duplicate geometry-box should fail');
   CheckFalse(TSvgClipShape.TryParse('circle() invalid-box', Shape), 'unknown geometry-box should fail');
   CheckFalse(TSvgClipShape.TryParse('circle(50px', Shape), 'unclosed paren should fail');
+
+  // --- ellipse() ---
+
+  // Default shorthand: ellipse()
+  CheckTrue(TSvgClipShape.TryParse('ellipse()', Shape), 'ellipse() should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskEllipse), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.EllipseRadiusY.Kind));
+  CheckEquals(Ord(cpeStart), Ord(Shape.EllipseCenterX.Edge));
+  CheckEquals(50.0, Shape.EllipseCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.EllipseCenterX.Offset.UnitType));
+  CheckEquals(Ord(cpeStart), Ord(Shape.EllipseCenterY.Edge));
+  CheckEquals(50.0, Shape.EllipseCenterY.Offset.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.EllipseCenterY.Offset.UnitType));
+
+  // Geometry box after and before ellipse()
+  CheckTrue(TSvgClipShape.TryParse('ellipse() stroke-box', Shape), 'ellipse() stroke-box should parse');
+  CheckEquals(Ord(cskEllipse), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('view-box ellipse()', Shape), 'view-box ellipse() should parse');
+  CheckEquals(Ord(cskEllipse), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+
+  // Case-insensitive + explicit lengths + geometry-box
+  CheckTrue(TSvgClipShape.TryParse('ELLIPSE( 50px 25px ) FILL-BOX', Shape), 'case-insensitive ellipse + fill-box should parse');
+  CheckEquals(Ord(cskEllipse), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbFillBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(50.0, Shape.EllipseRadiusX.Value.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.EllipseRadiusX.Value.UnitType));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusY.Kind));
+  CheckEquals(25.0, Shape.EllipseRadiusY.Value.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.EllipseRadiusY.Value.UnitType));
+
+  // Percentage and keyword radii (mixed)
+  CheckTrue(TSvgClipShape.TryParse('ellipse(40% 20%)', Shape));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(40.0, Shape.EllipseRadiusX.Value.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.EllipseRadiusX.Value.UnitType));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusY.Kind));
+  CheckEquals(20.0, Shape.EllipseRadiusY.Value.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.EllipseRadiusY.Value.UnitType));
+
+  CheckTrue(TSvgClipShape.TryParse('ellipse(closest-side farthest-side)', Shape));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(Ord(crkFarthestSide), Ord(Shape.EllipseRadiusY.Kind));
+
+  CheckTrue(TSvgClipShape.TryParse('ellipse(farthest-side 30px)', Shape));
+  CheckEquals(Ord(crkFarthestSide), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusY.Kind));
+  CheckEquals(30.0, Shape.EllipseRadiusY.Value.Value, 1E-4);
+
+  // Zero radii are valid
+  CheckTrue(TSvgClipShape.TryParse('ellipse(0 25px)', Shape));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(0.0, Shape.EllipseRadiusX.Value.Value, 1E-4);
+  CheckEquals(25.0, Shape.EllipseRadiusY.Value.Value, 1E-4);
+
+  // Position only (omitted radii)
+  CheckTrue(TSvgClipShape.TryParse('ellipse(at left bottom)', Shape));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(Ord(crkClosestSide), Ord(Shape.EllipseRadiusY.Kind));
+  CheckEquals(Ord(cpeStart), Ord(Shape.EllipseCenterX.Edge));
+  CheckEquals(0.0, Shape.EllipseCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeEnd), Ord(Shape.EllipseCenterY.Edge));
+  CheckEquals(0.0, Shape.EllipseCenterY.Offset.Value, 1E-4);
+
+  // 2 radii + 4-value edge-offset position + trailing geometry-box (7 inner tokens)
+  CheckTrue(TSvgClipShape.TryParse('ellipse(40px farthest-side at right 10px bottom 20%) border-box', Shape));
+  CheckEquals(Ord(cskEllipse), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbBorderBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(crkLength), Ord(Shape.EllipseRadiusX.Kind));
+  CheckEquals(40.0, Shape.EllipseRadiusX.Value.Value, 1E-4);
+  CheckEquals(Ord(crkFarthestSide), Ord(Shape.EllipseRadiusY.Kind));
+  CheckEquals(Ord(cpeEnd), Ord(Shape.EllipseCenterX.Edge));
+  CheckEquals(10.0, Shape.EllipseCenterX.Offset.Value, 1E-4);
+  CheckEquals(Ord(cpeEnd), Ord(Shape.EllipseCenterY.Edge));
+  CheckEquals(20.0, Shape.EllipseCenterY.Offset.Value, 1E-4);
+
+  // Invalid ellipse() inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('ellipse(50px)', Shape), 'single radius should fail for ellipse()');
+  CheckFalse(TSvgClipShape.TryParse('ellipse(50px at center)', Shape), 'single radius before at should fail for ellipse()');
+  CheckFalse(TSvgClipShape.TryParse('ellipse(-10px 20px)', Shape), 'negative rx should fail');
+  CheckFalse(TSvgClipShape.TryParse('ellipse(10px -20%)', Shape), 'negative ry should fail');
+  CheckFalse(TSvgClipShape.TryParse('ellipse(10px 20px 30px)', Shape), 'three radii without at should fail');
+  CheckFalse(TSvgClipShape.TryParse('ellipse(10px 20px at)', Shape), 'missing position after at should fail');
+  CheckFalse(TSvgClipShape.TryParse('fill-box ellipse() stroke-box', Shape), 'duplicate geometry-box should fail');
+  CheckFalse(TSvgClipShape.TryParse('ellipse() invalid-box', Shape), 'unknown geometry-box should fail');
+  CheckFalse(TSvgClipShape.TryParse('ellipse(50px 25px', Shape), 'unclosed paren should fail');
 end;
 
 initialization

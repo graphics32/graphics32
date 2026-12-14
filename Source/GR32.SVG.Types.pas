@@ -577,6 +577,9 @@ type
 // CSS Shapes Module Level 1 §2.2 (Basic Shapes):
 //   clip-path = [ <basic-shape> || <geometry-box> ]
 //   circle( <shape-radius>? [ at <position> ]? )
+//   ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )
+//   TODO: Support remaining clip-path shapes:
+//     inset(), polygon(), path(), rect(), xywh(), and standalone <geometry-box>.
 //------------------------------------------------------------------------------
 type
   TSvgClipGeometryBox = (
@@ -592,7 +595,9 @@ type
 
   TSvgClipShapeKind = (
     cskNone,
-    cskCircle
+    cskCircle,
+    cskEllipse
+    // TODO: cskInset, cskPolygon, cskPath, cskRect, cskXywh, cskGeometryBox
   );
 
   TSvgClipRadiusKind = (
@@ -623,6 +628,10 @@ type
     CircleRadius: TSvgClipRadius;
     CircleCenterX: TSvgClipPositionCoord;
     CircleCenterY: TSvgClipPositionCoord;
+    EllipseRadiusX: TSvgClipRadius;
+    EllipseRadiusY: TSvgClipRadius;
+    EllipseCenterX: TSvgClipPositionCoord;
+    EllipseCenterY: TSvgClipPositionCoord;
     function IsNone: Boolean; inline;
     class function None: TSvgClipShape; static;
     class function TryParse(const AStr: TValuePUtf8Char; out AShape: TSvgClipShape): Boolean; overload; static;
@@ -2636,6 +2645,14 @@ begin
   Result.CircleCenterX.Offset := TSvgLength.Create(50, suPercent);
   Result.CircleCenterY.Edge := cpeStart;
   Result.CircleCenterY.Offset := TSvgLength.Create(50, suPercent);
+  Result.EllipseRadiusX.Kind := crkClosestSide;
+  Result.EllipseRadiusX.Value := TSvgLength.Create(0, suPx);
+  Result.EllipseRadiusY.Kind := crkClosestSide;
+  Result.EllipseRadiusY.Value := TSvgLength.Create(0, suPx);
+  Result.EllipseCenterX.Edge := cpeStart;
+  Result.EllipseCenterX.Offset := TSvgLength.Create(50, suPercent);
+  Result.EllipseCenterY.Edge := cpeStart;
+  Result.EllipseCenterY.Offset := TSvgLength.Create(50, suPercent);
 end;
 
 class function TSvgClipShape.TryParse(const AStr: TValuePUtf8Char; out AShape: TSvgClipShape): Boolean;
@@ -2890,15 +2907,55 @@ type
     end;
   end;
 
+  function TryParseShapeRadius(const AToken: TValuePUtf8Char; out ARadius: TSvgClipRadius): Boolean;
+  var
+    RadiusLen: TSvgLength;
+  begin
+    Result := False;
+    ARadius.Kind := crkClosestSide;
+    ARadius.Value := TSvgLength.Create(0, suPx);
+
+    // <shape-radius> = closest-side | farthest-side | <length-percentage [0,inf]>
+    if AToken.CompareText('closest-side') then
+    begin
+      ARadius.Kind := crkClosestSide;
+      Result := True;
+    end else
+    if AToken.CompareText('farthest-side') then
+    begin
+      ARadius.Kind := crkFarthestSide;
+      Result := True;
+    end else
+    if TryParseLengthToken(AToken, RadiusLen) and (RadiusLen.Value >= 0) then
+    begin
+      ARadius.Kind := crkLength;
+      ARadius.Value := RadiusLen;
+      Result := True;
+    end;
+  end;
+
+  function TryMatchShapePrefix(var AText: TValuePUtf8Char; out AKind: TSvgClipShapeKind): Boolean;
+  begin
+    AKind := cskNone;
+    if AText.StartsText('circle(', True) then
+      AKind := cskCircle
+    else
+    if AText.StartsText('ellipse(', True) then
+      AKind := cskEllipse;
+    // TODO: Support remaining clip-path basic shapes:
+    //   inset(...), polygon(...), path(...), rect(...), xywh(...)
+    Result := (AKind <> cskNone);
+  end;
+
 var
   s, Token, Inner: TValuePUtf8Char;
   ClosePtr: PUtf8Char;
+  ShapeKind: TSvgClipShapeKind;
   GeomBox: TSvgClipGeometryBox;
   HasGeomBox: Boolean;
-  Tokens: array[0..5] of TValuePUtf8Char;
+  Tokens: array[0..6] of TValuePUtf8Char; // Up to 2 radii + 'at' + 4 position tokens
   TokenCount, Idx: Integer;
-  Radius: TSvgClipRadius;
-  RadiusLen: TSvgLength;
+  Radius, RadiusX, RadiusY: TSvgClipRadius;
   CenterX, CenterY: TSvgClipPositionCoord;
 begin
   AShape := TSvgClipShape.None;
@@ -2913,19 +2970,20 @@ begin
   GeomBox := cgbDefault;
   HasGeomBox := False;
 
-  // Optional leading <geometry-box> before circle(...)
-  if not s.StartsText('circle(', True) then
+  // Optional leading <geometry-box> before <basic-shape>(...)
+  if not TryMatchShapePrefix(s, ShapeKind) then
   begin
     Token := s.Split(sWhiteSpaceSeparators, True);
     if not TryParseGeometryBox(Token, GeomBox) then
       Exit;
     HasGeomBox := True;
     s.Trim;
-    if not s.StartsText('circle(', True) then
+    // TODO: Support standalone <geometry-box> (when s.Len = 0)
+    if not TryMatchShapePrefix(s, ShapeKind) then
       Exit;
   end;
 
-  // Find closing ')' of circle(...)
+  // Find closing ')' of <basic-shape>(...)
   ClosePtr := s.Pos(')');
   if (ClosePtr = nil) then
     Exit;
@@ -2945,16 +3003,19 @@ begin
       Exit;
   end;
 
-  // Initialize circle() defaults per CSS Shapes 1 §2.2:
-  // circle( closest-side at 50% 50% )
+  // Initialize common defaults per CSS Shapes 1 §2.2:
+  //   circle( closest-side at 50% 50% )
+  //   ellipse( closest-side closest-side at 50% 50% )
   Radius.Kind := crkClosestSide;
   Radius.Value := TSvgLength.Create(0, suPx);
+  RadiusX := Radius;
+  RadiusY := Radius;
   CenterX.Edge := cpeStart;
   CenterX.Offset := TSvgLength.Create(50, suPercent);
   CenterY.Edge := cpeStart;
   CenterY.Offset := TSvgLength.Create(50, suPercent);
 
-  // Tokenize inner arguments of circle(...)
+  // Tokenize inner arguments of circle(...) / ellipse(...)
   Inner.Trim;
   Inner.TrimEnd;
   TokenCount := 0;
@@ -2972,23 +3033,37 @@ begin
   end;
 
   Idx := 0;
-  if (Idx < TokenCount) and (not Tokens[Idx].CompareText('at')) then
-  begin
-    // Parse <shape-radius>: closest-side | farthest-side | <length-percentage [0,inf]>
-    if Tokens[Idx].CompareText('closest-side') then
-      Radius.Kind := crkClosestSide
-    else
-    if Tokens[Idx].CompareText('farthest-side') then
-      Radius.Kind := crkFarthestSide
-    else
-    if TryParseLengthToken(Tokens[Idx], RadiusLen) and (RadiusLen.Value >= 0) then
-    begin
-      Radius.Kind := crkLength;
-      Radius.Value := RadiusLen;
-    end else
-      Exit; // Invalid radius (e.g., negative length or unknown keyword)
+  case ShapeKind of
+    cskCircle:
+      begin
+        if (Idx < TokenCount) and (not Tokens[Idx].CompareText('at')) then
+        begin
+          if not TryParseShapeRadius(Tokens[Idx], Radius) then
+            Exit; // Invalid radius (e.g., negative length or unknown keyword)
+          Inc(Idx);
+        end;
+      end;
 
-    Inc(Idx);
+    cskEllipse:
+      begin
+        // Per CSS Shapes 1 §2.2: ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )
+        // Either 0 radii (both default to closest-side) or 2 radii (rx ry) must be supplied.
+        if (Idx < TokenCount) and (not Tokens[Idx].CompareText('at')) then
+        begin
+          if (Idx + 1 >= TokenCount) then
+            Exit; // Missing second radius
+          if not TryParseShapeRadius(Tokens[Idx], RadiusX) then
+            Exit;
+          Inc(Idx);
+          if Tokens[Idx].CompareText('at') then
+            Exit; // Only 1 radius supplied before 'at'
+          if not TryParseShapeRadius(Tokens[Idx], RadiusY) then
+            Exit;
+          Inc(Idx);
+        end;
+      end;
+  else
+    Exit;
   end;
 
   if (Idx < TokenCount) then
@@ -3001,11 +3076,24 @@ begin
       Exit;
   end;
 
-  AShape.Kind := cskCircle;
+  AShape.Kind := ShapeKind;
   AShape.GeometryBox := GeomBox;
-  AShape.CircleRadius := Radius;
-  AShape.CircleCenterX := CenterX;
-  AShape.CircleCenterY := CenterY;
+  case ShapeKind of
+    cskCircle:
+      begin
+        AShape.CircleRadius := Radius;
+        AShape.CircleCenterX := CenterX;
+        AShape.CircleCenterY := CenterY;
+      end;
+
+    cskEllipse:
+      begin
+        AShape.EllipseRadiusX := RadiusX;
+        AShape.EllipseRadiusY := RadiusY;
+        AShape.EllipseCenterX := CenterX;
+        AShape.EllipseCenterY := CenterY;
+      end;
+  end;
   Result := True;
 end;
 

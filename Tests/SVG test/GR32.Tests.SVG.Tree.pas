@@ -97,6 +97,7 @@ type
     procedure TestTextAreaWhiteSpaceModes;
     procedure TestKerningAndFontKerningParsingAndInheritance;
     procedure TestClipPathCircleParsing;
+    procedure TestClipPathEllipseParsing;
   end;
 
 implementation
@@ -2442,6 +2443,103 @@ begin
       CheckEquals(Ord(cgbViewBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
       CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.CircleRadius.Kind));
       CheckEquals(10.0, ClonedNode.ClipPathShape.CircleCenterX.Offset.Value, 1E-4);
+    finally
+      ClonedNode.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestClipPathEllipseParsing;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  rDefault, rStroke, rView, rCss, rInline, rOverrideNone, rInvalidSingle, rInvalidNeg: TSvgNode;
+  ClonedNode: TSvgNode;
+begin
+  xml := '<svg width="200" height="200">' +
+         '  <style>.css-clip { clip-path: ellipse(45px 25px at 25% 75%) view-box; }</style>' +
+         '  <rect id="rDefault" x="20" y="20" width="160" height="160" clip-path="ellipse()"/>' +
+         '  <rect id="rStroke" x="40" y="40" width="120" height="120" clip-path="ellipse() stroke-box"/>' +
+         '  <rect id="rView" x="20" y="20" width="160" height="160" clip-path="view-box ellipse(closest-side farthest-side at left 10px top 20px)"/>' +
+         '  <rect id="rCss" class="css-clip" width="100" height="100"/>' +
+         '  <rect id="rInline" style="clip-path: ellipse(40% 20% at center);" width="100" height="100"/>' +
+         '  <rect id="rOverrideNone" clip-path="ellipse()" style="clip-path: none;" width="100" height="100"/>' +
+         '  <rect id="rInvalidSingle" clip-path="ellipse(40px)" width="100" height="100"/>' +
+         '  <rect id="rInvalidNeg" clip-path="ellipse(40px -10px)" width="100" height="100"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should not be nil');
+  try
+    rDefault := docNode.FindNodeById('rDefault');
+    Check(rDefault <> nil);
+    CheckTrue(rDefault.HasClipPath, 'rDefault should have clip-path');
+    CheckEquals('', string(rDefault.ClipPathID));
+    CheckEquals(Ord(cskEllipse), Ord(rDefault.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbDefault), Ord(rDefault.ClipPathShape.GeometryBox));
+    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.EllipseRadiusX.Kind));
+    CheckEquals(Ord(crkClosestSide), Ord(rDefault.ClipPathShape.EllipseRadiusY.Kind));
+
+    rStroke := docNode.FindNodeById('rStroke');
+    Check(rStroke <> nil);
+    CheckTrue(rStroke.HasClipPath);
+    CheckEquals(Ord(cskEllipse), Ord(rStroke.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbStrokeBox), Ord(rStroke.ClipPathShape.GeometryBox));
+
+    rView := docNode.FindNodeById('rView');
+    Check(rView <> nil);
+    CheckTrue(rView.HasClipPath);
+    CheckEquals(Ord(cskEllipse), Ord(rView.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbViewBox), Ord(rView.ClipPathShape.GeometryBox));
+    CheckEquals(Ord(crkClosestSide), Ord(rView.ClipPathShape.EllipseRadiusX.Kind));
+    CheckEquals(Ord(crkFarthestSide), Ord(rView.ClipPathShape.EllipseRadiusY.Kind));
+    CheckEquals(10.0, rView.ClipPathShape.EllipseCenterX.Offset.Value, 1E-4);
+    CheckEquals(20.0, rView.ClipPathShape.EllipseCenterY.Offset.Value, 1E-4);
+
+    rCss := docNode.FindNodeById('rCss');
+    Check(rCss <> nil);
+    CheckTrue(rCss.HasClipPath);
+    CheckEquals(Ord(cskEllipse), Ord(rCss.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbViewBox), Ord(rCss.ClipPathShape.GeometryBox));
+    CheckEquals(45.0, rCss.ClipPathShape.EllipseRadiusX.Value.Value, 1E-4);
+    CheckEquals(25.0, rCss.ClipPathShape.EllipseRadiusY.Value.Value, 1E-4);
+    CheckEquals(25.0, rCss.ClipPathShape.EllipseCenterX.Offset.Value, 1E-4);
+    CheckEquals(75.0, rCss.ClipPathShape.EllipseCenterY.Offset.Value, 1E-4);
+
+    rInline := docNode.FindNodeById('rInline');
+    Check(rInline <> nil);
+    CheckTrue(rInline.HasClipPath);
+    CheckEquals(Ord(cskEllipse), Ord(rInline.ClipPathShape.Kind));
+    CheckEquals(40.0, rInline.ClipPathShape.EllipseRadiusX.Value.Value, 1E-4);
+    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.EllipseRadiusX.Value.UnitType));
+    CheckEquals(20.0, rInline.ClipPathShape.EllipseRadiusY.Value.Value, 1E-4);
+    CheckEquals(Ord(suPercent), Ord(rInline.ClipPathShape.EllipseRadiusY.Value.UnitType));
+
+    rOverrideNone := docNode.FindNodeById('rOverrideNone');
+    Check(rOverrideNone <> nil);
+    CheckFalse(rOverrideNone.HasClipPath, 'style clip-path: none should clear presentation attribute clip-path');
+    CheckTrue(rOverrideNone.ClipPathShape.IsNone);
+
+    rInvalidSingle := docNode.FindNodeById('rInvalidSingle');
+    Check(rInvalidSingle <> nil);
+    CheckFalse(rInvalidSingle.HasClipPath, 'invalid single-radius ellipse should be ignored');
+
+    rInvalidNeg := docNode.FindNodeById('rInvalidNeg');
+    Check(rInvalidNeg <> nil);
+    CheckFalse(rInvalidNeg.HasClipPath, 'invalid negative ellipse radius should be ignored');
+
+    // Verify Clone preserves ClipPathShape
+    ClonedNode := rView.Clone;
+    try
+      CheckTrue(ClonedNode.HasClipPath);
+      CheckEquals(Ord(cskEllipse), Ord(ClonedNode.ClipPathShape.Kind));
+      CheckEquals(Ord(cgbViewBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
+      CheckEquals(Ord(crkClosestSide), Ord(ClonedNode.ClipPathShape.EllipseRadiusX.Kind));
+      CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.EllipseRadiusY.Kind));
+      CheckEquals(10.0, ClonedNode.ClipPathShape.EllipseCenterX.Offset.Value, 1E-4);
+      CheckEquals(20.0, ClonedNode.ClipPathShape.EllipseCenterY.Offset.Value, 1E-4);
     finally
       ClonedNode.Free;
     end;
