@@ -139,6 +139,8 @@ type
     procedure TestMatrixIsSimilarity;
     procedure TestSimilarityTransformGaussianBlurFastPath;
     procedure TestBitmapPoolAgeAndLRUEviction;
+    procedure TestClipPathCircleShorthand;
+    procedure TestClipPathCircleRadiusAndPosition;
   end;
 
 implementation
@@ -5449,6 +5451,167 @@ begin
     CheckEquals(2, Pool.Count, 'Oversized bitmap must be freed without evicting existing entries');
   finally
     Pool.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathCircleShorthand;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  // 1. Default fill-box: rect [20..180, 20..180] -> center (100,100), radius 80
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <rect x="20" y="20" width="160" height="160" fill="green" clip-path="circle()"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Center (100,100) and points within r=80 (e.g. (170,100)) must be green
+        CheckColor(clGreen32, bmp.Pixel[100, 100], 4, 'circle(): center must be green');
+        CheckColor(clGreen32, bmp.Pixel[170, 100], 4, 'circle(): (170,100) inside r=80 must be green');
+        // Corner of rect (30,30) is at distance sqrt(70^2+70^2) ~= 99 > 80 -> clipped to white
+        CheckColor(clWhite32, bmp.Pixel[30, 30], 4, 'circle(): rect corner (30,30) outside r=80 must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+
+  // 2. stroke-box: rect [40..160, 40..160] with stroke-width=20 -> stroke-box [30..170, 30..170], center (100,100), radius 70
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <rect x="40" y="40" width="120" height="120" fill="green" stroke="blue" stroke-width="20" clip-path="circle() stroke-box"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Center (100,100) is green; stroke at (165,100) (dist 65 < 70) is blue
+        CheckColor(clGreen32, bmp.Pixel[100, 100], 4, 'circle() stroke-box: center must be green');
+        CheckColor(clBlue32, bmp.Pixel[165, 100], 4, 'circle() stroke-box: stroke at (165,100) inside r=70 must be blue');
+        // Corner of stroke at (35,35) (dist ~= 91.9 > 70) must be clipped
+        CheckColor(clWhite32, bmp.Pixel[35, 35], 4, 'circle() stroke-box: stroke corner (35,35) outside r=70 must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+
+  // 3. view-box: rect [20..180, 20..180], viewBox [0..200, 0..200] -> center (100,100), radius 100
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <rect x="20" y="20" width="160" height="160" fill="green" clip-path="circle() view-box"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // (35,35) has dist ~= 91.9 < 100 -> inside view-box circle, must be green
+        CheckColor(clGreen32, bmp.Pixel[35, 35], 4, 'circle() view-box: (35,35) inside r=100 must be green');
+        // (25,25) has dist ~= 106.1 > 100 -> outside view-box circle, must be clipped
+        CheckColor(clWhite32, bmp.Pixel[25, 25], 4, 'circle() view-box: (25,25) outside r=100 must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathCircleRadiusAndPosition;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  // 1. Explicit radius & position + zero radius + group clip + transformed element
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         // Explicit 30px circle at (40, 40) within [0..100, 0..100]
+         '  <rect x="0" y="0" width="100" height="100" fill="red" clip-path="circle(30px at 40px 40px)"/>' +
+         // Zero radius must clip everything out
+         '  <rect x="100" y="0" width="100" height="100" fill="blue" clip-path="circle(0)"/>' +
+         // Group with circle() clip-path on [0..100, 100..200] -> center (50,150), r=50
+         '  <g clip-path="circle()">' +
+         '    <rect x="0" y="100" width="100" height="100" fill="green"/>' +
+         '  </g>' +
+         // Transformed rect: translate(100,100) + rect [0..100, 0..100] with circle(farthest-side at left top)
+         // Center is local (0,0) -> world (100,100); farthest-side = 100
+         '  <rect transform="translate(100, 100)" x="0" y="0" width="100" height="100" fill="yellow" clip-path="circle(farthest-side at left top)"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Top-left quadrant: circle(30px at 40px 40px)
+        CheckColor(clRed32, bmp.Pixel[40, 40], 4, 'circle(30px at 40px 40px): center must be red');
+        CheckColor(clRed32, bmp.Pixel[65, 40], 4, 'circle(30px at 40px 40px): (65,40) inside r=30 must be red');
+        CheckColor(clWhite32, bmp.Pixel[80, 40], 4, 'circle(30px at 40px 40px): (80,40) outside r=30 must be white');
+
+        // Top-right quadrant: circle(0) clips completely
+        CheckColor(clWhite32, bmp.Pixel[150, 50], 4, 'circle(0): must clip entire rect');
+
+        // Bottom-left quadrant: group with circle() centered at (50,150), r=50
+        CheckColor(clGreen32, bmp.Pixel[50, 150], 4, 'group circle(): center must be green');
+        CheckColor(clWhite32, bmp.Pixel[5, 105], 4, 'group circle(): corner (5,105) must be clipped');
+
+        // Bottom-right quadrant: circle(farthest-side at left top) -> center (100,100), r=100
+        // (160,160) has dist sqrt(60^2+60^2) ~= 84.9 < 100 -> yellow
+        CheckColor(clYellow32, bmp.Pixel[160, 160], 4, 'transformed farthest-side: (160,160) inside r=100 must be yellow');
+        // (190,190) has dist sqrt(90^2+90^2) ~= 127.3 > 100 -> clipped
+        CheckColor(clWhite32, bmp.Pixel[190, 190], 4, 'transformed farthest-side: (190,190) outside r=100 must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
   end;
 end;
 

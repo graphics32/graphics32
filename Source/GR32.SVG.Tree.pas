@@ -536,6 +536,8 @@ type
     function GetViewportRect: TFloatRect; // Viewport of document node or null. Will likely be removed as we more likely need the render-time viewport
     // GetObjectBoundingBox: Calculates the tight axis-aligned bounding box of the node in local untransformed coordinates.
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; overload; virtual;
+    // GetStrokeBoundingBox: Calculates the tight bounding box including stroke width (for CSS stroke-box).
+    function GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect; virtual;
     // GetVisualBoundingBox: Calculates visual bounding box including filter region expansions for offscreen surface allocation.
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; virtual;
     function CanCull: boolean; virtual; // Is it safe to perform frustum culling on the node?
@@ -661,6 +663,7 @@ type
     destructor Destroy; override;
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     procedure AddChild(AChild: TSvgNode);
     property Children: TObjectList<TSvgNode> read FChildren;
@@ -3647,8 +3650,36 @@ begin
   Result := FloatRect(0, 0, 0, 0);
 end;
 
-function TSvgNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
+function TSvgNode.GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect;
+var
+  HalfStroke: Single;
+begin
+  // Per W3C SVG 2 §3.12 / CSS Masking 1 §5.1 ('stroke-box'):
+  // Returns the fill bounding box expanded by half the stroke width in local user coordinates.
+  Result := GetObjectBoundingBox(AViewport);
 
+  // Same stroke expansion critera as we use in GetVisualBoundingBox, minus the miter-limit.
+  // Caveat: Inflating by HalfStroke is exact for rects, circles, ellipses, and round/bevel
+  // joins, but is an approximation for arbitrary <path>/<polygon>/<polyline> elements with
+  // acute mitered corners or angled square caps.
+  // Per the specs, the fully exact stroke-box for general paths requires measuring the
+  // actual stroked geometry in local user space, so this is an approximation. In practice
+  // it shouldn't become a problem.
+
+  if (Result.Right >= Result.Left) and (Result.Bottom >= Result.Top) then
+  begin
+
+    if (FStroke.EndStyle in [esRound, esSquare]) or (Result.Right > Result.Left) or (Result.Bottom > Result.Top) then
+      if ((not FStroke.Color.IsNone) or FStroke.ContextFill or FStroke.ContextStroke) and (FStroke.Width.Value > 0) then
+      begin
+        HalfStroke := GetSizePx(FStroke.Width, AViewport) * 0.5;
+        GR32.InflateRect(Result, HalfStroke, HalfStroke);
+      end;
+
+  end;
+end;
+
+function TSvgNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
 
   function GetMarkerReach(AMarker: TSvgMarkerNode): Single;
   var
@@ -4860,6 +4891,40 @@ begin
   // Cache the result
   FCachedViewport := AViewPort;
   FCachedObjectBoundingBox := Result;
+end;
+
+function TSvgCustomGroupNode.GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect;
+var
+  i: Integer;
+  Child: TSvgNode;
+  ChildBox: TFloatRect;
+  First: Boolean;
+begin
+  First := True;
+  Result := FloatRect(0, 0, 0, 0);
+
+  for i := 0 to FChildren.Count - 1 do
+  begin
+    Child := FChildren[i];
+
+    if (not Child.IsRenderable) or (Child.IsDisplayNone) then
+      continue;
+
+    ChildBox := Child.GetStrokeBoundingBox(AViewport);
+
+    if (ChildBox.Right <= ChildBox.Left) and (ChildBox.Bottom <= ChildBox.Top) then
+      continue;
+
+    if not IsIdentityMatrix(Child.Transform) then
+      ChildBox := TFloatMatrixHelper(Child.Transform).TransformRect(ChildBox);
+
+    if First then
+      Result := ChildBox
+    else
+      GR32.UnionRect(Result, Result, ChildBox);
+
+    First := False;
+  end;
 end;
 
 function TSvgCustomGroupNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect;
