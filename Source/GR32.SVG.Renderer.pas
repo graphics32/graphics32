@@ -2382,7 +2382,7 @@ procedure TSvgRenderer.RenderClipShape(AMaskBmp: TCustomBitmap32; ANode: TSvgNod
 var
   Shape: TSvgClipShape;
   RefBox: TFloatRect;
-  Cx, Cy, Radius: Single;
+  Cx, Cy, Radius, Rx, Ry: Single;
   MatScale: Single;
   Steps: Cardinal;
   Points: TArrayOfFloatPoint;
@@ -2467,6 +2467,65 @@ begin
 
         RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
       end;
+
+    cskEllipse:
+      begin
+        // Resolve center position against reference box
+        if (Shape.EllipseCenterX.Edge = cpeEnd) then
+          Cx := RefBox.Right - ANode.GetSizePx(Shape.EllipseCenterX.Offset, RefBox.Width)
+        else
+          Cx := RefBox.Left + ANode.GetSizePx(Shape.EllipseCenterX.Offset, RefBox.Width);
+
+        if (Shape.EllipseCenterY.Edge = cpeEnd) then
+          Cy := RefBox.Bottom - ANode.GetSizePx(Shape.EllipseCenterY.Offset, RefBox.Height)
+        else
+          Cy := RefBox.Top + ANode.GetSizePx(Shape.EllipseCenterY.Offset, RefBox.Height);
+
+        // Resolve horizontal radius (rx) per CSS Shapes Level 1 §2.2
+        case Shape.EllipseRadiusX.Kind of
+          crkClosestSide:
+            Rx := Min(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx));
+
+          crkFarthestSide:
+            Rx := Max(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx));
+
+          crkLength:
+            Rx := ANode.GetSizePx(Shape.EllipseRadiusX.Value, RefBox.Width);
+        else
+          Exit;
+        end;
+
+        // Resolve vertical radius (ry) per CSS Shapes Level 1 §2.2
+        case Shape.EllipseRadiusY.Kind of
+          crkClosestSide:
+            Ry := Min(Abs(Cy - RefBox.Top), Abs(RefBox.Bottom - Cy));
+
+          crkFarthestSide:
+            Ry := Max(Abs(Cy - RefBox.Top), Abs(RefBox.Bottom - Cy));
+
+          crkLength:
+            Ry := ANode.GetSizePx(Shape.EllipseRadiusY.Value, RefBox.Height);
+        else
+          Exit;
+        end;
+
+        if (Rx <= 0.0) or (Ry <= 0.0) then
+          Exit;
+
+        MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+        if (MatScale <= 0.0) then
+          MatScale := 1.0;
+
+        Steps := CalculateCircleSteps(Max(Rx, Ry) * MatScale);
+        Points := GR32_VectorUtils.Ellipse(FloatPoint(Cx, Cy), FloatPoint(Rx, Ry), Steps);
+        for i := 0 to High(Points) do
+          Points[i] := FTransformation.Transform(Points[i]);
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      end;
+
+    // TODO: Support rendering remaining clip-path shapes:
+    //   inset(), polygon(), path(), rect(), xywh(), and standalone <geometry-box>.
   end;
 end;
 

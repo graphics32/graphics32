@@ -141,6 +141,8 @@ type
     procedure TestBitmapPoolAgeAndLRUEviction;
     procedure TestClipPathCircleShorthand;
     procedure TestClipPathCircleRadiusAndPosition;
+    procedure TestClipPathEllipseShorthand;
+    procedure TestClipPathEllipseRadiiAndPosition;
   end;
 
 implementation
@@ -5604,6 +5606,173 @@ begin
         CheckColor(clYellow32, bmp.Pixel[160, 160], 4, 'transformed farthest-side: (160,160) inside r=100 must be yellow');
         // (190,190) has dist sqrt(90^2+90^2) ~= 127.3 > 100 -> clipped
         CheckColor(clWhite32, bmp.Pixel[190, 190], 4, 'transformed farthest-side: (190,190) outside r=100 must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathEllipseShorthand;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  // 1. Default fill-box on non-square rect [20..180, 50..150] -> center (100,100), rx=80, ry=50
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <rect x="20" y="50" width="160" height="100" fill="green" clip-path="ellipse()"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Center (100,100), horizontal extent (170,100) (dx=70 < rx=80), vertical extent (100,140) (dy=40 < ry=50)
+        CheckColor(clGreen32, bmp.Pixel[100, 100], 4, 'ellipse(): center must be green');
+        CheckColor(clGreen32, bmp.Pixel[170, 100], 4, 'ellipse(): (170,100) inside rx=80 must be green');
+        CheckColor(clGreen32, bmp.Pixel[100, 140], 4, 'ellipse(): (100,140) inside ry=50 must be green');
+        // Corner (170,140): (70/80)^2 + (40/50)^2 = 0.766 + 0.64 = 1.406 > 1 -> clipped
+        CheckColor(clWhite32, bmp.Pixel[170, 140], 4, 'ellipse(): rect corner (170,140) outside ellipse must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+
+  // 2. stroke-box: rect [40..160, 60..140] with stroke-width=20 -> stroke-box [30..170, 50..150], center (100,100), rx=70, ry=50
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <rect x="40" y="60" width="120" height="80" fill="green" stroke="blue" stroke-width="20" clip-path="ellipse() stroke-box"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Center (100,100) is green; stroke at (165,100) (dx=65 < rx=70) is blue
+        CheckColor(clGreen32, bmp.Pixel[100, 100], 4, 'ellipse() stroke-box: center must be green');
+        CheckColor(clBlue32, bmp.Pixel[165, 100], 4, 'ellipse() stroke-box: stroke at (165,100) inside rx=70 must be blue');
+        // Corner of stroke at (35,55): (65/70)^2 + (45/50)^2 = 0.862 + 0.81 = 1.672 > 1 -> clipped
+        CheckColor(clWhite32, bmp.Pixel[35, 55], 4, 'ellipse() stroke-box: stroke corner (35,55) outside ellipse must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+
+  // 3. view-box: viewBox [0..200, 0..100] -> center (100,50), rx=100, ry=50
+  xml := '<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg">' +
+         '  <rect x="10" y="10" width="180" height="80" fill="green" clip-path="ellipse() view-box"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 100);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // (40,25): (60/100)^2 + (25/50)^2 = 0.36 + 0.25 = 0.61 < 1 -> inside view-box ellipse
+        CheckColor(clGreen32, bmp.Pixel[40, 25], 4, 'ellipse() view-box: (40,25) inside must be green');
+        // (15,15): (85/100)^2 + (35/50)^2 = 0.7225 + 0.49 = 1.2125 > 1 -> clipped
+        CheckColor(clWhite32, bmp.Pixel[15, 15], 4, 'ellipse() view-box: (15,15) outside must be clipped');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathEllipseRadiiAndPosition;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+begin
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         // Top-left quadrant: explicit rx=40px, ry=20px at (50, 50) within [0..100, 0..100]
+         '  <rect x="0" y="0" width="100" height="100" fill="red" clip-path="ellipse(40px 20px at 50px 50px)"/>' +
+         // Top-right quadrant: percentage radii 40% 20% on [100..200, 0..100] -> rx=40, ry=20 at (150, 50)
+         '  <rect x="100" y="0" width="100" height="100" fill="blue" clip-path="ellipse(40% 20%)"/>' +
+         // Zero radius must clip everything out
+         '  <rect x="100" y="0" width="100" height="100" fill="yellow" clip-path="ellipse(0 40px)"/>' +
+         // Bottom-left quadrant: group with ellipse(closest-side farthest-side at 25% 25%) on [0..100, 100..200]
+         // Center (25, 125): rx = closest-side = 25, ry = farthest-side = 75
+         '  <g clip-path="ellipse(closest-side farthest-side at 25% 25%)">' +
+         '    <rect x="0" y="100" width="100" height="100" fill="green"/>' +
+         '  </g>' +
+         // Bottom-right quadrant: transformed rect translate(100,100) + [0..100, 0..100]
+         // ellipse(farthest-side 30px at left top) -> local center (0,0) -> world (100,100), rx=100, ry=30
+         '  <rect transform="translate(100, 100)" x="0" y="0" width="100" height="100" fill="yellow" clip-path="ellipse(farthest-side 30px at left top)"/>' +
+         '</svg>';
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode);
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Top-left: ellipse(40px 20px at 50px 50px)
+        CheckColor(clRed32, bmp.Pixel[50, 50], 4, 'ellipse(40px 20px at 50px 50px): center must be red');
+        CheckColor(clRed32, bmp.Pixel[85, 50], 4, 'ellipse(40px 20px at 50px 50px): (85,50) inside rx=40 must be red');
+        CheckColor(clWhite32, bmp.Pixel[50, 80], 4, 'ellipse(40px 20px at 50px 50px): (50,80) outside ry=20 must be white');
+
+        // Top-right: ellipse(40% 20%) at (150,50) -> blue (and zero-rx yellow rect must not paint over it)
+        CheckColor(clBlue32, bmp.Pixel[150, 50], 4, 'ellipse(40% 20%): center must be blue (and zero-rx rect clipped)');
+        CheckColor(clBlue32, bmp.Pixel[185, 50], 4, 'ellipse(40% 20%): (185,50) inside rx=40 must be blue');
+        CheckColor(clWhite32, bmp.Pixel[150, 80], 4, 'ellipse(40% 20%): (150,80) outside ry=20 must be white');
+
+        // Bottom-left: group ellipse(closest-side farthest-side at 25% 25%) -> center (25,125), rx=25, ry=75
+        CheckColor(clGreen32, bmp.Pixel[25, 125], 4, 'group ellipse: center must be green');
+        CheckColor(clGreen32, bmp.Pixel[25, 190], 4, 'group ellipse: (25,190) inside ry=75 must be green');
+        CheckColor(clWhite32, bmp.Pixel[60, 125], 4, 'group ellipse: (60,125) outside rx=25 must be white');
+
+        // Bottom-right: transformed ellipse(farthest-side 30px at left top) -> center (100,100), rx=100, ry=30
+        // (180,110): (80/100)^2 + (10/30)^2 = 0.64 + 0.111 = 0.751 < 1 -> yellow
+        CheckColor(clYellow32, bmp.Pixel[180, 110], 4, 'transformed ellipse: (180,110) inside must be yellow');
+        // (120,140): (20/100)^2 + (40/30)^2 = 0.04 + 1.778 > 1 -> clipped
+        CheckColor(clWhite32, bmp.Pixel[120, 140], 4, 'transformed ellipse: (120,140) outside ry=30 must be clipped');
       finally
         renderer.Free;
       end;
