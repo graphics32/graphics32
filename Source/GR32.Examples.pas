@@ -67,25 +67,24 @@ const
   sFolderName = 'Media';
 var
   ParentFolder: string;
-  NewParentFolder: string;
 begin
   if (not FGraphics32MediaFolderFailed) and (FGraphics32MediaFolder = '') then
   begin
     ParentFolder := TPath.GetDirectoryName(ParamStr(0));
-    FGraphics32MediaFolder := TPath.Combine(ParentFolder, sFolderName);
 
-    while (not TDirectory.Exists(FGraphics32MediaFolder)) do
+    // Walk up the directory tree, looking for a sub-folder named 'Media'
+    while (ParentFolder <> '') do
     begin
-      NewParentFolder := TDirectory.GetParent(ParentFolder);
-
-      if (NewParentFolder = ParentFolder) then
-      begin
-        FGraphics32MediaFolderFailed := True;
-        break;
-      end;
-
-      ParentFolder := NewParentFolder;
       FGraphics32MediaFolder := TPath.Combine(ParentFolder, sFolderName);
+      if TDirectory.Exists(FGraphics32MediaFolder) then
+         break;
+      ParentFolder := TDirectory.GetParent(ParentFolder);
+    end;
+
+    if (ParentFolder = '') then
+    begin
+       FGraphics32MediaFolderFailed := True;
+       FGraphics32MediaFolder := TPath.GetDirectoryName(ParamStr(0));
     end;
   end;
 
