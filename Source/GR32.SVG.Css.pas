@@ -916,7 +916,15 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
     if SvgStopTagLookup(AName, CssStopTag) then
       case CssStopTag of
         stopTagStopColor:
-          StopColor := TSvgColor.Parse(AValue);
+          begin
+            Val := AValue;
+            Val.Trim;
+            Val.TrimEnd;
+            if Val.CompareText('inherit') then
+              StopColor := AParentNode.StopColor
+            else
+              StopColor := TSvgColor.Parse(Val);
+          end;
 
         stopTagStopOpacity:
           if AValue.TryToPercent(CssN) then

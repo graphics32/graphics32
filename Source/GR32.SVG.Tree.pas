@@ -430,7 +430,8 @@ type
     attrWhiteSpace,
     attrXmlSpace,
     attrKerning,
-    attrFontKerning
+    attrFontKerning,
+    attrStopColor
   );
 
 //------------------------------------------------------------------------------
@@ -447,7 +448,7 @@ type
 
   TSvgNode = class abstract(TObject)
   private type
-    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility, npWhiteSpace);
+    TSvgNodeProperties = set of (npFontSize, npColorInterpolationFilters, npVisibility, npWhiteSpace, npStopColorInherit);
     TSvgNodeState = set of (nsResolving, nsRendering);
   private
     FSpecified: TSvgNodeProperties;
@@ -472,6 +473,7 @@ type
     FResolvedFilter: TSvgFilterNode;
     FParent: TSvgNode;
     FColor: TSvgColor;
+    FStopColor: TSvgColor;
     FFill: TSvgFill;
     FStroke: TSvgStroke;
     FMarkerStart: UTF8String;
@@ -513,6 +515,8 @@ type
     function GetColor: TSvgColor;
     procedure SetColor(const Value: TSvgColor);
     function GetColor32: TColor32;
+    function GetStopColor: TSvgColor;
+    procedure SetStopColor(const Value: TSvgColor);
     procedure ResolveNode; virtual;
     function DumpNode(Indent: Integer = 0): string; virtual;
     function DumpChildren(Indent: Integer = 0): string; virtual;
@@ -624,6 +628,7 @@ type
     property Parent: TSvgNode read FParent write SetParent;
     property Color: TSvgColor read GetColor write SetColor;
     property Color32: TColor32 read GetColor32;
+    property StopColor: TSvgColor read GetStopColor write SetStopColor;
     property Fill: TSvgFill read FFill write FFill;
     property Stroke: TSvgStroke read FStroke write FStroke;
     property MarkerStart: UTF8String read FMarkerStart write FMarkerStart;
@@ -3010,7 +3015,8 @@ const
     'white-space',
     'xml:space',
     'kerning',
-    'font-kerning'
+    'font-kerning',
+    'stop-color'
   );
 
 var
@@ -3382,6 +3388,7 @@ begin
   FIsolation := isoAuto;
   FCssClassName := '';
   FColor := TSvgColor.Unset;
+  FStopColor := TSvgColor.Unset;
   FVectorEffect := veNone;
   FColorInterpolationFilters := ciLinearRGB;
   if (FParent <> nil) then
@@ -3586,6 +3593,7 @@ begin
   Result.FFilterID := FFilterID;
   Result.FResolvedFilter := FResolvedFilter;
   Result.FColor := FColor;
+  Result.FStopColor := FStopColor;
   Result.FRequiredFeatures := FRequiredFeatures;
   Result.FRequiredExtensions := FRequiredExtensions;
   Result.FSystemLanguage := FSystemLanguage;
@@ -3671,6 +3679,29 @@ end;
 function TSvgNode.GetColor32: TColor32;
 begin
   Result := GetColor.ToColor32;
+end;
+
+function TSvgNode.GetStopColor: TSvgColor;
+begin
+  // stop-color is a non-inherited SVG property whose initial value is black.
+  // It only inherits from FParent when explicitly specified as 'inherit'.
+  if (npStopColorInherit in FSpecified) then
+  begin
+    if (FParent <> nil) then
+      Result := FParent.StopColor
+    else
+      Result := TSvgColor.Create(clBlack32);
+  end else
+  if FStopColor.IsSet then
+    Result := FStopColor
+  else
+    Result := TSvgColor.Create(clBlack32);
+end;
+
+procedure TSvgNode.SetStopColor(const Value: TSvgColor);
+begin
+  Exclude(FSpecified, npStopColorInherit);
+  FStopColor := Value;
 end;
 
 function TSvgNode.GetIsDisplayNone: Boolean;
@@ -4688,6 +4719,19 @@ begin
         else
         if TryParseSvgColorInterpolation(Val, FColorInterpolationFilters) then
           Include(FSpecified, npColorInterpolationFilters)
+      end;
+
+    attrStopColor:
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          FStopColor := TSvgColor.Unset;
+          Include(FSpecified, npStopColorInherit);
+        end else
+          SetStopColor(TSvgColor.Parse(Val));
       end;
   end;
 end;
@@ -12001,7 +12045,7 @@ function ParseSvgXml(AText: TValuePUtf8Char; var AErrorMessage: string): TSvgDoc
 var
   cssStyleSheet: TSvgCssStyleSheet;
 
-  procedure ParseStopStyle(AStyle: TValuePUtf8Char; var AColor: TSvgColor; var AOpacity: Single; var AElementColor: TSvgColor);
+  procedure ParseStopStyle(AParentNode: TSvgNode; AStyle: TValuePUtf8Char; var AColor: TSvgColor; var AOpacity: Single; var AElementColor: TSvgColor);
   var
     n: Single;
     OneProp: TValuePUtf8Char;
@@ -12012,8 +12056,14 @@ var
     while (OneProp.Len > 0) do
     begin
       if OneProp.StartsText('stop-color:', True) then
-        AColor := TSvgColor.Parse(OneProp)
-      else
+      begin
+        OneProp.Trim;
+        OneProp.TrimEnd;
+        if OneProp.CompareText('inherit') then
+          AColor := AParentNode.StopColor
+        else
+          AColor := TSvgColor.Parse(OneProp);
+      end else
       if OneProp.StartsText('stop-opacity:', True) then
       begin
         if (OneProp.TryToPercent(n)) then
@@ -12168,7 +12218,15 @@ var
                         stopOffset := n;
 
                     stopTagStopColor:
-                      Color := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
+                      begin
+                        Value := TValuePUtf8Char(AParser.Value);
+                        Value.Trim;
+                        Value.TrimEnd;
+                        if Value.CompareText('inherit') then
+                          Color := AParent.StopColor
+                        else
+                          Color := TSvgColor.Parse(Value);
+                      end;
 
                     stopTagStopOpacity:
                       if (TValuePUtf8Char(AParser.Value).TryToPercent(n)) then
@@ -12208,7 +12266,7 @@ var
 
               // 3. Apply inline style="..." (highest cascade priority)
               if (stopStyleUtf8 <> '') then
-                ParseStopStyle(TValuePUtf8Char.FromString(stopStyleUtf8), Color, stopOpacity, ElementColor);
+                ParseStopStyle(AParent, TValuePUtf8Char.FromString(stopStyleUtf8), Color, stopOpacity, ElementColor);
 
               // Resolve currentColor if <stop> declared its own 'color'
               if Color.IsCurrentColor and ElementColor.IsSet and (not ElementColor.IsCurrentColor) then

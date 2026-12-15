@@ -3783,6 +3783,7 @@ var
 begin
   // Trim
   AColorStr.Trim;
+  AColorStr.TrimEnd;
 
   if (AColorStr.Len = 0) then
     Exit(None);

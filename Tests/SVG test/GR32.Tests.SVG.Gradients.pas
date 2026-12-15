@@ -56,6 +56,7 @@ type
     procedure TestConicalGradientParsing;
     procedure TestConicalGradientInheritance;
     procedure TestZeroDimensionsObjectBoundingBoxGradientFallback;
+    procedure TestStopColorInherit;
   end;
 
 implementation
@@ -390,6 +391,51 @@ begin
     finally
       bmp.Free;
     end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgGradients.TestStopColorInherit;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  groupNode: TSvgGroupNode;
+  gradNode: TSvgLinearGradientNode;
+begin
+  xml := '<svg width="100" height="100">' +
+         '  <linearGradient id="lg1" stop-color="green">' +
+         '    <stop offset="0" stop-color="yellow"/>' +
+         '    <stop offset="1" stop-color="inherit"/>' +
+         '  </linearGradient>' +
+         '  <g stop-color="green">' +
+         '    <linearGradient id="lg2">' +
+         '      <stop offset="1" stop-color="inherit"/>' +
+         '    </linearGradient>' +
+         '    <linearGradient id="lg3" stop-color="inherit">' +
+         '      <stop offset="1" style="stop-color: inherit"/>' +
+         '    </linearGradient>' +
+         '  </g>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    CheckEquals(2, docNode.Children.Count);
+    gradNode := TSvgLinearGradientNode(docNode.Children[0]);
+    CheckEquals(2, gradNode.Stops.Count);
+    CheckEquals(clGreen32, gradNode.Stops[1].Color.ToColor32, 'stop-color="inherit" should inherit direct parent gradient stop-color');
+
+    groupNode := TSvgGroupNode(docNode.Children[1]);
+    CheckEquals(2, groupNode.Children.Count);
+
+    gradNode := TSvgLinearGradientNode(groupNode.Children[0]);
+    CheckEquals(1, gradNode.Stops.Count);
+    CheckEquals(clBlack32, gradNode.Stops[0].Color.ToColor32, 'stop-color is non-inherited by default, so lg2 stop-color should be black');
+
+    gradNode := TSvgLinearGradientNode(groupNode.Children[1]);
+    CheckEquals(1, gradNode.Stops.Count);
+    CheckEquals(clGreen32, gradNode.Stops[0].Color.ToColor32, 'Chained stop-color="inherit" should inherit grandparent stop-color');
   finally
     docNode.Free;
   end;

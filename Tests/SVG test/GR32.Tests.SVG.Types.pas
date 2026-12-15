@@ -167,6 +167,12 @@ begin
 
   c := TSvgColor.Parse('mediumspringgreen');
   CheckEquals(clMediumSpringGreen32, c.Color);
+
+  c := TSvgColor.Parse('  red  ');
+  CheckEquals(clRed32, c.Color);
+
+  c := TSvgColor.Parse(' #0f0 ');
+  CheckEquals(clLime32, c.Color);
 end;
 
 procedure TTestSvgTypes.TestSvgPreserveAspectRatioParse;
