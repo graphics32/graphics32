@@ -579,8 +579,11 @@ type
 //   circle( <shape-radius>? [ at <position> ]? )
 //   ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )
 //   rect( <top> <right> <bottom> <left> [ round <border-radius> ]? )
-//   TODO: Support remaining clip-path shapes:
-//     inset(), polygon(), path(), xywh(), and standalone <geometry-box>.
+//   inset( <length-percentage>{1,4} [ round <border-radius> ]? )
+//   xywh( <length-percentage>{2} <length-percentage [0,inf]>{2} [ round <border-radius> ]? )
+//   polygon( <fill-rule>? , [ <length-percentage> <length-percentage> ]# )
+//   path( [ <fill-rule>, ]? <string> )
+//   <geometry-box> (standalone)
 //------------------------------------------------------------------------------
 type
   TSvgClipGeometryBox = (
@@ -598,8 +601,17 @@ type
     cskNone,
     cskCircle,
     cskEllipse,
-    cskRect
-    // TODO: cskInset, cskPolygon, cskPath, cskXywh, cskGeometryBox
+    cskRect,
+    cskInset,
+    cskXywh,
+    cskGeometryBox,
+    cskPolygon,
+    cskPath
+  );
+
+  TSvgClipFillRule = (
+    cfrNonZero, // nonzero (default) -> pfWinding
+    cfrEvenOdd  // evenodd -> pfAlternate
   );
 
   TSvgClipRadiusKind = (
@@ -639,6 +651,13 @@ type
     HasRadius: Boolean;
   end;
 
+  TSvgClipPolygonPoint = record
+    X: TSvgLength;
+    Y: TSvgLength;
+  end;
+
+  TSvgClipPolygonPoints = TArray<TSvgClipPolygonPoint>;
+
 
   TSvgClipShape = record
   private type
@@ -662,6 +681,14 @@ type
       Left: TSvgLength;   // auto -> 0 (from left edge)
       BorderRadius: TSvgClipBorderRadius;
     end;
+
+    TSvgClipXywhShape = record
+      X: TSvgLength;
+      Y: TSvgLength;
+      Width: TSvgLength;
+      Height: TSvgLength;
+      BorderRadius: TSvgClipBorderRadius;
+    end;
   public
     function IsNone: Boolean; inline;
     class function None: TSvgClipShape; static;
@@ -673,14 +700,19 @@ type
     Kind: TSvgClipShapeKind;
     GeometryBox: TSvgClipGeometryBox;
 
-    // Note: Managed fields for future shapes (e.g. polygon(), path()) must reside
-    // outside (before) the variant part below.
+    // Managed fields reside outside (before)
+    // the variant part below.
+    PolygonPoints: TSvgClipPolygonPoints;
+    PathData: UTF8String;
+
     case TSvgClipShapeKind of
-      cskNone: ();
+      cskNone, cskGeometryBox: ();
       cskCircle: (Circle: TSvgClipCircle);
       cskEllipse: (Ellipse: TSvgClipEllipse);
       cskRect: (Rect: TSvgClipRectShape);
-      // TODO: cskInset, cskXywh (unmanaged); cskPolygon, cskPath (managed fields above)
+      cskInset: (Inset: TSvgClipRectShape);
+      cskXywh: (Xywh: TSvgClipXywhShape);
+      cskPolygon, cskPath: (FillRule: TSvgClipFillRule);
   end;
 
 //------------------------------------------------------------------------------
@@ -3105,6 +3137,190 @@ type
     Result := True;
   end;
 
+  function TryParsePolygon(AInner: TValuePUtf8Char; out AFillRule: TSvgClipFillRule;
+    out APoints: TSvgClipPolygonPoints): Boolean;
+  var
+    Rem, Seg, TokX, TokY: TValuePUtf8Char;
+    CommaPtr: PUtf8Char;
+    IsFirst, HasMore: Boolean;
+    Count: integer;
+    Pt: TSvgClipPolygonPoint;
+  begin
+    AFillRule := cfrNonZero;
+    APoints := nil;
+    Result := False;
+
+    Rem := AInner;
+    Rem.Trim;
+    Rem.TrimEnd;
+    if (Rem.Len = 0) then
+      Exit;
+
+    Count := 0;
+    IsFirst := True;
+    HasMore := True;
+
+    while HasMore do
+    begin
+      CommaPtr := Rem.Pos(',');
+      if (CommaPtr <> nil) then
+      begin
+        Seg.Text := Rem.Text;
+        Seg.Len := CommaPtr - Rem.Text;
+        Rem.Skip((CommaPtr - Rem.Text) + 1);
+      end else
+      begin
+        Seg := Rem;
+        HasMore := False;
+      end;
+
+      Seg.Trim;
+      Seg.TrimEnd;
+      if (Seg.Len = 0) then
+        Exit; // Leading, trailing, or consecutive comma
+
+      if IsFirst then
+      begin
+        IsFirst := False;
+        if Seg.CompareText('nonzero') then
+        begin
+          if not HasMore then
+            Exit; // Missing vertices after fill-rule
+          AFillRule := cfrNonZero;
+          continue;
+        end else
+        if Seg.CompareText('evenodd') then
+        begin
+          if not HasMore then
+            Exit; // Missing vertices after fill-rule
+          AFillRule := cfrEvenOdd;
+          continue;
+        end;
+      end;
+
+      TokX := Seg.Split(sWhiteSpaceSeparators, True);
+      Seg.Trim;
+      if (Seg.Len = 0) then
+        Exit; // Missing Y coordinate
+
+      TokY := Seg.Split(sWhiteSpaceSeparators, True);
+      Seg.Trim;
+      if (Seg.Len > 0) then
+        Exit; // Extra token in coordinate pair
+
+      if not TryParseLengthToken(TokX, Pt.X) then
+        Exit;
+      if not TryParseLengthToken(TokY, Pt.Y) then
+        Exit;
+
+      if (Count >= Length(APoints)) then
+        SetLength(APoints, Max(8, Length(APoints) * 2));
+      APoints[Count] := Pt;
+      Inc(Count);
+    end;
+
+    if (Count < 1) then
+      Exit;
+
+    SetLength(APoints, Count);
+    Result := True;
+  end;
+
+  function FindClosingParen(const AText: TValuePUtf8Char): PUtf8Char;
+  var
+    p, EndPtr: PUtf8Char;
+    QuoteChar: Utf8Char;
+  begin
+    Result := nil;
+    p := AText.Text;
+    EndPtr := AText.Text + AText.Len;
+    QuoteChar := #0;
+
+    while (p < EndPtr) do
+    begin
+      if (QuoteChar = #0) then
+      begin
+        if (p^ = '''') or (p^ = '"') then
+          QuoteChar := p^
+        else
+        if (p^ = ')') then
+          Exit(p);
+      end else
+      begin
+        if (p^ = '\') then
+          Inc(p) // Skip escaped character inside string
+        else
+        if (p^ = QuoteChar) then
+          QuoteChar := #0;
+      end;
+      Inc(p);
+    end;
+  end;
+
+  function TryParsePath(AInner: TValuePUtf8Char; out AFillRule: TSvgClipFillRule;
+    out APathData: UTF8String): Boolean;
+  var
+    Rem, RuleTok: TValuePUtf8Char;
+    CommaPtr: PUtf8Char;
+    QuoteChar: Utf8Char;
+    i: integer;
+  begin
+    AFillRule := cfrNonZero;
+    APathData := '';
+    Result := False;
+
+    Rem := AInner;
+    Rem.Trim;
+    Rem.TrimEnd;
+    if (Rem.Len = 0) then
+      Exit;
+
+    // Optional <fill-rule>, before quoted <string>
+    if (Rem.Text^ <> '''') and (Rem.Text^ <> '"') then
+    begin
+      CommaPtr := Rem.Pos(',');
+      if (CommaPtr = nil) then
+        Exit;
+
+      RuleTok.Text := Rem.Text;
+      RuleTok.Len := CommaPtr - Rem.Text;
+      RuleTok.Trim;
+      RuleTok.TrimEnd;
+
+      if RuleTok.CompareText('nonzero') then
+        AFillRule := cfrNonZero
+      else
+      if RuleTok.CompareText('evenodd') then
+        AFillRule := cfrEvenOdd
+      else
+        Exit;
+
+      Rem.Skip((CommaPtr - Rem.Text) + 1);
+      Rem.Trim;
+      if (Rem.Len = 0) or ((Rem.Text^ <> '''') and (Rem.Text^ <> '"')) then
+        Exit;
+    end;
+
+    QuoteChar := Rem.Text^;
+    if (Rem.Len < 2) or (Rem.Text[Rem.Len - 1] <> QuoteChar) then
+      Exit;
+
+    // Ensure no unescaped closing quote appears before the final character
+    i := 1;
+    while (i < Rem.Len - 1) do
+    begin
+      if (Rem.Text[i] = '\') and (i + 1 < Rem.Len - 1) then
+        Inc(i)
+      else
+      if (Rem.Text[i] = QuoteChar) then
+        Exit;
+      Inc(i);
+    end;
+
+    SetString(APathData, Rem.Text + 1, Rem.Len - 2);
+    Result := True;
+  end;
+
   function TryMatchShapePrefix(var AText: TValuePUtf8Char; out AKind: TSvgClipShapeKind): Boolean;
   begin
     AKind := cskNone;
@@ -3115,9 +3331,19 @@ type
       AKind := cskEllipse
     else
     if AText.StartsText('rect(', True) then
-      AKind := cskRect;
-    // TODO: Support remaining clip-path basic shapes:
-    //   inset(...), polygon(...), path(...), xywh(...)
+      AKind := cskRect
+    else
+    if AText.StartsText('inset(', True) then
+      AKind := cskInset
+    else
+    if AText.StartsText('xywh(', True) then
+      AKind := cskXywh
+    else
+    if AText.StartsText('polygon(', True) then
+      AKind := cskPolygon
+    else
+    if AText.StartsText('path(', True) then
+      AKind := cskPath;
     Result := (AKind <> cskNone);
   end;
 
@@ -3127,11 +3353,16 @@ var
   ShapeKind: TSvgClipShapeKind;
   GeomBox: TSvgClipGeometryBox;
   HasGeomBox: Boolean;
-  Tokens: array[0..13] of TValuePUtf8Char; // Up to 4 rect edges + 'round' + 4 rx + '/' + 4 ry = 14 tokens
-  TokenCount, Idx: integer;
+  Tokens: array[0..13] of TValuePUtf8Char; // Up to 4 edges/insets/xywh + 'round' + 4 rx + '/' + 4 ry = 14 tokens
+  TokenCount, Idx, InsetCount: integer;
   Radius, RadiusX, RadiusY: TSvgClipRadius;
   CenterX, CenterY: TSvgClipPositionCoord;
   RectShape: TSvgClipRectShape;
+  XywhShape: TSvgClipXywhShape;
+  InsetVals: array[0..3] of TSvgLength;
+  PolyFillRule: TSvgClipFillRule;
+  PolyPoints: TSvgClipPolygonPoints;
+  PathStr: UTF8String;
 begin
   AShape := TSvgClipShape.None;
   Result := False;
@@ -3145,7 +3376,7 @@ begin
   GeomBox := cgbDefault;
   HasGeomBox := False;
 
-  // Optional leading <geometry-box> before <basic-shape>(...)
+  // Optional leading <geometry-box> before <basic-shape>(...), or standalone <geometry-box>
   if not TryMatchShapePrefix(s, ShapeKind) then
   begin
     Token := s.Split(sWhiteSpaceSeparators, True);
@@ -3153,13 +3384,18 @@ begin
       Exit;
     HasGeomBox := True;
     s.Trim;
-    // TODO: Support standalone <geometry-box> (when s.Len = 0)
+    if (s.Len = 0) then
+    begin
+      AShape.Kind := cskGeometryBox;
+      AShape.GeometryBox := GeomBox;
+      Exit(True);
+    end;
     if not TryMatchShapePrefix(s, ShapeKind) then
       Exit;
   end;
 
-  // Find closing ')' of <basic-shape>(...)
-  ClosePtr := s.Pos(')');
+  // Find closing ')' of <basic-shape>(...) (respecting quoted strings for path(...))
+  ClosePtr := FindClosingParen(s);
   if (ClosePtr = nil) then
     Exit;
 
@@ -3178,6 +3414,32 @@ begin
       Exit;
   end;
 
+  // Handle polygon(...) directly since it is comma-separated with arbitrary vertex count
+  if (ShapeKind = cskPolygon) then
+  begin
+    if not TryParsePolygon(Inner, PolyFillRule, PolyPoints) then
+      Exit;
+
+    AShape.Kind := cskPolygon;
+    AShape.GeometryBox := GeomBox;
+    AShape.FillRule := PolyFillRule;
+    AShape.PolygonPoints := PolyPoints;
+    Exit(True);
+  end;
+
+  // Handle path(...) directly since it contains a quoted SVG path data string
+  if (ShapeKind = cskPath) then
+  begin
+    if not TryParsePath(Inner, PolyFillRule, PathStr) then
+      Exit;
+
+    AShape.Kind := cskPath;
+    AShape.GeometryBox := GeomBox;
+    AShape.FillRule := PolyFillRule;
+    AShape.PathData := PathStr;
+    Exit(True);
+  end;
+
   // Initialize common defaults per CSS Shapes 1 §2.2:
   //   circle( closest-side at 50% 50% )
   //   ellipse( closest-side closest-side at 50% 50% )
@@ -3190,6 +3452,7 @@ begin
   CenterY.Edge := cpeStart;
   CenterY.Offset := TSvgLength.Create(50, suPercent);
   RectShape := Default(TSvgClipRectShape);
+  XywhShape := Default(TSvgClipXywhShape);
 
   // Tokenize inner arguments of <basic-shape>(...)
   Inner.Trim;
@@ -3285,6 +3548,93 @@ begin
             Exit;
         end;
       end;
+
+    cskInset:
+      begin
+        // Per CSS Shapes 1 §2.2: inset( <length-percentage>{1,4} [ round <border-radius> ]? )
+        InsetCount := 0;
+        while (Idx < TokenCount) and (not Tokens[Idx].CompareText('round')) do
+        begin
+          if (InsetCount >= 4) then
+            Exit; // Too many inset values (max 4)
+          if not TryParseLengthToken(Tokens[Idx], InsetVals[InsetCount]) then
+            Exit;
+          Inc(InsetCount);
+          Inc(Idx);
+        end;
+
+        if (InsetCount < 1) then
+          Exit; // At least 1 inset value is required
+
+        // Expand 1..4 values per CSS margin/padding shorthand rules
+        case InsetCount of
+          1:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[0];
+              RectShape.Bottom := InsetVals[0];
+              RectShape.Left :=   InsetVals[0];
+            end;
+          2:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[1];
+              RectShape.Bottom := InsetVals[0];
+              RectShape.Left :=   InsetVals[1];
+            end;
+          3:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[1];
+              RectShape.Bottom := InsetVals[2];
+              RectShape.Left :=   InsetVals[1];
+            end;
+          4:
+            begin
+              RectShape.Top :=    InsetVals[0];
+              RectShape.Right :=  InsetVals[1];
+              RectShape.Bottom := InsetVals[2];
+              RectShape.Left :=   InsetVals[3];
+            end;
+        end;
+
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('round') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParseBorderRadius(Tokens, Idx, TokenCount - Idx, RectShape.BorderRadius) then
+            Exit;
+        end;
+      end;
+
+    cskXywh:
+      begin
+        // Per CSS Shapes 1 §2.2: xywh( <length-percentage>{2} <length-percentage [0,inf]>{2} [ round <border-radius> ]? )
+        if (TokenCount < 4) then
+          Exit;
+
+        if not TryParseLengthToken(Tokens[0], XywhShape.X) then
+          Exit;
+        if not TryParseLengthToken(Tokens[1], XywhShape.Y) then
+          Exit;
+        if (not TryParseLengthToken(Tokens[2], XywhShape.Width)) or (XywhShape.Width.Value < 0) then
+          Exit;
+        if (not TryParseLengthToken(Tokens[3], XywhShape.Height)) or (XywhShape.Height.Value < 0) then
+          Exit;
+
+        Idx := 4;
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('round') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParseBorderRadius(Tokens, Idx, TokenCount - Idx, XywhShape.BorderRadius) then
+            Exit;
+        end;
+      end;
   else
     Exit;
   end;
@@ -3309,6 +3659,12 @@ begin
 
     cskRect:
       AShape.Rect := RectShape;
+
+    cskInset:
+      AShape.Inset := RectShape;
+
+    cskXywh:
+      AShape.Xywh := XywhShape;
   end;
   Result := True;
 end;

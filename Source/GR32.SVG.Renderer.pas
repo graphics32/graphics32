@@ -2518,6 +2518,11 @@ var
   MatScale: Single;
   Steps: Cardinal;
   Points: TArrayOfFloatPoint;
+  PolyPoints: TArrayOfArrayOfFloatPoint;
+  PolyClosed: TPolyClosedState;
+  PathCommands: TSvgPathCommands;
+  ObjMat: TFloatMatrixHelper;
+  FillMode: TPolyFillMode;
   i: integer;
 begin
   if (AMaskBmp = nil) then
@@ -2682,8 +2687,96 @@ begin
         RenderRoundedClipRect(ClipRect, RefBox, Shape.Rect.BorderRadius);
       end;
 
-    // TODO: Support rendering remaining clip-path shapes:
-    //   inset(), polygon(), path(), xywh(), and standalone <geometry-box>.
+    cskInset:
+      begin
+        // Resolve inset(top right bottom left [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Inset.Top, RefBox.Height);
+        ClipRect.Right := RefBox.Right - ANode.GetSizePx(Shape.Inset.Right, RefBox.Width);
+        ClipRect.Bottom := RefBox.Bottom - ANode.GetSizePx(Shape.Inset.Bottom, RefBox.Height);
+        ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Inset.Left, RefBox.Width);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Inset.BorderRadius);
+      end;
+
+    cskXywh:
+      begin
+        // Resolve xywh(x y width height [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Xywh.X, RefBox.Width);
+        ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Xywh.Y, RefBox.Height);
+        ClipRect.Right := ClipRect.Left + ANode.GetSizePx(Shape.Xywh.Width, RefBox.Width);
+        ClipRect.Bottom := ClipRect.Top + ANode.GetSizePx(Shape.Xywh.Height, RefBox.Height);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Xywh.BorderRadius);
+      end;
+
+    cskGeometryBox:
+      begin
+        // Per CSS Masking Level 1 §5.1: standalone <geometry-box> clips to the edges of RefBox
+        RenderRoundedClipRect(RefBox, RefBox, Default(TSvgClipBorderRadius));
+      end;
+
+    cskPolygon:
+      begin
+        if (Length(Shape.PolygonPoints) < 3) then
+          Exit;
+
+        SetLength(Points, Length(Shape.PolygonPoints));
+        for i := 0 to High(Shape.PolygonPoints) do
+        begin
+          Points[i].X := RefBox.Left + ANode.GetSizePx(Shape.PolygonPoints[i].X, RefBox.Width);
+          Points[i].Y := RefBox.Top + ANode.GetSizePx(Shape.PolygonPoints[i].Y, RefBox.Height);
+          Points[i] := FTransformation.Transform(Points[i]);
+        end;
+
+        if (Shape.FillRule = cfrEvenOdd) then
+          FillMode := pfAlternate
+        else
+          FillMode := pfWinding;
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), FillMode);
+      end;
+
+    cskPath:
+      begin
+        if (Shape.PathData = '') then
+          Exit;
+
+        PathCommands := TSvgPathCommands.Create;
+        try
+          ParseSvgPathData(TValuePUtf8Char.FromString(Shape.PathData), PathCommands);
+          PathCommands.EndPath;
+          if (PathCommands.Count = 0) then
+            Exit;
+
+          FTransformation.Push;
+          try
+            // Per CSS Masking Level 1 §5.1: path() coordinates are relative to RefBox origin
+            if (RefBox.Left <> 0.0) or (RefBox.Top <> 0.0) then
+            begin
+              ObjMat.Matrix := IdentityMatrix;
+              ObjMat.Translate(RefBox.Left, RefBox.Top);
+              ApplyMatrix(ObjMat.Matrix);
+            end;
+
+            PolyClosed := nil;
+            PolyPoints := PathCommands.Flatten(FViewportRect, FTransformation, PolyClosed);
+          finally
+            FTransformation.Pop;
+          end;
+
+          if (Length(PolyPoints) = 0) then
+            Exit;
+
+          if (Shape.FillRule = cfrEvenOdd) then
+            FillMode := pfAlternate
+          else
+            FillMode := pfWinding;
+
+          RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPoints, FillMode);
+        finally
+          PathCommands.Free;
+        end;
+      end;
   end;
 end;
 

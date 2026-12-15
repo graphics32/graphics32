@@ -602,6 +602,217 @@ begin
   CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round / 10px)', Shape), 'leading slash without horizontal radius should fail');
   CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round 1px 2px 3px 4px 5px)', Shape), '5 radii before slash should fail');
   CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px', Shape), 'unclosed paren should fail');
+
+  // --- inset() ---
+
+  // 1-value shorthand
+  CheckTrue(TSvgClipShape.TryParse('inset(15px)', Shape), '1-value inset() should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskInset), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(15.0, Shape.Inset.Top.Value, 1E-4);
+  CheckEquals(15.0, Shape.Inset.Right.Value, 1E-4);
+  CheckEquals(15.0, Shape.Inset.Bottom.Value, 1E-4);
+  CheckEquals(15.0, Shape.Inset.Left.Value, 1E-4);
+  CheckFalse(Shape.Inset.BorderRadius.HasRadius);
+
+  // 2-value shorthand (vertical horizontal)
+  CheckTrue(TSvgClipShape.TryParse('inset(10px 20%)', Shape), '2-value inset() should parse');
+  CheckEquals(10.0, Shape.Inset.Top.Value, 1E-4);
+  CheckEquals(20.0, Shape.Inset.Right.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.Inset.Right.UnitType));
+  CheckEquals(10.0, Shape.Inset.Bottom.Value, 1E-4);
+  CheckEquals(20.0, Shape.Inset.Left.Value, 1E-4);
+
+  // 3-value shorthand (top horizontal bottom)
+  CheckTrue(TSvgClipShape.TryParse('inset(5px 10px 15px)', Shape), '3-value inset() should parse');
+  CheckEquals(5.0, Shape.Inset.Top.Value, 1E-4);
+  CheckEquals(10.0, Shape.Inset.Right.Value, 1E-4);
+  CheckEquals(15.0, Shape.Inset.Bottom.Value, 1E-4);
+  CheckEquals(10.0, Shape.Inset.Left.Value, 1E-4);
+
+  // 4-value form with negative offset + geometry box
+  CheckTrue(TSvgClipShape.TryParse('stroke-box INSET( 1px 2px 3px -4px )', Shape), '4-value inset() with negative value and geometry box should parse');
+  CheckEquals(Ord(cskInset), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+  CheckEquals(1.0, Shape.Inset.Top.Value, 1E-4);
+  CheckEquals(2.0, Shape.Inset.Right.Value, 1E-4);
+  CheckEquals(3.0, Shape.Inset.Bottom.Value, 1E-4);
+  CheckEquals(-4.0, Shape.Inset.Left.Value, 1E-4);
+
+  // inset() with round <border-radius> and trailing geometry box
+  CheckTrue(TSvgClipShape.TryParse('inset(10% 20% round 12px / 6px) view-box', Shape));
+  CheckEquals(Ord(cskInset), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+  CheckTrue(Shape.Inset.BorderRadius.HasRadius);
+  CheckEquals(12.0, Shape.Inset.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(6.0, Shape.Inset.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
+
+  // Invalid inset() inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('inset()', Shape), 'empty inset() should fail');
+  CheckFalse(TSvgClipShape.TryParse('inset(auto)', Shape), 'auto is invalid in inset()');
+  CheckFalse(TSvgClipShape.TryParse('inset(round 10px)', Shape), 'inset() without offsets should fail');
+  CheckFalse(TSvgClipShape.TryParse('inset(1px 2px 3px 4px 5px)', Shape), '5 inset values should fail');
+  CheckFalse(TSvgClipShape.TryParse('inset(10px round)', Shape), 'round without radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('inset(10px round -5px)', Shape), 'negative border-radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('inset(10px', Shape), 'unclosed paren should fail');
+
+  // --- xywh() ---
+
+  // Basic xywh with lengths and percentages (including negative x/y and zero w/h)
+  CheckTrue(TSvgClipShape.TryParse('xywh(10px 20% 80px 50%)', Shape), 'basic xywh() should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskXywh), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(10.0, Shape.Xywh.X.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.Xywh.X.UnitType));
+  CheckEquals(20.0, Shape.Xywh.Y.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.Xywh.Y.UnitType));
+  CheckEquals(80.0, Shape.Xywh.Width.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.Xywh.Width.UnitType));
+  CheckEquals(50.0, Shape.Xywh.Height.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.Xywh.Height.UnitType));
+  CheckFalse(Shape.Xywh.BorderRadius.HasRadius);
+
+  CheckTrue(TSvgClipShape.TryParse('stroke-box XYWH( -5px -10% 0 40px )', Shape), 'negative x/y and zero width should parse');
+  CheckEquals(Ord(cskXywh), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+  CheckEquals(-5.0, Shape.Xywh.X.Value, 1E-4);
+  CheckEquals(-10.0, Shape.Xywh.Y.Value, 1E-4);
+  CheckEquals(0.0, Shape.Xywh.Width.Value, 1E-4);
+  CheckEquals(40.0, Shape.Xywh.Height.Value, 1E-4);
+
+  // xywh() with round <border-radius> and trailing geometry box
+  CheckTrue(TSvgClipShape.TryParse('xywh(10px 20px 100px 60px round 15px / 8px) view-box', Shape));
+  CheckEquals(Ord(cskXywh), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+  CheckTrue(Shape.Xywh.BorderRadius.HasRadius);
+  CheckEquals(15.0, Shape.Xywh.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(8.0, Shape.Xywh.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
+
+  // Invalid xywh() inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('xywh()', Shape), 'empty xywh() should fail');
+  CheckFalse(TSvgClipShape.TryParse('xywh(10px 20px 30px)', Shape), '3 arguments should fail');
+  CheckFalse(TSvgClipShape.TryParse('xywh(auto 20px 80px 50px)', Shape), 'auto is invalid in xywh()');
+  CheckFalse(TSvgClipShape.TryParse('xywh(10px 20px -80px 50px)', Shape), 'negative width should fail');
+  CheckFalse(TSvgClipShape.TryParse('xywh(10px 20px 80px -50%)', Shape), 'negative height should fail');
+  CheckFalse(TSvgClipShape.TryParse('xywh(10px 20px 80px 50px 10px)', Shape), '5th token without round should fail');
+  CheckFalse(TSvgClipShape.TryParse('xywh(10px 20px 80px 50px round -5px)', Shape), 'negative border-radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('xywh(10px 20px 80px 50px', Shape), 'unclosed paren should fail');
+
+  // --- standalone <geometry-box> ---
+
+  CheckTrue(TSvgClipShape.TryParse('fill-box', Shape), 'standalone fill-box should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskGeometryBox), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbFillBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('  STROKE-BOX  ', Shape), 'case-insensitive stroke-box with whitespace should parse');
+  CheckEquals(Ord(cskGeometryBox), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('view-box', Shape));
+  CheckEquals(Ord(cskGeometryBox), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('margin-box', Shape));
+  CheckEquals(Ord(cgbMarginBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('border-box', Shape));
+  CheckEquals(Ord(cgbBorderBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('padding-box', Shape));
+  CheckEquals(Ord(cgbPaddingBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('content-box', Shape));
+  CheckEquals(Ord(cgbContentBox), Ord(Shape.GeometryBox));
+
+  // Invalid standalone <geometry-box> inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('fill-box stroke-box', Shape), 'two geometry-boxes without shape should fail');
+  CheckFalse(TSvgClipShape.TryParse('unknown-box', Shape), 'unknown geometry-box should fail');
+
+  // --- polygon() ---
+
+  // Basic polygon without fill-rule (defaults to nonzero)
+  CheckTrue(TSvgClipShape.TryParse('polygon(0 0, 100% 0, 50% 100%)', Shape), 'basic polygon() should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskPolygon), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(cfrNonZero), Ord(Shape.FillRule));
+  CheckEquals(3, Length(Shape.PolygonPoints));
+  CheckEquals(0.0, Shape.PolygonPoints[0].X.Value, 1E-4);
+  CheckEquals(0.0, Shape.PolygonPoints[0].Y.Value, 1E-4);
+  CheckEquals(100.0, Shape.PolygonPoints[1].X.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.PolygonPoints[1].X.UnitType));
+  CheckEquals(50.0, Shape.PolygonPoints[2].X.Value, 1E-4);
+  CheckEquals(100.0, Shape.PolygonPoints[2].Y.Value, 1E-4);
+
+  // polygon() with explicit evenodd fill-rule, negative coords, and trailing geometry-box
+  CheckTrue(TSvgClipShape.TryParse('POLYGON( evenodd , -10px 20px , 80px 20px , 40px 90px ) stroke-box', Shape));
+  CheckEquals(Ord(cskPolygon), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(cfrEvenOdd), Ord(Shape.FillRule));
+  CheckEquals(3, Length(Shape.PolygonPoints));
+  CheckEquals(-10.0, Shape.PolygonPoints[0].X.Value, 1E-4);
+  CheckEquals(20.0, Shape.PolygonPoints[0].Y.Value, 1E-4);
+
+  // Leading geometry-box + nonzero fill-rule
+  CheckTrue(TSvgClipShape.TryParse('view-box polygon(nonzero, 10% 10%, 90% 10%, 90% 90%, 10% 90%)', Shape));
+  CheckEquals(Ord(cskPolygon), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(cfrNonZero), Ord(Shape.FillRule));
+  CheckEquals(4, Length(Shape.PolygonPoints));
+
+  // Invalid polygon() inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('polygon()', Shape), 'empty polygon() should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(evenodd)', Shape), 'fill-rule without vertices should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(evenodd, )', Shape), 'fill-rule with trailing empty vertex should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(invalid, 0 0, 10px 10px)', Shape), 'unknown fill-rule should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(0 0, 10px)', Shape), 'missing Y coordinate should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(0 0 10px, 20px 20px)', Shape), 'extra coordinate in pair should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(0 0, , 10px 10px)', Shape), 'empty vertex between commas should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(0 0, 10px 10px,)', Shape), 'trailing comma should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(, 0 0, 10px 10px)', Shape), 'leading comma should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(auto 0, 10px 10px)', Shape), 'auto coordinate should fail');
+  CheckFalse(TSvgClipShape.TryParse('polygon(0 0, 10px 10px', Shape), 'unclosed paren should fail');
+
+  // --- path() ---
+
+  // Basic single-quoted and double-quoted path() (defaults to nonzero)
+  CheckTrue(TSvgClipShape.TryParse('path(''M 10 10 L 90 10 L 50 90 Z'')', Shape), 'single-quoted path() should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskPath), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(cfrNonZero), Ord(Shape.FillRule));
+  CheckEquals('M 10 10 L 90 10 L 50 90 Z', string(Shape.PathData));
+
+  CheckTrue(TSvgClipShape.TryParse('PATH( evenodd , "M 0 0 H 100 V 100 H 0 Z" ) stroke-box', Shape), 'double-quoted evenodd path() + stroke-box should parse');
+  CheckEquals(Ord(cskPath), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(cfrEvenOdd), Ord(Shape.FillRule));
+  CheckEquals('M 0 0 H 100 V 100 H 0 Z', string(Shape.PathData));
+
+  // Leading geometry-box + nonzero fill-rule
+  CheckTrue(TSvgClipShape.TryParse('view-box path(nonzero, ''M 0 0 L 50 50 Z'')', Shape));
+  CheckEquals(Ord(cskPath), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+  CheckEquals(Ord(cfrNonZero), Ord(Shape.FillRule));
+  CheckEquals('M 0 0 L 50 50 Z', string(Shape.PathData));
+
+  // Empty path string is syntactically valid
+  CheckTrue(TSvgClipShape.TryParse('path("")', Shape), 'empty quoted path string should parse');
+  CheckEquals(Ord(cskPath), Ord(Shape.Kind));
+  CheckEquals('', string(Shape.PathData));
+
+  // Invalid path() inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('path()', Shape), 'empty path() without string should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(evenodd)', Shape), 'fill-rule without string should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(evenodd,)', Shape), 'fill-rule with empty string arg should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(M 0 0 L 10 10)', Shape), 'unquoted path data should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(''M 0 0")', Shape), 'mismatched quotes should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(invalid, ''M 0 0'')', Shape), 'unknown fill-rule should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(''M 0 0'' ''M 1 1'')', Shape), 'multiple strings should fail');
+  CheckFalse(TSvgClipShape.TryParse('path(''M 0 0''', Shape), 'unclosed paren should fail');
 end;
 
 initialization
