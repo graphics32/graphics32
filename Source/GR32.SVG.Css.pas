@@ -170,6 +170,7 @@ type
 
     procedure Clear;
     procedure ParseCss(const ACssText: UTF8String);
+    procedure AppendCss(const ACssText: UTF8String);
     procedure ApplyToNode(ANode: TSvgNode; const AElementTag: TValuePUtf8Char; const AClassName, AElementId: UTF8String; const ATargetId: UTF8String = ''); overload;
     procedure ApplyToNode(ANode: TSvgNode; const ATargetId: UTF8String = ''); overload;
     procedure ApplyToStop(AParentNode: TSvgNode; const AClassName, AElementId: UTF8String; var StopColor: TSvgColor; var StopOpacity: Single; var ElementColor: TSvgColor);
@@ -673,35 +674,118 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TSvgCssStyleSheet.ParseCss(const ACssText: UTF8String);
+function StripCssComments(const ACssText: UTF8String): UTF8String;
+var
+  p, pEnd, pOut, pCopyStart: PUtf8Char;
+  Len: PtrInt;
+  Quote: AnsiChar;
+begin
+  Len := Length(ACssText);
+  if (Len < 2) then
+    Exit(ACssText);
 
-  procedure SkipWhitespaceAndComments(var Value: TValuePUtf8Char);
+  // Fast path: return original string without allocation if no '/*' is present
+  p := PUtf8Char(ACssText);
+  pEnd := p + Len;
+  while (p < pEnd - 1) do
   begin
-    // Strip C-style comments: /* ... */
+    if (p^ = '/') and (p[1] = '*') then
+      Break;
+    Inc(p);
+  end;
+  if (p >= pEnd - 1) then
+    Exit(ACssText);
 
+  // Slow path: strip /* ... */ comments while preserving quoted strings
+  SetLength(Result, Len);
+  pOut := PUtf8Char(Result);
+  p := PUtf8Char(ACssText);
+  pCopyStart := p;
+  Quote := #0;
+
+  while (p < pEnd) do
+  begin
+    if (Quote <> #0) then
+    begin
+      if (p^ = '\') and (p + 1 < pEnd) then
+        Inc(p, 2)
+      else
+      begin
+        if (p^ = Quote) then
+          Quote := #0;
+        Inc(p);
+      end;
+    end else
+    if (p^ = '''') or (p^ = '"') then
+    begin
+      Quote := p^;
+      Inc(p);
+    end else
+    if (p^ = '/') and (p + 1 < pEnd) and (p[1] = '*') then
+    begin
+      if (p > pCopyStart) then
+      begin
+        Move(pCopyStart^, pOut^, p - pCopyStart);
+        Inc(pOut, p - pCopyStart);
+      end;
+
+      Inc(p, 2);
+      while (p < pEnd) do
+      begin
+        if (p^ = '*') and (p + 1 < pEnd) and (p[1] = '/') then
+        begin
+          Inc(p, 2);
+          Break;
+        end;
+        Inc(p);
+      end;
+
+      pCopyStart := p;
+    end else
+      Inc(p);
+  end;
+
+  if (p > pCopyStart) then
+  begin
+    Move(pCopyStart^, pOut^, p - pCopyStart);
+    Inc(pOut, p - pCopyStart);
+  end;
+
+  SetLength(Result, pOut - PUtf8Char(Result));
+end;
+
+//------------------------------------------------------------------------------
+
+procedure TSvgCssStyleSheet.ParseCss(const ACssText: UTF8String);
+begin
+  Clear;
+  AppendCss(ACssText);
+end;
+
+procedure TSvgCssStyleSheet.AppendCss(const ACssText: UTF8String);
+
+  procedure SkipTopLevelTokens(var Value: TValuePUtf8Char);
+  begin
+    // At the top level of a CSS stylesheet, whitespace and HTML comment
+    // delimiters CDO ("<!--") and CDC ("-->") are ignored (CSS Syntax Level 3).
     while (Value.Len > 0) do
     begin
       Value.Trim;
 
-      if (Value.Len >= 2) and (Value.Text^ = '/') and (Value.Text[1] = '*') then
-      begin
-        Value.Skip(2);
-
-        while (Value.Len > 0) do
-        begin
-          if (Value.Len >= 2) and (Value.Text^ = '*') and (Value.Text[1] = '/') then
-          begin
-            Value.Skip(2);
-            break;
-          end;
-          Value.Skip(1);
-        end;
-      end else
-        break;
+      if (Value.Len >= 4) and (Value.Text^ = '<') and (Value.Text[1] = '!') and
+         (Value.Text[2] = '-') and (Value.Text[3] = '-') then
+        Value.Skip(4)
+      else
+      if (Value.Len >= 3) and (Value.Text^ = '-') and (Value.Text[1] = '-') and
+         (Value.Text[2] = '>') then
+        Value.Skip(3)
+      else
+        Break;
     end;
   end;
 
 var
+  CleanCss: UTF8String;
   Value: TValuePUtf8Char;
   SelectorList: TValuePUtf8Char;
   DeclarationBlock: TValuePUtf8Char;
@@ -713,16 +797,18 @@ var
   Properties: TArray<TSvgCssProperty>;
   PropCount, SelCount, i: Integer;
 begin
-  Clear;
+  if (ACssText = '') then
+    Exit;
 
-  Value := TValuePUtf8Char.FromString(ACssText);
+  CleanCss := StripCssComments(ACssText);
+  Value := TValuePUtf8Char.FromString(CleanCss);
 
   (*
   ** StyleSheet = { Rule } ;
   *)
   while True do
   begin
-    SkipWhitespaceAndComments(Value);
+    SkipTopLevelTokens(Value);
     if (Value.Len = 0) then
       break;
 
@@ -731,7 +817,8 @@ begin
     *)
     // Find SelectorList
     SelectorList := Value.Split('{', True);
-    SkipWhitespaceAndComments(SelectorList);
+    SelectorList.Trim;
+    SelectorList.TrimEnd;
     if (SelectorList.Len = 0) then
       break; // Missing '{'; No more SelectorLists; We're done
 
@@ -745,7 +832,7 @@ begin
     SelCount := 0;
     while (SelectorList.Len > 0) do
     begin
-      SkipWhitespaceAndComments(SelectorList);
+      SelectorList.Trim;
       if (SelectorList.Len = 0) then
         break;
 
@@ -779,12 +866,12 @@ begin
     PropCount := 0;
     while (DeclarationBlock.Len > 0) do
     begin
-      SkipWhitespaceAndComments(DeclarationBlock);
+      DeclarationBlock.Trim;
       if (DeclarationBlock.Len = 0) then
         Break;
 
       Declaration := DeclarationBlock.Split(';', True);
-      SkipWhitespaceAndComments(Declaration);
+      Declaration.Trim;
       Declaration.TrimEnd;
       if (Declaration.Len = 0) then
         Continue;

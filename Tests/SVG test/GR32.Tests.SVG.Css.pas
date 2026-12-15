@@ -54,6 +54,7 @@ type
     procedure TestCssSpecificityCascade;
     procedure TestCssFontShorthand;
     procedure TestCssCommentsAndCompoundSelectors;
+    procedure TestStyleBodyCommentsAndMultipleStyles;
     procedure TestNestedDefsStyle;
     procedure TestCssCombinatorAndDescendantSelectors;
   end;
@@ -223,6 +224,88 @@ begin
     CheckEquals(clRed32, node.Fill.Color.Color);
     CheckEquals(clBlue32, node.Stroke.Color.Color);
     CheckEquals(3.0, node.Stroke.Width.Value, 1E-4);
+  finally
+    node.Free;
+    sheet.Free;
+  end;
+end;
+
+procedure TTestSvgCss.TestStyleBodyCommentsAndMultipleStyles;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  sheet: TSvgCssStyleSheet;
+  node: TSvgPathNode;
+begin
+  // Reproduces the 6 <style> comment / CDATA combinations from browser comparison:
+  //   red     : CSS comment in <style>                      -> red
+  //   blue    : XML comment wrapping rule in <style>        -> black (stripped by XML)
+  //   fuchsia : XML comment before rule in <style>          -> fuchsia
+  //   lime    : CSS comment in CDATA                        -> lime
+  //   yellow  : CDO/CDC wrapping rule in CDATA              -> yellow
+  //   cyan    : CDO + text + CDC before rule in CDATA       -> black (invalid selector)
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="340" height="220" viewbox="0 0 340 220">' +
+    '  <style>' +
+    '    /* css comment */' +
+    '    .red{ fill: red }' +
+    '  </style>' +
+    '  <style>' +
+    '    <!--' +
+    '      .blue{ fill: blue }' +
+    '    -->' +
+    '  </style>' +
+    '  <style>' +
+    '    <!-- html comment -->' +
+    '    .fuchsia{ fill: fuchsia }' +
+    '  </style>' +
+    '  <style><![CDATA[' +
+    '    /* css comment */' +
+    '    .lime { fill: lime}' +
+    '  ]]></style>' +
+    '  <style><![CDATA[' +
+    '    <!--' +
+    '      .yellow { fill: yellow}' +
+    '    -->' +
+    '  ]]></style>' +
+    '  <style><![CDATA[' +
+    '    <!-- html comment -->' +
+    '    .cyan {fill: cyan}' +
+    '  ]]></style>' +
+    '  <rect id="r_red"     class="red"     x="010" y="010" width="100" height="100"/>' +
+    '  <rect id="r_lime"    class="lime"    x="010" y="120" width="100" height="100"/>' +
+    '  <rect id="r_blue"    class="blue"    x="120" y="010" width="100" height="100"/>' +
+    '  <rect id="r_yellow"  class="yellow"  x="120" y="120" width="100" height="100"/>' +
+    '  <rect id="r_fuchsia" class="fuchsia" x="230" y="010" width="100" height="100"/>' +
+    '  <rect id="r_cyan"    class="cyan"    x="230" y="120" width="100" height="100"/>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'ParseSvgXml should return a non-nil TSvgDocumentNode');
+  try
+    CheckEquals(clRed32, TSvgPathNode(docNode.FindNodeById('r_red')).Fill.Color.Color, 'CSS comment in <style> should apply .red');
+    CheckEquals(clLime32, TSvgPathNode(docNode.FindNodeById('r_lime')).Fill.Color.Color, 'CSS comment in CDATA <style> should apply .lime');
+    CheckEquals(clBlack32, TSvgPathNode(docNode.FindNodeById('r_blue')).Fill.Color.Color, 'XML comment wrapping rule in <style> should leave default black');
+    CheckEquals(clYellow32, TSvgPathNode(docNode.FindNodeById('r_yellow')).Fill.Color.Color, 'CDO/CDC wrapping rule in CDATA <style> should apply .yellow');
+    CheckEquals(clFuchsia32, TSvgPathNode(docNode.FindNodeById('r_fuchsia')).Fill.Color.Color, 'XML comment before rule in <style> should apply .fuchsia');
+    CheckEquals(clBlack32, TSvgPathNode(docNode.FindNodeById('r_cyan')).Fill.Color.Color, 'Non-comment text between CDO and CDC in CDATA should not match .cyan');
+  finally
+    docNode.Free;
+  end;
+
+  // Test inline CSS comments inside selectors, property names, values, and with braces/delimiters
+  sheet := TSvgCssStyleSheet.Create;
+  node := TSvgPathNode.Create(nil);
+  try
+    sheet.ParseCss(
+      '/* { } ; : , */' +
+      'rect/* c */.box /* c { } */ { fill /* c */ : /* c ; */ red /* c */; stroke: /* c */ blue; }'
+    );
+    CheckEquals(1, sheet.Rules.Count);
+    node.CssClassName := 'box';
+    sheet.ApplyToNode(node, 'rect', node.CssClassName, '');
+    CheckEquals(clRed32, node.Fill.Color.Color);
+    CheckEquals(clBlue32, node.Stroke.Color.Color);
   finally
     node.Free;
     sheet.Free;

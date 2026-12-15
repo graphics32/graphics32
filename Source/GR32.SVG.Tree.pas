@@ -12557,7 +12557,7 @@ var
           begin
             AParser.ConsumeText(Utf8);
             if (Utf8 <> '') and (cssStyleSheet <> nil) then
-              cssStyleSheet.ParseCss(Utf8);
+              cssStyleSheet.AppendCss(Utf8);
             Exit(nil);
           end;
 
