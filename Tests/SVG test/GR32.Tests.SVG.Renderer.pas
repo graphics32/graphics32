@@ -155,6 +155,7 @@ type
     procedure TestClipPathPathBasicAndGeometryBox;
     procedure TestClipPathPathFillRuleCurvesAndEdgeCases;
     procedure TestClipPathOnTransformedText;
+    procedure TestClipPathWithStyledTextChild;
   end;
 
 implementation
@@ -6758,6 +6759,91 @@ begin
   finally
     bmpUnclipped.Free;
     bmpClipped.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathWithStyledTextChild;
+var
+  xmlPlain, xmlStyled: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmpPlain, bmpStyled: TBitmap32;
+  renderer: TSvgRenderer;
+  x, y, PlainGreenCount, StyledGreenCount, DiffCount: Integer;
+begin
+  // Per W3C SVG 1.1 §14.3.5, presentation properties (stroke, stroke-width,
+  // fill="none", opacity) on <text> children inside <clipPath> must be ignored;
+  // only raw glyph fill geometry at 100% alpha defines the clip region.
+  xmlPlain :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <clipPath id="clip1">' +
+    '    <text x="30" y="110" font-size="30"><tspan>Some Text</tspan></text>' +
+    '  </clipPath>' +
+    '  <rect x="0" y="0" width="200" height="200" fill="green" clip-path="url(#clip1)"/>' +
+    '</svg>';
+
+  xmlStyled :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <clipPath id="clip1">' +
+    '    <text x="30" y="110" font-size="30" fill="none" opacity="0.2" stroke="black" stroke-width="20">' +
+    '      <tspan>Some Text</tspan>' +
+    '    </text>' +
+    '  </clipPath>' +
+    '  <rect x="0" y="0" width="200" height="200" fill="green" clip-path="url(#clip1)"/>' +
+    '</svg>';
+
+  bmpPlain := TBitmap32.Create;
+  bmpStyled := TBitmap32.Create;
+  try
+    bmpPlain.SetSize(200, 200);
+    bmpPlain.Clear(clWhite32);
+    bmpStyled.SetSize(200, 200);
+    bmpStyled.Clear(clWhite32);
+
+    renderer := TSvgRenderer.Create;
+    try
+      docNode := ParseSvgXml(xmlPlain);
+      CheckNotNull(docNode);
+      try
+        docNode.Resolve;
+        renderer.RenderDocument(bmpPlain, docNode);
+      finally
+        docNode.Free;
+      end;
+
+      docNode := ParseSvgXml(xmlStyled);
+      CheckNotNull(docNode);
+      try
+        docNode.Resolve;
+        renderer.RenderDocument(bmpStyled, docNode);
+      finally
+        docNode.Free;
+      end;
+    finally
+      renderer.Free;
+    end;
+
+    PlainGreenCount := 0;
+    StyledGreenCount := 0;
+    DiffCount := 0;
+    for y := 0 to 199 do
+      for x := 0 to 199 do
+      begin
+        if bmpPlain.Pixel[x, y] <> clWhite32 then
+          Inc(PlainGreenCount);
+        if bmpStyled.Pixel[x, y] <> clWhite32 then
+          Inc(StyledGreenCount);
+        if bmpPlain.Pixel[x, y] <> bmpStyled.Pixel[x, y] then
+          Inc(DiffCount);
+      end;
+
+    Check(PlainGreenCount > 100, Format('Plain text clipPath should render visible clipped pixels (found %d)', [PlainGreenCount]));
+    CheckEquals(PlainGreenCount, StyledGreenCount,
+      Format('Styled text clipPath (%d px) must match plain text clipPath (%d px)', [StyledGreenCount, PlainGreenCount]));
+    CheckEquals(0, DiffCount,
+      Format('Styled text inside <clipPath> must produce identical clip mask to plain text (%d differing pixels)', [DiffCount]));
+  finally
+    bmpStyled.Free;
+    bmpPlain.Free;
   end;
 end;
 

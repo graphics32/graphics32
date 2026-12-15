@@ -5400,6 +5400,17 @@ begin
   if (Length(APathPoints) = 0) or (ATarget = nil) then
     Exit;
 
+  if IsRenderingClipPath then
+  begin
+    // Per W3C SVG 1.1 Specification §14.3.5 ("Clipping paths"):
+    // The raw glyph fill geometry of a <text> child inside <clipPath> is used
+    // at 100% alpha (clWhite32), ignoring presentation properties such as
+    // 'fill', 'fill-opacity', 'stroke', 'stroke-width', and 'opacity'.
+    TransformedPts := GetTransformedPoints(APathPoints);
+    RenderPolyPolygon(ATarget, nil, 1.0, TSvgColor.Create(clWhite32), TransformedPts, ANode.Fill.FillRule);
+    Exit;
+  end;
+
   AccumulatedOpacity := GetAccumulatedTextOpacity(ANode);
   FillOpacity := ANode.Fill.Opacity * AccumulatedOpacity;
   StrokeOpacity := ANode.Stroke.Opacity * AccumulatedOpacity;
@@ -5692,20 +5703,23 @@ var
       UnionBounds(VisualBounds, GlyphBounds);
     end;
 
-    StrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect.Width);
-    if (StrokeWidth > 0) and
-       ((ANode.Stroke.ResolvedPaintServer <> nil) or ANode.Stroke.Color.IsVisible or
-        ANode.Stroke.ContextFill or ANode.Stroke.ContextStroke) then
+    if not IsRenderingClipPath then
     begin
-      HalfStroke := (StrokeWidth * 0.5) * Max(1.0, ANode.Stroke.MiterLimit);
-      if (ANode.VectorEffect = veNonScalingStroke) then
+      StrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect.Width);
+      if (StrokeWidth > 0) and
+         ((ANode.Stroke.ResolvedPaintServer <> nil) or ANode.Stroke.Color.IsVisible or
+          ANode.Stroke.ContextFill or ANode.Stroke.ContextStroke) then
       begin
-        if HalfStroke > MaxNonScalingStroke then
-          MaxNonScalingStroke := HalfStroke;
-      end else
-      begin
-        GR32.InflateRect(GlyphBounds, HalfStroke, HalfStroke);
-        UnionBounds(VisualBounds, GlyphBounds);
+        HalfStroke := (StrokeWidth * 0.5) * Max(1.0, ANode.Stroke.MiterLimit);
+        if (ANode.VectorEffect = veNonScalingStroke) then
+        begin
+          if HalfStroke > MaxNonScalingStroke then
+            MaxNonScalingStroke := HalfStroke;
+        end else
+        begin
+          GR32.InflateRect(GlyphBounds, HalfStroke, HalfStroke);
+          UnionBounds(VisualBounds, GlyphBounds);
+        end;
       end;
     end;
   end;
