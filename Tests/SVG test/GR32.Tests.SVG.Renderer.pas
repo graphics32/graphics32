@@ -158,6 +158,7 @@ type
     procedure TestClipPathOnTransformedText;
     procedure TestClipPathWithStyledTextChild;
     procedure TestMaskType;
+    procedure TestMaskOnSelf;
   end;
 
 implementation
@@ -6954,6 +6955,54 @@ begin
   // mask-type="invalid": ignored, falls back to default luminance
   pRight := RenderAndSample('mask-type="invalid"', 75, 50);
   CheckEquals(clWhite32, pRight, 'mask-type="invalid": must fall back to luminance');
+end;
+
+procedure TTestSvgRenderer.TestMaskOnSelf;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+  pInside, pOutside: TColor32;
+begin
+  // mask2 (white 20..180) is masked by mask1 (white 40..160), so only 40..160 should be green
+  xml :=
+    '<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <mask id="mask1">' +
+    '    <rect x="40" y="40" width="120" height="120" fill="white"/>' +
+    '  </mask>' +
+    '  <mask id="mask2" mask="url(#mask1)" maskUnits="userSpaceOnUse">' +
+    '    <rect x="20" y="20" width="160" height="160" fill="white"/>' +
+    '  </mask>' +
+    '  <rect x="20" y="20" width="160" height="160" fill="green" mask="url(#mask2)"/>' +
+    '</svg>';
+
+  bmp := TBitmap32.Create;
+  try
+    bmp.SetSize(200, 200);
+    bmp.Clear(clWhite32);
+
+    docNode := ParseSvgXml(xml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    pInside := bmp.Pixel[100, 100];
+    pOutside := bmp.Pixel[30, 100];
+    CheckEquals(clGreen32, pInside, 'Center inside both mask1 and mask2 must be green');
+    CheckEquals(clWhite32, pOutside, 'Region inside mask2 but outside mask1 must be masked out');
+  finally
+    bmp.Free;
+  end;
 end;
 
 initialization

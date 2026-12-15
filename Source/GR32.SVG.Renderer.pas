@@ -2332,25 +2332,39 @@ begin
   if (AMaskNode = nil) then
     exit;
 
-  MaskBmp := GetOffscreenBitmap(ATarget.Width, ATarget.Height, False); // RenderMaskNode clears bitmap
+  // Guard against self-referencing / cyclic mask chains
+  if (FRecursionDepth > cMaxRecursions) then
+    exit;
+
+  Inc(FRecursionDepth);
   try
-
-    FTransformation.Push;
+    MaskBmp := GetOffscreenBitmap(ATarget.Width, ATarget.Height, False); // RenderMaskNode clears bitmap
     try
-      FTransformation.Translate(-ARoiRect.Left, -ARoiRect.Top);
 
-      RenderMaskNode(MaskBmp, AMaskNode, AUserObjectBounds, ATargetBounds, ARoiRect);
+      FTransformation.Push;
+      try
+        FTransformation.Translate(-ARoiRect.Left, -ARoiRect.Top);
+
+        RenderMaskNode(MaskBmp, AMaskNode, AUserObjectBounds, ATargetBounds, ARoiRect);
+      finally
+        FTransformation.Pop;
+      end;
+
+      // If a 'mask' property is specified on the <mask> element itself,
+      // apply the referenced mask to this mask's rendered surface.
+      if (AMaskNode.ResolvedMask <> nil) and (AMaskNode.ResolvedMask <> AMaskNode) then
+        ApplyMaskNode(MaskBmp, AMaskNode.ResolvedMask, AUserObjectBounds, ATargetBounds, ARoiRect);
+
+      if (AMaskNode.MaskType = mtAlpha) then
+        ApplyAlphaMask(MaskBmp, ATarget)
+      else
+        ApplyLuminanceMask(MaskBmp, ATarget);
+
     finally
-      FTransformation.Pop;
+      ReleaseOffscreenBitmap(MaskBmp);
     end;
-
-    if (AMaskNode.MaskType = mtAlpha) then
-      ApplyAlphaMask(MaskBmp, ATarget)
-    else
-      ApplyLuminanceMask(MaskBmp, ATarget);
-
   finally
-    ReleaseOffscreenBitmap(MaskBmp);
+    Dec(FRecursionDepth);
   end;
 end;
 
