@@ -6737,14 +6737,14 @@ var
                 SimMat.Matrix := IdentityMatrix;
                 if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
                 begin
-                  SimMat.Translate(-SimPoint.X, -SimPoint.Y);
+                  SimMat.Translate(-SimPoint.X, -SimBaselineY);
                   SimMat.Scale(ActiveScaleFactor, 1.0);
                   SimMat.Rotate(SimRotation);
-                  SimMat.Translate(SimPoint.X, SimPoint.Y);
+                  SimMat.Translate(SimPoint.X, SimBaselineY);
                   DecoRuns[DecoRunCount].EndX := SimPoint.X + SimNaturalWidth;
                 end else
                 begin
-                  SimMat.Rotate(SimPoint.X, SimPoint.Y, SimRotation);
+                  SimMat.Rotate(SimPoint.X, SimBaselineY, SimRotation);
                   DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
                 end;
                 DecoRuns[DecoRunCount].HasTransform := True;
@@ -6807,14 +6807,14 @@ var
 
             if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
             begin
-              TransformMat.Translate(-DrawPoint.X, -DrawPoint.Y);
+              TransformMat.Translate(-DrawPoint.X, -(DrawPoint.Y + AscentOffset));
               TransformMat.Scale(ActiveScaleFactor, 1.0);
               if CharacterRotationAngle <> 0 then
                 TransformMat.Rotate(CharacterRotationAngle);
-              TransformMat.Translate(DrawPoint.X, DrawPoint.Y);
+              TransformMat.Translate(DrawPoint.X, DrawPoint.Y + AscentOffset);
             end else
             if CharacterRotationAngle <> 0 then
-              TransformMat.Rotate(DrawPoint.X, DrawPoint.Y, CharacterRotationAngle);
+              TransformMat.Rotate(DrawPoint.X, DrawPoint.Y + AscentOffset, CharacterRotationAngle);
 
             FTransformation.Push;
             try
