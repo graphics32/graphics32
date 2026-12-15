@@ -6547,12 +6547,17 @@ var
       if HasNodeTransform then
         ApplyMatrix(ANode.Transform);
 
+      Text := string(ANode.TextContent);
+
       if ANode.HasX then
       begin
         Cursor.X := ANode.GetSizePx(ANode.X, FViewportRect.Width);
         LastGlyph.Valid := False;
       end;
-      if ANode.HasDx then
+      // When Text is non-empty, DxArray[0] / DyArray[0] are applied per-character
+      // in the glyph loop below; only shift Cursor here for container nodes
+      // without direct text content (e.g. <text dy="..."><tspan>...</tspan></text>).
+      if (Text = '') and ANode.HasDx then
         Cursor.X := Cursor.X + ANode.GetSizePx(ANode.Dx, FViewportRect.Width);
 
       if ANode.HasY then
@@ -6560,7 +6565,7 @@ var
         Cursor.Y := ANode.GetSizePx(ANode.Y, FViewportRect.Height);
         LastGlyph.Valid := False;
       end;
-      if ANode.HasDy then
+      if (Text = '') and ANode.HasDy then
         Cursor.Y := Cursor.Y + ANode.GetSizePx(ANode.Dy, FViewportRect.Height);
 
       // Compute local textLength and lengthAdjust parameters if specified on ANode
@@ -6582,7 +6587,6 @@ var
         EffectiveTextWidth := 0.0;
       end;
 
-      Text := string(ANode.TextContent);
       if (Text <> '') then
       begin
         FontSizePx := Round(ANode.GetFontSizePx);
@@ -6848,6 +6852,7 @@ var
           EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.LineThroughTop, DecoMetrics.LineThroughBottom, LineThroughStyler);
 
         Cursor.X := DrawPoint.X;
+        Cursor.Y := DrawPoint.Y + AscentOffset;
 
         LastGlyph.Valid := True;
         LastGlyph.LastChar := Text[Length(Text)];
