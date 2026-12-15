@@ -66,6 +66,19 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TSvgMaskType
+//
+//------------------------------------------------------------------------------
+// TSvgMaskType defines how an SVG <mask> element's content is interpreted
+// (SVG 2 / CSS Masking Level 1 'mask-type' property):
+//
+// - mtLuminance:  Mask values are computed from luminance * alpha (default).
+// - mtAlpha:      Mask values are taken directly from the alpha channel.
+//------------------------------------------------------------------------------
+  TSvgMaskType = (mtLuminance, mtAlpha);
+
+//------------------------------------------------------------------------------
+//
 //      TSvgMarkerUnits
 //
 //------------------------------------------------------------------------------
@@ -351,6 +364,7 @@ type
     attrClipPathUnits,
     attrMaskUnits,
     attrMaskContentUnits,
+    attrMaskType,
     attrPatternUnits,
     attrPatternContentUnits,
     attrPatternTransform,
@@ -1037,6 +1051,7 @@ type
     FHeight: TSvgLength;
     FMaskUnits: TSvgGradientUnits;
     FMaskContentUnits: TSvgGradientUnits;
+    FMaskType: TSvgMaskType;
   protected
     function GetIsRenderable: Boolean; override;
     function GetElementTag: UTF8String; override;
@@ -1051,6 +1066,7 @@ type
     property Height: TSvgLength read FHeight write FHeight;
     property MaskUnits: TSvgGradientUnits read FMaskUnits write FMaskUnits;
     property MaskContentUnits: TSvgGradientUnits read FMaskContentUnits write FMaskContentUnits;
+    property MaskType: TSvgMaskType read FMaskType write FMaskType;
     property Specified: TSvgMaskProperties read FSpecified write FSpecified;
   end;
 
@@ -2936,6 +2952,7 @@ const
     'clipPathUnits',
     'maskUnits',
     'maskContentUnits',
+    'mask-type',
     'patternUnits',
     'patternContentUnits',
     'patternTransform',
@@ -6961,6 +6978,7 @@ begin
   FHeight := TSvgLength.Create(120.0, suPercent);
   FMaskUnits := guObjectBoundingBox;
   FMaskContentUnits := guUserSpaceOnUse;
+  FMaskType := mtLuminance;
 end;
 
 function TSvgMaskNode.Clone(AParent: TSvgNode): TSvgNode;
@@ -6974,6 +6992,7 @@ begin
   maskRes.FHeight := FHeight;
   maskRes.FMaskUnits := FMaskUnits;
   maskRes.FMaskContentUnits := FMaskContentUnits;
+  maskRes.FMaskType := FMaskType;
   maskRes.FSpecified := FSpecified;
   Result := maskRes;
 end;
@@ -6995,9 +7014,13 @@ begin
   end;
   Result := Result + Format(' (x=%s, y=%s, width=%s, height=%s, maskUnits=%s, maskContentUnits=%s)',
     [SvgLengthToString(FX), SvgLengthToString(FY), SvgLengthToString(FWidth), SvgLengthToString(FHeight), maskUnitsStr, contentUnitsStr]);
+  if (FMaskType = mtAlpha) then
+    Result := Result + ' (mask-type=alpha)';
 end;
 
 procedure TSvgMaskNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
+var
+  Val: TValuePUtf8Char;
 begin
   case AKeyword of
     attrX:
@@ -7038,6 +7061,17 @@ begin
           FMaskContentUnits := guObjectBoundingBox
         else
           FMaskContentUnits := guUserSpaceOnUse;
+      end;
+
+    attrMaskType:
+      begin
+        Val := AValue;
+        Val.Trim;
+        if Val.CompareText('alpha') then
+          FMaskType := mtAlpha
+        else
+        if Val.CompareText('luminance') then
+          FMaskType := mtLuminance;
       end;
   else
     inherited;

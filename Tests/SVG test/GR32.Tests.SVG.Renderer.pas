@@ -157,6 +157,7 @@ type
     procedure TestClipPathPathFillRuleCurvesAndEdgeCases;
     procedure TestClipPathOnTransformedText;
     procedure TestClipPathWithStyledTextChild;
+    procedure TestMaskType;
   end;
 
 implementation
@@ -6884,6 +6885,75 @@ begin
     bmpStyled.Free;
     bmpPlain.Free;
   end;
+end;
+
+procedure TTestSvgRenderer.TestMaskType;
+
+  function RenderAndSample(const AMaskAttr: UTF8String; AX, AY: Integer): TColor32;
+  var
+    xml: UTF8String;
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+    bmp: TBitmap32;
+  begin
+    xml :=
+      '<svg width="100" height="100" xmlns="http://www.w3.org/2000/svg">' +
+      '  <mask id="m1" ' + AMaskAttr + '>' +
+      '    <rect x="0" y="0" width="50" height="100" fill="white" fill-opacity="0"/>' +
+      '    <rect x="50" y="0" width="50" height="100" fill="black" fill-opacity="1"/>' +
+      '  </mask>' +
+      '  <rect x="0" y="0" width="100" height="100" fill="green" mask="url(#m1)"/>' +
+      '</svg>';
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(100, 100);
+      bmp.Clear(clWhite32);
+
+      docNode := ParseSvgXml(xml);
+      CheckNotNull(docNode);
+      try
+        docNode.Resolve;
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+      finally
+        docNode.Free;
+      end;
+
+      Result := bmp.Pixel[AX, AY];
+    finally
+      bmp.Free;
+    end;
+  end;
+
+var
+  pLeft, pRight: TColor32;
+begin
+  // mask-type="alpha": left half (alpha=0) is masked out (white), right half (black, alpha=1) reveals green
+  pLeft := RenderAndSample('mask-type="alpha"', 25, 50);
+  pRight := RenderAndSample('mask-type="alpha"', 75, 50);
+  CheckEquals(clWhite32, pLeft, 'mask-type="alpha": alpha=0 region must be masked out');
+  CheckEquals(clGreen32, pRight, 'mask-type="alpha": opaque black region must reveal target');
+
+  // CSS style="mask-type: alpha": same behavior as attribute
+  pLeft := RenderAndSample('style="mask-type: alpha"', 25, 50);
+  pRight := RenderAndSample('style="mask-type: alpha"', 75, 50);
+  CheckEquals(clWhite32, pLeft, 'style="mask-type: alpha": alpha=0 region must be masked out');
+  CheckEquals(clGreen32, pRight, 'style="mask-type: alpha": opaque black region must reveal target');
+
+  // mask-type="luminance": opaque black has luminance 0, so both halves are masked out
+  pLeft := RenderAndSample('mask-type="luminance"', 25, 50);
+  pRight := RenderAndSample('mask-type="luminance"', 75, 50);
+  CheckEquals(clWhite32, pLeft, 'mask-type="luminance": alpha=0 region must be masked out');
+  CheckEquals(clWhite32, pRight, 'mask-type="luminance": opaque black region must be masked out');
+
+  // mask-type="invalid": ignored, falls back to default luminance
+  pRight := RenderAndSample('mask-type="invalid"', 75, 50);
+  CheckEquals(clWhite32, pRight, 'mask-type="invalid": must fall back to luminance');
 end;
 
 initialization

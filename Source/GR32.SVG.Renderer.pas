@@ -2344,7 +2344,10 @@ begin
       FTransformation.Pop;
     end;
 
-    ApplyLuminanceMask(MaskBmp, ATarget);
+    if (AMaskNode.MaskType = mtAlpha) then
+      ApplyAlphaMask(MaskBmp, ATarget)
+    else
+      ApplyLuminanceMask(MaskBmp, ATarget);
 
   finally
     ReleaseOffscreenBitmap(MaskBmp);
