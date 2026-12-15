@@ -159,6 +159,7 @@ type
     procedure TestClipPathWithStyledTextChild;
     procedure TestMaskType;
     procedure TestMaskOnSelf;
+    procedure TestFillAndStrokeInherit;
   end;
 
 implementation
@@ -7000,6 +7001,52 @@ begin
     pOutside := bmp.Pixel[30, 100];
     CheckEquals(clGreen32, pInside, 'Center inside both mask1 and mask2 must be green');
     CheckEquals(clWhite32, pOutside, 'Region inside mask2 but outside mask1 must be masked out');
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestFillAndStrokeInherit;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+begin
+  // 1. fill="inherit" inherits green from parent <g>
+  // 2. style="fill: inherit" overrides fill="red" back to parent <g>'s green
+  // 3. stroke="inherit" inherits blue from parent <g>
+  xml :=
+    '<svg width="150" height="50" xmlns="http://www.w3.org/2000/svg">' +
+    '  <g fill="green" stroke="blue" stroke-width="10">' +
+    '    <rect x="5" y="5" width="40" height="40" fill="inherit" stroke="none"/>' +
+    '    <rect x="55" y="5" width="40" height="40" fill="red" style="fill: inherit" stroke="none"/>' +
+    '    <rect x="105" y="5" width="40" height="40" fill="none" stroke="inherit"/>' +
+    '  </g>' +
+    '</svg>';
+
+  bmp := TBitmap32.Create;
+  try
+    bmp.SetSize(150, 50);
+    bmp.Clear(clWhite32);
+
+    docNode := ParseSvgXml(xml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    CheckEquals(clGreen32, bmp.Pixel[25, 25], 'fill="inherit" must inherit parent green fill');
+    CheckEquals(clGreen32, bmp.Pixel[75, 25], 'style="fill: inherit" must override fill="red" with parent green fill');
+    CheckEquals(clBlue32, bmp.Pixel[105, 25], 'stroke="inherit" must inherit parent blue stroke');
   finally
     bmp.Free;
   end;

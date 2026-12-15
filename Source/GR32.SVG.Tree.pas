@@ -209,6 +209,7 @@ type
     procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgFill);
+    procedure InheritPaint(const ASource: TSvgFill);
 
     property Color: TSvgColor read FColor write SetColor;
     property Opacity: Single read FOpacity write SetOpacity;
@@ -264,6 +265,7 @@ type
     procedure SetContextStroke(Value: boolean);
   public
     procedure ApplySpecified(var ADest: TSvgStroke);
+    procedure InheritPaint(const ASource: TSvgStroke);
     function ResolveDashArray(AFontSize: Single; const AViewport: TFloatRect): TArrayOfFloat;
 
     property Color: TSvgColor read FColor write SetColor;
@@ -3134,6 +3136,14 @@ begin
     ADest.FillRule := FFillRule;
 end;
 
+procedure TSvgFill.InheritPaint(const ASource: TSvgFill);
+begin
+  FColor := ASource.FColor;
+  FUrl := ASource.FUrl;
+  FResolvedPaintServer := ASource.FResolvedPaintServer;
+  FSpecified := FSpecified - [fpColor, fpContextFill, fpContextStroke] + (ASource.FSpecified * [fpContextFill, fpContextStroke]);
+end;
+
 class function TSvgFill.Default: TSvgFill;
 begin
   Result := System.Default(TSvgFill);
@@ -3242,6 +3252,14 @@ begin
 
   if (spDashOffset in FSpecified) then
     ADest.DashOffset := FDashOffset;
+end;
+
+procedure TSvgStroke.InheritPaint(const ASource: TSvgStroke);
+begin
+  FColor := ASource.FColor;
+  FUrl := ASource.FUrl;
+  FResolvedPaintServer := ASource.FResolvedPaintServer;
+  FSpecified := FSpecified - [spColor, spContextFill, spContextStroke] + (ASource.FSpecified * [spContextFill, spContextStroke]);
 end;
 
 class function TSvgStroke.Default: TSvgStroke;
@@ -4407,14 +4425,24 @@ begin
 
     attrFill:
       begin
-        if AValue.CompareText('context-fill') then
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent <> nil) then
+            FFill.InheritPaint(FParent.Fill)
+          else
+            FFill.InheritPaint(TSvgFill.Default);
+        end else
+        if Val.CompareText('context-fill') then
           FFill.ContextFill := True
         else
-        if AValue.CompareText('context-stroke') then
+        if Val.CompareText('context-stroke') then
           FFill.ContextStroke := True
         else
         begin
-          if (ParseColor(AValue, Color, s)) then
+          if (ParseColor(Val, Color, s)) then
             FFill.Color := Color;
           if (s <> '') then
             FFill.Url := s;
@@ -4437,14 +4465,24 @@ begin
 
     attrStroke:
       begin
-        if AValue.CompareText('context-fill') then
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent <> nil) then
+            FStroke.InheritPaint(FParent.Stroke)
+          else
+            FStroke.InheritPaint(TSvgStroke.Default);
+        end else
+        if Val.CompareText('context-fill') then
           FStroke.ContextFill := True
         else
-        if AValue.CompareText('context-stroke') then
+        if Val.CompareText('context-stroke') then
           FStroke.ContextStroke := True
         else
         begin
-          if (ParseColor(AValue, Color, s)) then
+          if (ParseColor(Val, Color, s)) then
             FStroke.Color := Color;
           if (s <> '') then
             FStroke.Url := s;
