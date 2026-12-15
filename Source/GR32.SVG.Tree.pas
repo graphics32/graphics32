@@ -4347,7 +4347,13 @@ begin
 
     attrColor:
       begin
-        if ParseColor(AValue, Color, s) then
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+          SetColor(TSvgColor.Unset)
+        else
+        if ParseColor(Val, Color, s) then
           SetColor(Color);
       end;
 
@@ -12014,7 +12020,14 @@ var
           AOpacity := EnsureRange(n, 0.0, 1.0);
       end else
       if OneProp.StartsText('color:', True) then
-        AElementColor := TSvgColor.Parse(OneProp);
+      begin
+        OneProp.Trim;
+        OneProp.TrimEnd;
+        if OneProp.CompareText('inherit') then
+          AElementColor := TSvgColor.Unset
+        else
+          AElementColor := TSvgColor.Parse(OneProp);
+      end;
 
       // Move on to the next property
       OneProp := AStyle.Split(';', True);
@@ -12162,7 +12175,15 @@ var
                         stopOpacity := EnsureRange(n, 0.0, 1.0);
 
                     stopTagColor:
-                      ElementColor := TSvgColor.Parse(TValuePUtf8Char(AParser.Value));
+                      begin
+                        Value := TValuePUtf8Char(AParser.Value);
+                        Value.Trim;
+                        Value.TrimEnd;
+                        if Value.CompareText('inherit') then
+                          ElementColor := TSvgColor.Unset
+                        else
+                          ElementColor := TSvgColor.Parse(Value);
+                      end;
 
                     stopTagPath:
                       stopPath := TValuePUtf8Char(AParser.Value);

@@ -911,6 +911,7 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
   var
     CssStopTag: TSvgStopTagKeyword;
     CssN: Single;
+    Val: TValuePUtf8Char;
   begin
     if SvgStopTagLookup(AName, CssStopTag) then
       case CssStopTag of
@@ -922,7 +923,15 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
             StopOpacity := EnsureRange(CssN, 0.0, 1.0);
 
         stopTagColor:
-          ElementColor := TSvgColor.Parse(AValue);
+          begin
+            Val := AValue;
+            Val.Trim;
+            Val.TrimEnd;
+            if Val.CompareText('inherit') then
+              ElementColor := TSvgColor.Unset
+            else
+              ElementColor := TSvgColor.Parse(Val);
+          end;
       end;
   end;
 

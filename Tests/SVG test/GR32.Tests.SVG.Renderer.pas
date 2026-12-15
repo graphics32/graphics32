@@ -101,6 +101,7 @@ type
     procedure TestSvgSubDocumentImageScaling;
     procedure TestSvgSubDocumentImageNoViewBox;
     procedure TestNestedSvgAndCurrentColorRendering;
+    procedure TestColorInheritRendering;
     procedure TestDocumentAndRendererCurrentColorRendering;
     procedure TestUncoloredSvgGlyphCurrentColorRendering;
     procedure TestSwitchRendering;
@@ -4290,6 +4291,44 @@ begin
     CheckEquals(clBlue32, bmp.Pixel[20, 20], 'Pixel inside use symbol with currentColor should be blue');
     CheckEquals(clBlue32, bmp.Pixel[70, 70], 'Pixel inside rect with currentColor should be blue');
     CheckEquals(clWhite32, bmp.Pixel[5, 5], 'Background pixel should remain white');
+  finally
+    renderer.Free;
+    bmp.Free;
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestColorInheritRendering;
+var
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  docNode: TSvgDocumentNode;
+  xml: UTF8String;
+begin
+  // 1. Presentation attribute color="inherit" and CSS override with style="color: inherit"
+  xml := '<svg width="100" height="100" color="inherit">' +
+         '  <style>.r2 { color: red; }</style>' +
+         '  <g color="green">' +
+         '    <rect x="0" y="0" width="30" height="30" fill="currentColor" color="inherit"/>' +
+         '  </g>' +
+         '  <g color="blue">' +
+         '    <rect class="r2" x="35" y="0" width="30" height="30" fill="currentColor" style="color: inherit"/>' +
+         '  </g>' +
+         '  <rect x="70" y="0" width="30" height="30" fill="currentColor"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should not be nil');
+  bmp := TBitmap32.Create;
+  renderer := TSvgRenderer.Create;
+  try
+    bmp.SetSize(100, 100);
+    bmp.Clear(clWhite32);
+    renderer.RenderDocument(bmp, docNode);
+
+    CheckEquals(clGreen32, bmp.Pixel[15, 15], 'color="inherit" should inherit parent green');
+    CheckEquals(clBlue32, bmp.Pixel[50, 15], 'style="color: inherit" should override CSS color and inherit parent blue');
+    CheckEquals(clBlack32, bmp.Pixel[85, 15], 'Root color="inherit" should fall back to default black');
   finally
     renderer.Free;
     bmp.Free;
