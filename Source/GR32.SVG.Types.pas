@@ -578,8 +578,9 @@ type
 //   clip-path = [ <basic-shape> || <geometry-box> ]
 //   circle( <shape-radius>? [ at <position> ]? )
 //   ellipse( [ <shape-radius>{2} ]? [ at <position> ]? )
+//   rect( <top> <right> <bottom> <left> [ round <border-radius> ]? )
 //   TODO: Support remaining clip-path shapes:
-//     inset(), polygon(), path(), rect(), xywh(), and standalone <geometry-box>.
+//     inset(), polygon(), path(), xywh(), and standalone <geometry-box>.
 //------------------------------------------------------------------------------
 type
   TSvgClipGeometryBox = (
@@ -596,8 +597,9 @@ type
   TSvgClipShapeKind = (
     cskNone,
     cskCircle,
-    cskEllipse
-    // TODO: cskInset, cskPolygon, cskPath, cskRect, cskXywh, cskGeometryBox
+    cskEllipse,
+    cskRect
+    // TODO: cskInset, cskPolygon, cskPath, cskXywh, cskGeometryBox
   );
 
   TSvgClipRadiusKind = (
@@ -621,6 +623,22 @@ type
     Offset: TSvgLength;
   end;
 
+  // Corner order per CSS Backgrounds and Borders Level 3 §4.5
+  TSvgClipCorner = (
+    ccTopLeft,
+    ccTopRight,
+    ccBottomRight,
+    ccBottomLeft
+  );
+
+  TSvgClipCornerRadii = array[TSvgClipCorner] of TSvgLength;
+
+  TSvgClipBorderRadius = record
+    RadiusX: TSvgClipCornerRadii;
+    RadiusY: TSvgClipCornerRadii;
+    HasRadius: Boolean;
+  end;
+
 
   TSvgClipShape = record
   private type
@@ -635,6 +653,14 @@ type
       RadiusY: TSvgClipRadius;
       CenterX: TSvgClipPositionCoord;
       CenterY: TSvgClipPositionCoord;
+    end;
+
+    TSvgClipRectShape = record
+      Top: TSvgLength;    // auto -> 0 (from top edge)
+      Right: TSvgLength;  // auto -> 100% (from left edge)
+      Bottom: TSvgLength; // auto -> 100% (from top edge)
+      Left: TSvgLength;   // auto -> 0 (from left edge)
+      BorderRadius: TSvgClipBorderRadius;
     end;
   public
     function IsNone: Boolean; inline;
@@ -653,7 +679,8 @@ type
       cskNone: ();
       cskCircle: (Circle: TSvgClipCircle);
       cskEllipse: (Ellipse: TSvgClipEllipse);
-      // TODO: cskInset, cskRect, cskXywh (unmanaged); cskPolygon, cskPath (managed fields above)
+      cskRect: (Rect: TSvgClipRectShape);
+      // TODO: cskInset, cskXywh (unmanaged); cskPolygon, cskPath (managed fields above)
   end;
 
 //------------------------------------------------------------------------------
@@ -2767,13 +2794,13 @@ type
     Result.Offset := AOffset;
   end;
 
-  function TryParsePosition(const ATokens: array of TValuePUtf8Char; AStartIdx, ACount: Integer;
+  function TryParsePosition(const ATokens: array of TValuePUtf8Char; AStartIdx, ACount: integer;
     out ACenterX, ACenterY: TSvgClipPositionCoord): Boolean;
   var
     Kinds: array[0..3] of TPosTokenKind;
     Lengths: array[0..3] of TSvgLength;
     TmpKind: TPosTokenKind;
-    i: Integer;
+    i: integer;
   begin
     Result := False;
     if (ACount < 1) or (ACount > 4) then
@@ -2937,6 +2964,147 @@ type
     end;
   end;
 
+  function TryParseRectEdge(const AToken: TValuePUtf8Char; out ALength: TSvgLength): Boolean;
+  begin
+    if AToken.CompareText('auto') then
+    begin
+      ALength := TSvgLength.Create(suAuto);
+      Result := True;
+    end else
+      Result := TryParseLengthToken(AToken, ALength);
+  end;
+
+  function TryParseBorderRadius(const ATokens: array of TValuePUtf8Char; AStartIdx, ACount: integer;
+    out ABorderRadius: TSvgClipBorderRadius): Boolean;
+  var
+    RxVals, RyVals: array[0..3] of TSvgLength;
+    RxCount, RyCount: integer;
+    SeenSlash: Boolean;
+    i: integer;
+    Tok, BeforeSlash, AfterSlash: TValuePUtf8Char;
+    SlashPtr: PUtf8Char;
+    LenVal: TSvgLength;
+
+    function AppendRadius(const APart: TValuePUtf8Char; AIsVertical: Boolean): Boolean;
+    begin
+      Result := False;
+      if (not TryParseLengthToken(APart, LenVal)) or (LenVal.Value < 0) then
+        Exit;
+
+      if AIsVertical then
+      begin
+        if (RyCount >= 4) then
+          Exit;
+        RyVals[RyCount] := LenVal;
+        Inc(RyCount);
+      end else
+      begin
+        if (RxCount >= 4) then
+          Exit;
+        RxVals[RxCount] := LenVal;
+        Inc(RxCount);
+      end;
+      Result := True;
+    end;
+
+    procedure ExpandFour(const AVals: array of TSvgLength; AValCount: integer;
+      out ADest: TSvgClipCornerRadii);
+    begin
+      case AValCount of
+        1:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[0];
+            ADest[ccBottomRight] := AVals[0];
+            ADest[ccBottomLeft] :=  AVals[0];
+          end;
+
+        2:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[1];
+            ADest[ccBottomRight] := AVals[0];
+            ADest[ccBottomLeft] :=  AVals[1];
+          end;
+
+        3:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[1];
+            ADest[ccBottomRight] := AVals[2];
+            ADest[ccBottomLeft] :=  AVals[1];
+          end;
+
+        4:
+          begin
+            ADest[ccTopLeft] :=     AVals[0];
+            ADest[ccTopRight] :=    AVals[1];
+            ADest[ccBottomRight] := AVals[2];
+            ADest[ccBottomLeft] :=  AVals[3];
+          end;
+      end;
+    end;
+
+  begin
+    ABorderRadius := Default(TSvgClipBorderRadius);
+    Result := False;
+    if (ACount < 1) then
+      Exit;
+
+    RxCount := 0;
+    RyCount := 0;
+    SeenSlash := False;
+
+    for i := 0 to ACount - 1 do
+    begin
+      Tok := ATokens[AStartIdx + i];
+      SlashPtr := Tok.Pos('/');
+      if (SlashPtr <> nil) then
+      begin
+
+        if SeenSlash then
+          Exit; // Multiple '/' separators
+
+        BeforeSlash.Text := Tok.Text;
+        BeforeSlash.Len := SlashPtr - Tok.Text;
+        if (BeforeSlash.Len > 0) then
+          if not AppendRadius(BeforeSlash, False) then
+            Exit;
+
+        SeenSlash := True;
+
+        AfterSlash.Text := SlashPtr + 1;
+        AfterSlash.Len := Tok.Len - (SlashPtr - Tok.Text) - 1;
+        if (AfterSlash.Len > 0) then
+        begin
+          if (AfterSlash.Pos('/') <> nil) then
+            Exit; // Multiple '/' in same token
+          if not AppendRadius(AfterSlash, True) then
+            Exit;
+        end;
+
+      end else
+      begin
+        if not AppendRadius(Tok, SeenSlash) then
+          Exit;
+      end;
+    end;
+
+    if (RxCount < 1) then
+      Exit;
+    if SeenSlash and (RyCount < 1) then
+      Exit;
+
+    ExpandFour(RxVals, RxCount, ABorderRadius.RadiusX);
+    if SeenSlash then
+      ExpandFour(RyVals, RyCount, ABorderRadius.RadiusY)
+    else
+      ABorderRadius.RadiusY := ABorderRadius.RadiusX;
+
+    ABorderRadius.HasRadius := True;
+    Result := True;
+  end;
+
   function TryMatchShapePrefix(var AText: TValuePUtf8Char; out AKind: TSvgClipShapeKind): Boolean;
   begin
     AKind := cskNone;
@@ -2944,9 +3112,12 @@ type
       AKind := cskCircle
     else
     if AText.StartsText('ellipse(', True) then
-      AKind := cskEllipse;
+      AKind := cskEllipse
+    else
+    if AText.StartsText('rect(', True) then
+      AKind := cskRect;
     // TODO: Support remaining clip-path basic shapes:
-    //   inset(...), polygon(...), path(...), rect(...), xywh(...)
+    //   inset(...), polygon(...), path(...), xywh(...)
     Result := (AKind <> cskNone);
   end;
 
@@ -2956,10 +3127,11 @@ var
   ShapeKind: TSvgClipShapeKind;
   GeomBox: TSvgClipGeometryBox;
   HasGeomBox: Boolean;
-  Tokens: array[0..6] of TValuePUtf8Char; // Up to 2 radii + 'at' + 4 position tokens
-  TokenCount, Idx: Integer;
+  Tokens: array[0..13] of TValuePUtf8Char; // Up to 4 rect edges + 'round' + 4 rx + '/' + 4 ry = 14 tokens
+  TokenCount, Idx: integer;
   Radius, RadiusX, RadiusY: TSvgClipRadius;
   CenterX, CenterY: TSvgClipPositionCoord;
+  RectShape: TSvgClipRectShape;
 begin
   AShape := TSvgClipShape.None;
   Result := False;
@@ -3017,8 +3189,9 @@ begin
   CenterX.Offset := TSvgLength.Create(50, suPercent);
   CenterY.Edge := cpeStart;
   CenterY.Offset := TSvgLength.Create(50, suPercent);
+  RectShape := Default(TSvgClipRectShape);
 
-  // Tokenize inner arguments of circle(...) / ellipse(...)
+  // Tokenize inner arguments of <basic-shape>(...)
   Inner.Trim;
   Inner.TrimEnd;
   TokenCount := 0;
@@ -3045,6 +3218,16 @@ begin
             Exit; // Invalid radius (e.g., negative length or unknown keyword)
           Inc(Idx);
         end;
+
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('at') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParsePosition(Tokens, Idx, TokenCount - Idx, CenterX, CenterY) then
+            Exit;
+        end;
       end;
 
     cskEllipse:
@@ -3064,19 +3247,46 @@ begin
             Exit;
           Inc(Idx);
         end;
+
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('at') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParsePosition(Tokens, Idx, TokenCount - Idx, CenterX, CenterY) then
+            Exit;
+        end;
+      end;
+
+    cskRect:
+      begin
+        // Per CSS Shapes 1 §2.2: rect( <top> <right> <bottom> <left> [ round <border-radius> ]? )
+        if (TokenCount < 4) then
+          Exit;
+
+        if not TryParseRectEdge(Tokens[0], RectShape.Top) then
+          Exit;
+        if not TryParseRectEdge(Tokens[1], RectShape.Right) then
+          Exit;
+        if not TryParseRectEdge(Tokens[2], RectShape.Bottom) then
+          Exit;
+        if not TryParseRectEdge(Tokens[3], RectShape.Left) then
+          Exit;
+
+        Idx := 4;
+        if (Idx < TokenCount) then
+        begin
+          if not Tokens[Idx].CompareText('round') then
+            Exit;
+          Inc(Idx);
+
+          if not TryParseBorderRadius(Tokens, Idx, TokenCount - Idx, RectShape.BorderRadius) then
+            Exit;
+        end;
       end;
   else
     Exit;
-  end;
-
-  if (Idx < TokenCount) then
-  begin
-    if not Tokens[Idx].CompareText('at') then
-      Exit;
-    Inc(Idx);
-
-    if not TryParsePosition(Tokens, Idx, TokenCount - Idx, CenterX, CenterY) then
-      Exit;
   end;
 
   AShape.Kind := ShapeKind;
@@ -3096,6 +3306,9 @@ begin
         AShape.Ellipse.CenterX := CenterX;
         AShape.Ellipse.CenterY := CenterY;
       end;
+
+    cskRect:
+      AShape.Rect := RectShape;
   end;
   Result := True;
 end;

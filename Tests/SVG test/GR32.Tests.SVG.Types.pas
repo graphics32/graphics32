@@ -517,6 +517,91 @@ begin
   CheckFalse(TSvgClipShape.TryParse('fill-box ellipse() stroke-box', Shape), 'duplicate geometry-box should fail');
   CheckFalse(TSvgClipShape.TryParse('ellipse() invalid-box', Shape), 'unknown geometry-box should fail');
   CheckFalse(TSvgClipShape.TryParse('ellipse(50px 25px', Shape), 'unclosed paren should fail');
+
+  // --- rect() ---
+
+  // Basic 4-edge rect with lengths and percentages
+  CheckTrue(TSvgClipShape.TryParse('rect(10px 90% 80px 20%)', Shape), 'rect() with 4 edges should parse');
+  CheckFalse(Shape.IsNone);
+  CheckEquals(Ord(cskRect), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbDefault), Ord(Shape.GeometryBox));
+  CheckEquals(10.0, Shape.Rect.Top.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.Rect.Top.UnitType));
+  CheckEquals(90.0, Shape.Rect.Right.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.Rect.Right.UnitType));
+  CheckEquals(80.0, Shape.Rect.Bottom.Value, 1E-4);
+  CheckEquals(Ord(suPx), Ord(Shape.Rect.Bottom.UnitType));
+  CheckEquals(20.0, Shape.Rect.Left.Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.Rect.Left.UnitType));
+  CheckFalse(Shape.Rect.BorderRadius.HasRadius);
+
+  // auto keywords and negative offsets
+  CheckTrue(TSvgClipShape.TryParse('rect(auto auto -5px -10%)', Shape), 'rect() with auto and negative offsets should parse');
+  CheckTrue(Shape.Rect.Top.IsAuto);
+  CheckTrue(Shape.Rect.Right.IsAuto);
+  CheckEquals(-5.0, Shape.Rect.Bottom.Value, 1E-4);
+  CheckEquals(-10.0, Shape.Rect.Left.Value, 1E-4);
+
+  // Geometry box before and after rect()
+  CheckTrue(TSvgClipShape.TryParse('rect(0 100px 100px 0) stroke-box', Shape));
+  CheckEquals(Ord(cskRect), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbStrokeBox), Ord(Shape.GeometryBox));
+
+  CheckTrue(TSvgClipShape.TryParse('view-box RECT( 5px 95px 85px 15px )', Shape));
+  CheckEquals(Ord(cskRect), Ord(Shape.Kind));
+  CheckEquals(Ord(cgbViewBox), Ord(Shape.GeometryBox));
+  CheckEquals(5.0, Shape.Rect.Top.Value, 1E-4);
+  CheckEquals(95.0, Shape.Rect.Right.Value, 1E-4);
+
+  // round <border-radius>: 1-value, 2-value, 3-value, 4-value forms
+  CheckTrue(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round 15px)', Shape));
+  CheckTrue(Shape.Rect.BorderRadius.HasRadius);
+  CheckEquals(15.0, Shape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(15.0, Shape.Rect.BorderRadius.RadiusX[ccTopRight].Value, 1E-4);
+  CheckEquals(15.0, Shape.Rect.BorderRadius.RadiusX[ccBottomRight].Value, 1E-4);
+  CheckEquals(15.0, Shape.Rect.BorderRadius.RadiusX[ccBottomLeft].Value, 1E-4);
+  CheckEquals(15.0, Shape.Rect.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('rect(0 100px 100px 0 round 10px 20px)', Shape));
+  CheckEquals(10.0, Shape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(20.0, Shape.Rect.BorderRadius.RadiusX[ccTopRight].Value, 1E-4);
+  CheckEquals(10.0, Shape.Rect.BorderRadius.RadiusX[ccBottomRight].Value, 1E-4);
+  CheckEquals(20.0, Shape.Rect.BorderRadius.RadiusX[ccBottomLeft].Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('rect(0 100px 100px 0 round 5px 10px 15px)', Shape));
+  CheckEquals(5.0, Shape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(10.0, Shape.Rect.BorderRadius.RadiusX[ccTopRight].Value, 1E-4);
+  CheckEquals(15.0, Shape.Rect.BorderRadius.RadiusX[ccBottomRight].Value, 1E-4);
+  CheckEquals(10.0, Shape.Rect.BorderRadius.RadiusX[ccBottomLeft].Value, 1E-4);
+
+  // Elliptical border-radius with '/' (with and without spaces)
+  CheckTrue(TSvgClipShape.TryParse('rect(0 100px 100px 0 round 10px/20px)', Shape));
+  CheckEquals(10.0, Shape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(20.0, Shape.Rect.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
+
+  CheckTrue(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round 1px 2px 3px 4px / 5% 6% 7% 8%) fill-box', Shape));
+  CheckEquals(Ord(cgbFillBox), Ord(Shape.GeometryBox));
+  CheckEquals(1.0, Shape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+  CheckEquals(2.0, Shape.Rect.BorderRadius.RadiusX[ccTopRight].Value, 1E-4);
+  CheckEquals(3.0, Shape.Rect.BorderRadius.RadiusX[ccBottomRight].Value, 1E-4);
+  CheckEquals(4.0, Shape.Rect.BorderRadius.RadiusX[ccBottomLeft].Value, 1E-4);
+  CheckEquals(5.0, Shape.Rect.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
+  CheckEquals(Ord(suPercent), Ord(Shape.Rect.BorderRadius.RadiusY[ccTopLeft].UnitType));
+  CheckEquals(6.0, Shape.Rect.BorderRadius.RadiusY[ccTopRight].Value, 1E-4);
+  CheckEquals(7.0, Shape.Rect.BorderRadius.RadiusY[ccBottomRight].Value, 1E-4);
+  CheckEquals(8.0, Shape.Rect.BorderRadius.RadiusY[ccBottomLeft].Value, 1E-4);
+
+  // Invalid rect() inputs must fail
+  CheckFalse(TSvgClipShape.TryParse('rect()', Shape), 'empty rect() should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 20px 30px)', Shape), '3 edges should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px, 90px, 80px, 20px)', Shape), 'comma-separated rect() should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px 5px)', Shape), '5th token without round should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round)', Shape), 'round without radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round -5px)', Shape), 'negative border-radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round 10px /)', Shape), 'trailing slash without vertical radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round / 10px)', Shape), 'leading slash without horizontal radius should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px round 1px 2px 3px 4px 5px)', Shape), '5 radii before slash should fail');
+  CheckFalse(TSvgClipShape.TryParse('rect(10px 90px 80px 20px', Shape), 'unclosed paren should fail');
 end;
 
 initialization

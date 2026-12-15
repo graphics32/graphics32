@@ -98,6 +98,7 @@ type
     procedure TestKerningAndFontKerningParsingAndInheritance;
     procedure TestClipPathCircleParsing;
     procedure TestClipPathEllipseParsing;
+    procedure TestClipPathRectParsing;
   end;
 
 implementation
@@ -2540,6 +2541,94 @@ begin
       CheckEquals(Ord(crkFarthestSide), Ord(ClonedNode.ClipPathShape.Ellipse.RadiusY.Kind));
       CheckEquals(10.0, ClonedNode.ClipPathShape.Ellipse.CenterX.Offset.Value, 1E-4);
       CheckEquals(20.0, ClonedNode.ClipPathShape.Ellipse.CenterY.Offset.Value, 1E-4);
+    finally
+      ClonedNode.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestClipPathRectParsing;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  rBasic, rStroke, rView, rCss, rInline, rOverrideNone, rInvalid: TSvgNode;
+  ClonedNode: TSvgNode;
+begin
+  xml := '<svg width="200" height="200">' +
+         '  <style>.css-clip { clip-path: rect(10px 180px 160px 20px round 15px 10px) view-box; }</style>' +
+         '  <rect id="rBasic" x="20" y="20" width="160" height="160" clip-path="rect(10px 90% 80% auto)"/>' +
+         '  <rect id="rStroke" x="40" y="40" width="120" height="120" clip-path="rect(auto auto auto auto) stroke-box"/>' +
+         '  <rect id="rView" x="20" y="20" width="160" height="160" clip-path="view-box rect(5px 195px 195px 5px round 20px / 10px)"/>' +
+         '  <rect id="rCss" class="css-clip" width="100" height="100"/>' +
+         '  <rect id="rInline" style="clip-path: rect(0 50% 50% 0 round 8px);" width="100" height="100"/>' +
+         '  <rect id="rOverrideNone" clip-path="rect(0 100px 100px 0)" style="clip-path: none;" width="100" height="100"/>' +
+         '  <rect id="rInvalid" clip-path="rect(10px, 90px, 80px, 20px)" width="100" height="100"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should not be nil');
+  try
+    rBasic := docNode.FindNodeById('rBasic');
+    Check(rBasic <> nil);
+    CheckTrue(rBasic.HasClipPath);
+    CheckEquals('', string(rBasic.ClipPathID));
+    CheckEquals(Ord(cskRect), Ord(rBasic.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbDefault), Ord(rBasic.ClipPathShape.GeometryBox));
+    CheckEquals(10.0, rBasic.ClipPathShape.Rect.Top.Value, 1E-4);
+    CheckEquals(90.0, rBasic.ClipPathShape.Rect.Right.Value, 1E-4);
+    CheckEquals(80.0, rBasic.ClipPathShape.Rect.Bottom.Value, 1E-4);
+    CheckTrue(rBasic.ClipPathShape.Rect.Left.IsAuto);
+    CheckFalse(rBasic.ClipPathShape.Rect.BorderRadius.HasRadius);
+
+    rStroke := docNode.FindNodeById('rStroke');
+    Check(rStroke <> nil);
+    CheckTrue(rStroke.HasClipPath);
+    CheckEquals(Ord(cskRect), Ord(rStroke.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbStrokeBox), Ord(rStroke.ClipPathShape.GeometryBox));
+
+    rView := docNode.FindNodeById('rView');
+    Check(rView <> nil);
+    CheckTrue(rView.HasClipPath);
+    CheckEquals(Ord(cskRect), Ord(rView.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbViewBox), Ord(rView.ClipPathShape.GeometryBox));
+    CheckTrue(rView.ClipPathShape.Rect.BorderRadius.HasRadius);
+    CheckEquals(20.0, rView.ClipPathShape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+    CheckEquals(10.0, rView.ClipPathShape.Rect.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
+
+    rCss := docNode.FindNodeById('rCss');
+    Check(rCss <> nil);
+    CheckTrue(rCss.HasClipPath);
+    CheckEquals(Ord(cskRect), Ord(rCss.ClipPathShape.Kind));
+    CheckEquals(Ord(cgbViewBox), Ord(rCss.ClipPathShape.GeometryBox));
+    CheckEquals(15.0, rCss.ClipPathShape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+    CheckEquals(10.0, rCss.ClipPathShape.Rect.BorderRadius.RadiusX[ccTopRight].Value, 1E-4);
+
+    rInline := docNode.FindNodeById('rInline');
+    Check(rInline <> nil);
+    CheckTrue(rInline.HasClipPath);
+    CheckEquals(Ord(cskRect), Ord(rInline.ClipPathShape.Kind));
+    CheckEquals(8.0, rInline.ClipPathShape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+
+    rOverrideNone := docNode.FindNodeById('rOverrideNone');
+    Check(rOverrideNone <> nil);
+    CheckFalse(rOverrideNone.HasClipPath);
+    CheckTrue(rOverrideNone.ClipPathShape.IsNone);
+
+    rInvalid := docNode.FindNodeById('rInvalid');
+    Check(rInvalid <> nil);
+    CheckFalse(rInvalid.HasClipPath, 'comma-separated rect() should be ignored');
+
+    // Verify Clone preserves ClipPathShape
+    ClonedNode := rView.Clone;
+    try
+      CheckTrue(ClonedNode.HasClipPath);
+      CheckEquals(Ord(cskRect), Ord(ClonedNode.ClipPathShape.Kind));
+      CheckEquals(Ord(cgbViewBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
+      CheckEquals(5.0, ClonedNode.ClipPathShape.Rect.Top.Value, 1E-4);
+      CheckEquals(20.0, ClonedNode.ClipPathShape.Rect.BorderRadius.RadiusX[ccTopLeft].Value, 1E-4);
+      CheckEquals(10.0, ClonedNode.ClipPathShape.Rect.BorderRadius.RadiusY[ccTopLeft].Value, 1E-4);
     finally
       ClonedNode.Free;
     end;
