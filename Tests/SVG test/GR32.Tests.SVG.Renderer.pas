@@ -161,6 +161,7 @@ type
     procedure TestMaskOnSelf;
     procedure TestFillAndStrokeInherit;
     procedure TestMarkerDefaultClipAndOverflow;
+    procedure TestTextDecorationRendering;
   end;
 
 implementation
@@ -7106,6 +7107,109 @@ begin
     RenderMarkerXml('overflow="visible"', bmp);
     CheckEquals(clBlue32, bmp.Pixel[50, 50], 'overflow="visible": inside viewport must be blue');
     CheckEquals(clBlue32, bmp.Pixel[20, 20], 'overflow="visible": outside viewport must remain visible');
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestTextDecorationRendering;
+
+  function CountColorInRect(ABmp: TBitmap32; ALeft, ATop, ARight, ABottom: Integer;
+    ATargetColor: TColor32; ATolerance: Integer = 24): Integer;
+  var
+    x, y: Integer;
+    c: TColor32;
+  begin
+    Result := 0;
+    for y := Max(0, ATop) to Min(ABmp.Height - 1, ABottom) do
+      for x := Max(0, ALeft) to Min(ABmp.Width - 1, ARight) do
+      begin
+        c := ABmp.Pixel[x, y];
+        if (Abs(Integer(RedComponent(c)) - Integer(RedComponent(ATargetColor))) <= ATolerance) and
+           (Abs(Integer(GreenComponent(c)) - Integer(GreenComponent(ATargetColor))) <= ATolerance) and
+           (Abs(Integer(BlueComponent(c)) - Integer(BlueComponent(ATargetColor))) <= ATolerance) then
+          Inc(Result);
+      end;
+  end;
+
+  procedure RenderXml(const AXml: UTF8String; ABmp: TBitmap32);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      ABmp.SetSize(200, 200);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+var
+  bmp: TBitmap32;
+  RedCount, LimeCount, BlueCount: Integer;
+begin
+  bmp := TBitmap32.Create;
+  try
+    // 1. Style resolving: <g> outside <text> -> decoration uses <text>'s fill (lime),
+    //    not <g>'s fill (red) and not <tspan>'s fill (blue).
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+      '  <g fill="#ff0000" text-decoration="underline">' +
+      '    <text x="40" y="100" fill="#00ff00">' +
+      '      <tspan fill="#0000ff">Text</tspan>' +
+      '    </text>' +
+      '  </g>' +
+      '</svg>', bmp);
+    LimeCount := CountColorInRect(bmp, 40, 101, 160, 118, clLime32);
+    RedCount := CountColorInRect(bmp, 40, 101, 160, 118, clRed32);
+    Check(LimeCount > 50, Format('Underline should be lime (from <text>), found %d pixels', [LimeCount]));
+    CheckEquals(0, RedCount, 'Underline must not use <g> fill color');
+
+    // 2. Paint order: line-through (red) from <text> must paint ON TOP of blue <tspan> glyphs.
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+      '  <text x="40" y="100" fill="#ff0000" text-decoration="line-through">' +
+      '    <tspan fill="#0000ff">IIII</tspan>' +
+      '  </text>' +
+      '</svg>', bmp);
+    RedCount := CountColorInRect(bmp, 40, 70, 150, 96, clRed32);
+    BlueCount := CountColorInRect(bmp, 40, 55, 150, 102, clBlue32);
+    Check(RedCount > 40, Format('Line-through should render red pixels over glyphs, found %d', [RedCount]));
+    Check(BlueCount > 40, Format('Glyphs should render blue pixels, found %d', [BlueCount]));
+
+    // 3. Nested accumulation: underline (g1) + overline (g2) + line-through (text)
+    //    Use lime on <text> and blue on <tspan> so all three decorations are lime
+    //    and clearly distinguishable from the blue glyphs regardless of font ascent.
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+      '  <g text-decoration="underline">' +
+      '    <g text-decoration="overline">' +
+      '      <text x="40" y="100" fill="#00ff00" text-decoration="line-through">' +
+      '        <tspan fill="#0000ff">Text</tspan>' +
+      '      </text>' +
+      '    </g>' +
+      '  </g>' +
+      '</svg>', bmp);
+    Check(CountColorInRect(bmp, 40, 101, 160, 118, clLime32) > 50, 'Nested underline must be rendered below baseline');
+    Check(CountColorInRect(bmp, 40, 45, 160, 74, clLime32) > 50, 'Nested overline must be rendered near ascent');
+    Check(CountColorInRect(bmp, 40, 75, 160, 96, clLime32) > 50, 'Nested line-through must be rendered across glyphs');
+
+    // 4. Invalid comma-separated text-decoration must render no underline
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+      '  <text x="40" y="100" fill="#000000" text-decoration="underline,overline">Text</text>' +
+      '</svg>', bmp);
+    CheckEquals(0, CountColorInRect(bmp, 40, 102, 160, 118, clBlack32), 'Comma-separated text-decoration must not render underline');
   finally
     bmp.Free;
   end;

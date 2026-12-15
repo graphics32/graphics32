@@ -5752,7 +5752,20 @@ type
     Node: TSvgNode;
     Points: TArrayOfArrayOfFloatPoint;
   end;
-  TCollectedGlyphArray = array of TCollectedGlyph;
+  TCollectedGlyphArray = TArray<TCollectedGlyph>;
+  TTextDecorationMetrics = record
+    UnderlineTop, UnderlineBottom: Single;
+    OverlineTop, OverlineBottom: Single;
+    LineThroughTop, LineThroughBottom: Single;
+  end;
+  TTextDecorationRun = record
+    StartX: Single;
+    EndX: Single;
+    BaselineY: Single;
+    HasTransform: Boolean;
+    Transform: TFloatMatrix;
+  end;
+  TTextDecorationRunArray = TArray<TTextDecorationRun>;
 
 var
   CollectForOffscreen: Boolean;
@@ -5764,10 +5777,10 @@ var
 
   procedure UnionBounds(var ADest: TFloatRect; const ASrc: TFloatRect);
   begin
-    if ASrc.Left < ADest.Left then ADest.Left := ASrc.Left;
-    if ASrc.Top < ADest.Top then ADest.Top := ASrc.Top;
-    if ASrc.Right > ADest.Right then ADest.Right := ASrc.Right;
-    if ASrc.Bottom > ADest.Bottom then ADest.Bottom := ASrc.Bottom;
+    if (ASrc.Left < ADest.Left) then ADest.Left := ASrc.Left;
+    if (ASrc.Top < ADest.Top) then ADest.Top := ASrc.Top;
+    if (ASrc.Right > ADest.Right) then ADest.Right := ASrc.Right;
+    if (ASrc.Bottom > ADest.Bottom) then ADest.Bottom := ASrc.Bottom;
   end;
 
   procedure EmitTextPathData(const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
@@ -5780,7 +5793,7 @@ var
     if (Length(APathPoints) = 0) then
       Exit;
 
-    if not CollectForOffscreen then
+    if (not CollectForOffscreen) then
     begin
       RenderTextPathData(ATarget, APathPoints, ANode);
       Exit;
@@ -5799,14 +5812,14 @@ var
     if (Length(UserPts) = 0) then
       Exit;
 
-    if CollectedCount >= Length(CollectedGlyphs) then
+    if (CollectedCount >= Length(CollectedGlyphs)) then
       SetLength(CollectedGlyphs, Max(16, Length(CollectedGlyphs) * 2));
     CollectedGlyphs[CollectedCount].Node := ANode;
     CollectedGlyphs[CollectedCount].Points := UserPts;
     Inc(CollectedCount);
 
     GlyphBounds := PolyPolygonBounds(UserPts);
-    if not HasBounds then
+    if (not HasBounds) then
     begin
       ObjectBounds := GlyphBounds;
       VisualBounds := GlyphBounds;
@@ -5817,7 +5830,7 @@ var
       UnionBounds(VisualBounds, GlyphBounds);
     end;
 
-    if not IsRenderingClipPath then
+    if (not IsRenderingClipPath) then
     begin
       StrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect.Width);
       if (StrokeWidth > 0) and
@@ -5827,7 +5840,7 @@ var
         HalfStroke := (StrokeWidth * 0.5) * Max(1.0, ANode.Stroke.MiterLimit);
         if (ANode.VectorEffect = veNonScalingStroke) then
         begin
-          if HalfStroke > MaxNonScalingStroke then
+          if (HalfStroke > MaxNonScalingStroke) then
             MaxNonScalingStroke := HalfStroke;
         end else
         begin
@@ -5835,6 +5848,91 @@ var
           UnionBounds(VisualBounds, GlyphBounds);
         end;
       end;
+    end;
+  end;
+
+  function ComputeDecorationMetrics(const AMetrics: TFontFaceMetrics32; AHasMetrics: Boolean; AFontSizePx: Integer): TTextDecorationMetrics;
+  var
+    FallbackThickness, UnderlineThickness, StrikeoutThickness: Single;
+  begin
+    FallbackThickness := Max(1.0, AFontSizePx / 15.0);
+
+    // Underline: OpenType post.underlinePosition is signed (negative = below baseline);
+    // centered vertically on -UnderlinePosition (matching SVG/resvg convention)
+    if AHasMetrics and (AMetrics.UnderlineThickness > 0) then
+    begin
+      UnderlineThickness := AMetrics.UnderlineThickness;
+      Result.UnderlineTop := -AMetrics.UnderlinePosition - UnderlineThickness * 0.5;
+    end else
+    begin
+      UnderlineThickness := FallbackThickness;
+      Result.UnderlineTop := AFontSizePx * 0.1 - UnderlineThickness * 0.5;
+    end;
+    Result.UnderlineBottom := Result.UnderlineTop + UnderlineThickness;
+
+    // Overline: top of ascent, inset by underline thickness so it sits inside the em-box
+    if AHasMetrics then
+      Result.OverlineTop := -AMetrics.Ascent + UnderlineThickness
+    else
+      Result.OverlineTop := -AFontSizePx * 0.8 + UnderlineThickness;
+    Result.OverlineBottom := Result.OverlineTop + UnderlineThickness;
+
+    // Line-through: OpenType OS/2 yStrikeoutPosition is signed (positive = above baseline)
+    if AHasMetrics and (AMetrics.StrikeoutThickness > 0) then
+    begin
+      StrikeoutThickness := AMetrics.StrikeoutThickness;
+      Result.LineThroughTop := -AMetrics.StrikeoutPosition;
+    end else
+    begin
+      StrikeoutThickness := FallbackThickness;
+      if AHasMetrics then
+        Result.LineThroughTop := -AMetrics.Ascent * 0.35 - StrikeoutThickness * 0.5
+      else
+        Result.LineThroughTop := -AFontSizePx * 0.3;
+    end;
+    Result.LineThroughBottom := Result.LineThroughTop + StrikeoutThickness;
+  end;
+
+  function MakeDecorationRect(ALeft, ATop, ARight, ABottom: Single): TArrayOfArrayOfFloatPoint;
+  begin
+    if (ARight <= ALeft) or (ABottom <= ATop) then
+      Exit(nil);
+    SetLength(Result, 1);
+    SetLength(Result[0], 4);
+    Result[0][0] := FloatPoint(ALeft, ATop);
+    Result[0][1] := FloatPoint(ARight, ATop);
+    Result[0][2] := FloatPoint(ARight, ABottom);
+    Result[0][3] := FloatPoint(ALeft, ABottom);
+  end;
+
+  procedure EmitDecorationRuns(const ARuns: TTextDecorationRunArray; ARunCount: Integer;
+    ARelTop, ARelBottom: Single; AStyler: TSvgNode);
+  var
+    i: Integer;
+    RectPoly: TArrayOfArrayOfFloatPoint;
+  begin
+    if (AStyler = nil) or (ARunCount = 0) then
+      Exit;
+
+    for i := 0 to ARunCount - 1 do
+    begin
+      RectPoly := MakeDecorationRect(
+        ARuns[i].StartX, ARuns[i].BaselineY + ARelTop,
+        ARuns[i].EndX,   ARuns[i].BaselineY + ARelBottom);
+      if (Length(RectPoly) = 0) then
+        Continue;
+
+      if ARuns[i].HasTransform then
+      begin
+        FTransformation.Push;
+        try
+          ApplyMatrix(ARuns[i].Transform);
+          EmitTextPathData(RectPoly, AStyler);
+        finally
+          FTransformation.Pop;
+        end;
+      end else
+        EmitTextPathData(RectPoly, AStyler);
     end;
   end;
 
@@ -6085,6 +6183,11 @@ var
     ChildNaturalWidth: Single;
     ChildCharCount: Integer;
     MeasureLastGlyph: TLastGlyphState;
+    HasFontMetrics: Boolean;
+    UnderlineStyler, OverlineStyler, LineThroughStyler: TSvgNode;
+    HasDecorations: Boolean;
+    DecoMetrics: TTextDecorationMetrics;
+    DecoRect: TArrayOfArrayOfFloatPoint;
   begin
     if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
@@ -6133,7 +6236,8 @@ var
         TextLayout.AlignmentHorizontal := TextAlignHorLeft;
         TextLayout.AlignmentVertical := TextAlignVerTop;
 
-        if Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics) then
+        HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+        if HasFontMetrics then
         begin
           DrawY := -FontFaceMetrics.Ascent;
           if (FontFaceMetrics.EMSpaceWidth > 0) then
@@ -6144,6 +6248,22 @@ var
         begin
           DrawY := 0;
           DefaultAdvance := FontSizePx * 0.5;
+        end;
+
+        if CurrentNode.Visible and (not IsRenderingClipPath) then
+        begin
+          UnderlineStyler := CurrentNode.GetTextDecorationStyler(tdUnderline, ATextNode);
+          OverlineStyler := CurrentNode.GetTextDecorationStyler(tdOverline, ATextNode);
+          LineThroughStyler := CurrentNode.GetTextDecorationStyler(tdLineThrough, ATextNode);
+          HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
+          if HasDecorations then
+            DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+        end else
+        begin
+          UnderlineStyler := nil;
+          OverlineStyler := nil;
+          LineThroughStyler := nil;
+          HasDecorations := False;
         end;
 
         Canvas.GetGlyphMetrics(Text, GlyphMetrics);
@@ -6194,7 +6314,7 @@ var
           else
             CharWidth := NaturalCharWidth;
 
-          if (Text[i+1] <> ' ') and CurrentNode.Visible and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
+          if ((Text[i+1] <> ' ') or HasDecorations) and CurrentNode.Visible and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
           begin
             BaseX := Point.X;
             BaseY := Point.Y;
@@ -6217,18 +6337,47 @@ var
             FTransformation.Push;
             try
               ApplyMatrix(RotationMat.Matrix);
-              Canvas.Clear;
-              Canvas.BeginUpdate;
 
-              // Vectorize a single glyph...
-              Canvas.RenderText(-NaturalCharWidth * 0.5, DrawY, Text[i+1], TextLayout);
+              // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
+              if (UnderlineStyler <> nil) then
+              begin
+                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.UnderlineTop,
+                  NaturalCharWidth * 0.5, DecoMetrics.UnderlineBottom);
+                if (Length(DecoRect) > 0) then
+                  EmitTextPathData(DecoRect, UnderlineStyler);
+              end;
 
-              // ...and rasterize it
-              if (Canvas.Path <> nil) then
-                EmitTextPathData(Canvas.Path, CurrentNode);
+              if (OverlineStyler <> nil) then
+              begin
+                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.OverlineTop,
+                  NaturalCharWidth * 0.5, DecoMetrics.OverlineBottom);
+                if (Length(DecoRect) > 0) then
+                  EmitTextPathData(DecoRect, OverlineStyler);
+              end;
 
-              Canvas.Clear;
-              Canvas.EndUpdate;
+              if (Text[i+1] <> ' ') then
+              begin
+                Canvas.Clear;
+                Canvas.BeginUpdate;
+
+                // Vectorize a single glyph...
+                Canvas.RenderText(-NaturalCharWidth * 0.5, DrawY, Text[i+1], TextLayout);
+
+                // ...and rasterize it
+                if (Canvas.Path <> nil) then
+                  EmitTextPathData(Canvas.Path, CurrentNode);
+
+                Canvas.Clear;
+                Canvas.EndUpdate;
+              end;
+
+              if (LineThroughStyler <> nil) then
+              begin
+                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.LineThroughTop,
+                  NaturalCharWidth * 0.5, DecoMetrics.LineThroughBottom);
+                if (Length(DecoRect) > 0) then
+                  EmitTextPathData(DecoRect, LineThroughStyler);
+              end;
             finally
               FTransformation.Pop;
             end;
@@ -6248,7 +6397,7 @@ var
 
       for Child in CurrentNode.Children do
       begin
-        if Child is TSvgTextPositioningNode then
+        if (Child is TSvgTextPositioningNode) then
           RenderTextPathSubtree(Canvas, ParentNode, TSvgTextPositioningNode(Child), PathPts, ActiveDy, TotalLen, CurrentDistance, NodeExtraSpacing, NodeScaleFactor, NodeLengthAdjust, LastGlyph);
       end;
     finally
@@ -6372,6 +6521,17 @@ var
     ActiveExtraSpacing, ActiveScaleFactor: Single;
     ActiveLengthAdjust: TSvgLengthAdjust;
     MeasureLastGlyph: TLastGlyphState;
+    HasFontMetrics: Boolean;
+    AscentOffset: Single;
+    UnderlineStyler, OverlineStyler, LineThroughStyler: TSvgNode;
+    HasDecorations: Boolean;
+    DecoMetrics: TTextDecorationMetrics;
+    DecoRuns: TTextDecorationRunArray;
+    DecoRunCount: Integer;
+    SimPoint: TFloatPoint;
+    SimRotation, SimDx, SimDy, SimNaturalWidth, SimCharWidth, SimBaselineY: Single;
+    SimMat: TFloatMatrixHelper;
+    CanMergeRun: Boolean;
   begin
     if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
@@ -6440,15 +6600,18 @@ var
         TextLayout.AlignmentHorizontal := TextAlignHorLeft;
         TextLayout.AlignmentVertical := TextAlignVerTop;
 
-        if Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics) then
+        HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+        if HasFontMetrics then
         begin
-          DrawPoint.Y := Cursor.Y - FontFaceMetrics.Ascent;
+          AscentOffset := FontFaceMetrics.Ascent;
+          DrawPoint.Y := Cursor.Y - AscentOffset;
           if (FontFaceMetrics.EMSpaceWidth > 0) then
             DefaultAdvance := FontFaceMetrics.EMSpaceWidth
           else
             DefaultAdvance := FontSizePx * 0.5;
         end else
         begin
+          AscentOffset := 0.0;
           DrawPoint.Y := Cursor.Y;
           DefaultAdvance := FontSizePx * 0.5;
         end;
@@ -6496,6 +6659,110 @@ var
           taEnd:    DrawPoint.X := Cursor.X - EffectiveTextWidth;
         else
           DrawPoint.X := Cursor.X;
+        end;
+
+        // Resolve text-decoration stylers and build decoration runs (SVG 1.1 §10.10)
+        DecoRuns := nil;
+        DecoRunCount := 0;
+        HasDecorations := False;
+        UnderlineStyler := nil;
+        OverlineStyler := nil;
+        LineThroughStyler := nil;
+        if ANode.Visible and (not IsRenderingClipPath) then
+        begin
+          UnderlineStyler := ANode.GetTextDecorationStyler(tdUnderline, ATextNode);
+          OverlineStyler := ANode.GetTextDecorationStyler(tdOverline, ATextNode);
+          LineThroughStyler := ANode.GetTextDecorationStyler(tdLineThrough, ATextNode);
+          HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
+        end;
+
+        if HasDecorations then
+        begin
+          DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+          SetLength(DecoRuns, Length(Text));
+          SimPoint := DrawPoint;
+          SimRotation := 0.0;
+
+          for i := 0 to Length(Text) - 1 do
+          begin
+            SimDx := 0.0;
+            if (ANode.HasDx) and (i <= High(ANode.DxArray)) then
+            begin
+              SimDx := ANode.GetSizePx(ANode.DxArray[i], FViewportRect.Width);
+              if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+                SimDx := SimDx * ActiveScaleFactor;
+              SimPoint.X := SimPoint.X + SimDx;
+            end;
+
+            SimDy := 0.0;
+            if (ANode.HasDy) and (i <= High(ANode.DyArray)) then
+            begin
+              SimDy := ANode.GetSizePx(ANode.DyArray[i], FViewportRect.Height);
+              SimPoint.Y := SimPoint.Y + SimDy;
+            end;
+
+            if (i <= High(ANode.Rotate)) then
+              SimRotation := ANode.Rotate[i];
+
+            if (i <= High(GlyphMetrics)) and GlyphMetrics[i].Valid then
+              SimNaturalWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
+            else
+              SimNaturalWidth := DefaultAdvance + LetterSpacing;
+
+            if (HasKerning) and (i <= High(GlyphKerning)) then
+              SimNaturalWidth := SimNaturalWidth + GlyphKerning[i];
+
+            if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+              SimCharWidth := SimNaturalWidth * ActiveScaleFactor
+            else
+              SimCharWidth := SimNaturalWidth;
+
+            SimBaselineY := SimPoint.Y + AscentOffset;
+
+            CanMergeRun := (DecoRunCount > 0) and
+                           (SimRotation = 0.0) and
+                           (not DecoRuns[DecoRunCount - 1].HasTransform) and
+                           (SimDy = 0.0) and
+                           ((i = 0) or (SimDx = 0.0)) and
+                           (Abs(DecoRuns[DecoRunCount - 1].BaselineY - SimBaselineY) < 1e-4);
+
+            if CanMergeRun then
+              DecoRuns[DecoRunCount - 1].EndX := SimPoint.X + SimCharWidth
+            else
+            begin
+              DecoRuns[DecoRunCount].StartX := SimPoint.X;
+              DecoRuns[DecoRunCount].BaselineY := SimBaselineY;
+              if SimRotation <> 0.0 then
+              begin
+                SimMat.Matrix := IdentityMatrix;
+                if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
+                begin
+                  SimMat.Translate(-SimPoint.X, -SimPoint.Y);
+                  SimMat.Scale(ActiveScaleFactor, 1.0);
+                  SimMat.Rotate(SimRotation);
+                  SimMat.Translate(SimPoint.X, SimPoint.Y);
+                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimNaturalWidth;
+                end else
+                begin
+                  SimMat.Rotate(SimPoint.X, SimPoint.Y, SimRotation);
+                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
+                end;
+                DecoRuns[DecoRunCount].HasTransform := True;
+                DecoRuns[DecoRunCount].Transform := SimMat.Matrix;
+              end else
+              begin
+                DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
+                DecoRuns[DecoRunCount].HasTransform := False;
+              end;
+              Inc(DecoRunCount);
+            end;
+
+            SimPoint.X := SimPoint.X + SimCharWidth + ActiveExtraSpacing;
+          end;
+
+          // Paint order (SVG 1.1 §10.10): underline, overline, then glyphs
+          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.UnderlineTop, DecoMetrics.UnderlineBottom, UnderlineStyler);
+          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.OverlineTop, DecoMetrics.OverlineBottom, OverlineStyler);
         end;
 
         CharacterRotationAngle := 0.0;
@@ -6566,10 +6833,6 @@ var
               if (Canvas.Path <> nil) then
                 EmitTextPathData(Canvas.Path, ANode);
 
-              // TODO: Implement 'text-decoration' support for text glyphs/spans (ANode.TextDecoration).
-              // Underline, overline, and line-through lines should be constructed and rendered
-              // based on baseline ascent, font metrics, and text span extents.
-
               Canvas.Clear;
               Canvas.EndUpdate;
             finally
@@ -6579,6 +6842,10 @@ var
 
           DrawPoint.X := DrawPoint.X + CharWidth + ActiveExtraSpacing;
         end;
+
+        // Paint order (SVG 1.1 §10.10): line-through is rendered on top of glyphs
+        if HasDecorations then
+          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.LineThroughTop, DecoMetrics.LineThroughBottom, LineThroughStyler);
 
         Cursor.X := DrawPoint.X;
 
