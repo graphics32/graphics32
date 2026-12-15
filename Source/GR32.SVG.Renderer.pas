@@ -2379,13 +2379,150 @@ begin
 end;
 
 procedure TSvgRenderer.RenderClipShape(AMaskBmp: TCustomBitmap32; ANode: TSvgNode; const AUserObjectBounds: TFloatRect);
+
+  procedure RenderRoundedClipRect(const ARect, ARefBox: TFloatRect; const ABorderRadius: TSvgClipBorderRadius);
+  var
+    RectW, RectH: Single;
+    CornerRx, CornerRy: array[TSvgClipCorner] of Single;
+    Corner: TSvgClipCorner;
+    Scale, MatScale: Single;
+    HasAnyRadius: Boolean;
+    Points: TArrayOfFloatPoint;
+    PointCount: Integer;
+    i: Integer;
+
+    procedure AppendPoint(const AX, AY: Single);
+    begin
+      if (PointCount >= Length(Points)) then
+        SetLength(Points, Max(16, Length(Points) * 2));
+      Points[PointCount] := FloatPoint(AX, AY);
+      Inc(PointCount);
+    end;
+
+    procedure AppendCornerArc(const ACx, ACy, ARx, ARy, AStartAngle, AEndAngle: Single);
+    var
+      ArcSteps, k: Integer;
+      Angle: Single;
+      S, C: Single;
+    begin
+      ArcSteps := Max(2, Integer(CalculateCircleSteps(Max(ARx, ARy) * MatScale) div 4));
+      for k := 0 to ArcSteps do
+      begin
+        Angle := AStartAngle + (AEndAngle - AStartAngle) * (k / ArcSteps);
+        GR32_Math.SinCos(Angle, S, C);
+        AppendPoint(ACx + ARx * C, ACy + ARy * S);
+      end;
+    end;
+
+  begin
+    RectW := ARect.Right - ARect.Left;
+    RectH := ARect.Bottom - ARect.Top;
+    if (RectW <= 0.0) or (RectH <= 0.0) then
+      Exit;
+
+    HasAnyRadius := False;
+    for Corner := Low(TSvgClipCorner) to High(TSvgClipCorner) do
+    begin
+      if ABorderRadius.HasRadius then
+      begin
+        CornerRx[Corner] := Max(0.0, ANode.GetSizePx(ABorderRadius.RadiusX[Corner], ARefBox.Width));
+        CornerRy[Corner] := Max(0.0, ANode.GetSizePx(ABorderRadius.RadiusY[Corner], ARefBox.Height));
+        if (CornerRx[Corner] <= 0.0) or (CornerRy[Corner] <= 0.0) then
+        begin
+          CornerRx[Corner] := 0.0;
+          CornerRy[Corner] := 0.0;
+        end else
+          HasAnyRadius := True;
+      end else
+      begin
+        CornerRx[Corner] := 0.0;
+        CornerRy[Corner] := 0.0;
+      end;
+    end;
+
+    if not HasAnyRadius then
+    begin
+      SetLength(Points, 4);
+      Points[0] := FTransformation.Transform(FloatPoint(ARect.Left, ARect.Top));
+      Points[1] := FTransformation.Transform(FloatPoint(ARect.Right, ARect.Top));
+      Points[2] := FTransformation.Transform(FloatPoint(ARect.Right, ARect.Bottom));
+      Points[3] := FTransformation.Transform(FloatPoint(ARect.Left, ARect.Bottom));
+      RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      Exit;
+    end;
+
+    // Reduce overlapping corner radii proportionally per CSS Backgrounds & Borders Level 3 §4.5
+    Scale := 1.0;
+    if (CornerRx[ccTopLeft] + CornerRx[ccTopRight] > RectW) then
+      Scale := Min(Scale, RectW / (CornerRx[ccTopLeft] + CornerRx[ccTopRight]));
+    if (CornerRx[ccBottomLeft] + CornerRx[ccBottomRight] > RectW) then
+      Scale := Min(Scale, RectW / (CornerRx[ccBottomLeft] + CornerRx[ccBottomRight]));
+    if (CornerRy[ccTopLeft] + CornerRy[ccBottomLeft] > RectH) then
+      Scale := Min(Scale, RectH / (CornerRy[ccTopLeft] + CornerRy[ccBottomLeft]));
+    if (CornerRy[ccTopRight] + CornerRy[ccBottomRight] > RectH) then
+      Scale := Min(Scale, RectH / (CornerRy[ccTopRight] + CornerRy[ccBottomRight]));
+
+    if (Scale < 1.0) then
+      for Corner := Low(TSvgClipCorner) to High(TSvgClipCorner) do
+      begin
+        CornerRx[Corner] := CornerRx[Corner] * Scale;
+        CornerRy[Corner] := CornerRy[Corner] * Scale;
+      end;
+
+    MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+    if (MatScale <= 0.0) then
+      MatScale := 1.0;
+
+    PointCount := 0;
+    Points := nil;
+
+    // Top-left corner
+    if (CornerRx[ccTopLeft] > 0.0) then
+      AppendCornerArc(ARect.Left + CornerRx[ccTopLeft], ARect.Top + CornerRy[ccTopLeft],
+        CornerRx[ccTopLeft], CornerRy[ccTopLeft], Pi, 1.5 * Pi)
+    else
+      AppendPoint(ARect.Left, ARect.Top);
+
+    // Top-right corner
+    if (CornerRx[ccTopRight] > 0.0) then
+      AppendCornerArc(ARect.Right - CornerRx[ccTopRight], ARect.Top + CornerRy[ccTopRight],
+        CornerRx[ccTopRight], CornerRy[ccTopRight], 1.5 * Pi, 2.0 * Pi)
+    else
+      AppendPoint(ARect.Right, ARect.Top);
+
+    // Bottom-right corner
+    if (CornerRx[ccBottomRight] > 0.0) then
+      AppendCornerArc(ARect.Right - CornerRx[ccBottomRight], ARect.Bottom - CornerRy[ccBottomRight],
+        CornerRx[ccBottomRight], CornerRy[ccBottomRight], 0.0, 0.5 * Pi)
+    else
+      AppendPoint(ARect.Right, ARect.Bottom);
+
+    // Bottom-left corner
+    if (CornerRx[ccBottomLeft] > 0.0) then
+      AppendCornerArc(ARect.Left + CornerRx[ccBottomLeft], ARect.Bottom - CornerRy[ccBottomLeft],
+        CornerRx[ccBottomLeft], CornerRy[ccBottomLeft], 0.5 * Pi, Pi)
+    else
+      AppendPoint(ARect.Left, ARect.Bottom);
+
+    SetLength(Points, PointCount);
+    for i := 0 to PointCount - 1 do
+      Points[i] := FTransformation.Transform(Points[i]);
+
+    RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+  end;
+
 var
   Shape: TSvgClipShape;
-  RefBox: TFloatRect;
-  Cx, Cy, Radius: Single;
+  RefBox, ClipRect: TFloatRect;
+  Cx, Cy, Radius, Rx, Ry: Single;
   MatScale: Single;
   Steps: Cardinal;
   Points: TArrayOfFloatPoint;
+  PolyPoints: TArrayOfArrayOfFloatPoint;
+  PolyClosed: TPolyClosedState;
+  PathCommands: TSvgPathCommands;
+  ObjMat: TFloatMatrixHelper;
+  FillMode: TPolyFillMode;
   i: integer;
 begin
   if (AMaskBmp = nil) then
@@ -2415,18 +2552,18 @@ begin
     cskCircle:
       begin
         // Resolve center position against reference box
-        if (Shape.CircleCenterX.Edge = cpeEnd) then
-          Cx := RefBox.Right - ANode.GetSizePx(Shape.CircleCenterX.Offset, RefBox.Width)
+        if (Shape.Circle.CenterX.Edge = cpeEnd) then
+          Cx := RefBox.Right - ANode.GetSizePx(Shape.Circle.CenterX.Offset, RefBox.Width)
         else
-          Cx := RefBox.Left + ANode.GetSizePx(Shape.CircleCenterX.Offset, RefBox.Width);
+          Cx := RefBox.Left + ANode.GetSizePx(Shape.Circle.CenterX.Offset, RefBox.Width);
 
-        if (Shape.CircleCenterY.Edge = cpeEnd) then
-          Cy := RefBox.Bottom - ANode.GetSizePx(Shape.CircleCenterY.Offset, RefBox.Height)
+        if (Shape.Circle.CenterY.Edge = cpeEnd) then
+          Cy := RefBox.Bottom - ANode.GetSizePx(Shape.Circle.CenterY.Offset, RefBox.Height)
         else
-          Cy := RefBox.Top + ANode.GetSizePx(Shape.CircleCenterY.Offset, RefBox.Height);
+          Cy := RefBox.Top + ANode.GetSizePx(Shape.Circle.CenterY.Offset, RefBox.Height);
 
         // Resolve radius per CSS Shapes Level 1 §2.2
-        case Shape.CircleRadius.Kind of
+        case Shape.Circle.Radius.Kind of
           crkClosestSide:
             Radius := Min(Min(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx)),
                           Min(Abs(Cy - RefBox.Top),  Abs(RefBox.Bottom - Cy)));
@@ -2436,7 +2573,7 @@ begin
                           Max(Abs(Cy - RefBox.Top),  Abs(RefBox.Bottom - Cy)));
 
           crkLength:
-            Radius := ANode.GetSizePx(Shape.CircleRadius.Value, RefBox);
+            Radius := ANode.GetSizePx(Shape.Circle.Radius.Value, RefBox);
         else
           Exit;
         end;
@@ -2466,6 +2603,179 @@ begin
           Points[i] := FTransformation.Transform(Points[i]);
 
         RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      end;
+
+    cskEllipse:
+      begin
+        // Resolve center position against reference box
+        if (Shape.Ellipse.CenterX.Edge = cpeEnd) then
+          Cx := RefBox.Right - ANode.GetSizePx(Shape.Ellipse.CenterX.Offset, RefBox.Width)
+        else
+          Cx := RefBox.Left + ANode.GetSizePx(Shape.Ellipse.CenterX.Offset, RefBox.Width);
+
+        if (Shape.Ellipse.CenterY.Edge = cpeEnd) then
+          Cy := RefBox.Bottom - ANode.GetSizePx(Shape.Ellipse.CenterY.Offset, RefBox.Height)
+        else
+          Cy := RefBox.Top + ANode.GetSizePx(Shape.Ellipse.CenterY.Offset, RefBox.Height);
+
+        // Resolve horizontal radius (rx) per CSS Shapes Level 1 §2.2
+        case Shape.Ellipse.RadiusX.Kind of
+          crkClosestSide:
+            Rx := Min(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx));
+
+          crkFarthestSide:
+            Rx := Max(Abs(Cx - RefBox.Left), Abs(RefBox.Right - Cx));
+
+          crkLength:
+            Rx := ANode.GetSizePx(Shape.Ellipse.RadiusX.Value, RefBox.Width);
+        else
+          Exit;
+        end;
+
+        // Resolve vertical radius (ry) per CSS Shapes Level 1 §2.2
+        case Shape.Ellipse.RadiusY.Kind of
+          crkClosestSide:
+            Ry := Min(Abs(Cy - RefBox.Top), Abs(RefBox.Bottom - Cy));
+
+          crkFarthestSide:
+            Ry := Max(Abs(Cy - RefBox.Top), Abs(RefBox.Bottom - Cy));
+
+          crkLength:
+            Ry := ANode.GetSizePx(Shape.Ellipse.RadiusY.Value, RefBox.Height);
+        else
+          Exit;
+        end;
+
+        if (Rx <= 0.0) or (Ry <= 0.0) then
+          Exit;
+
+        MatScale := TFloatMatrixHelper(FTransformation.Matrix).GetScale;
+        if (MatScale <= 0.0) then
+          MatScale := 1.0;
+
+        Steps := CalculateCircleSteps(Max(Rx, Ry) * MatScale);
+        Points := GR32_VectorUtils.Ellipse(FloatPoint(Cx, Cy), FloatPoint(Rx, Ry), Steps);
+        for i := 0 to High(Points) do
+          Points[i] := FTransformation.Transform(Points[i]);
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), pfWinding);
+      end;
+
+    cskRect:
+      begin
+        // Resolve rect(top right bottom left [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        if Shape.Rect.Top.IsAuto then
+          ClipRect.Top := RefBox.Top
+        else
+          ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Rect.Top, RefBox.Height);
+
+        if Shape.Rect.Right.IsAuto then
+          ClipRect.Right := RefBox.Right
+        else
+          ClipRect.Right := RefBox.Left + ANode.GetSizePx(Shape.Rect.Right, RefBox.Width);
+
+        if Shape.Rect.Bottom.IsAuto then
+          ClipRect.Bottom := RefBox.Bottom
+        else
+          ClipRect.Bottom := RefBox.Top + ANode.GetSizePx(Shape.Rect.Bottom, RefBox.Height);
+
+        if Shape.Rect.Left.IsAuto then
+          ClipRect.Left := RefBox.Left
+        else
+          ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Rect.Left, RefBox.Width);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Rect.BorderRadius);
+      end;
+
+    cskInset:
+      begin
+        // Resolve inset(top right bottom left [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Inset.Top, RefBox.Height);
+        ClipRect.Right := RefBox.Right - ANode.GetSizePx(Shape.Inset.Right, RefBox.Width);
+        ClipRect.Bottom := RefBox.Bottom - ANode.GetSizePx(Shape.Inset.Bottom, RefBox.Height);
+        ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Inset.Left, RefBox.Width);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Inset.BorderRadius);
+      end;
+
+    cskXywh:
+      begin
+        // Resolve xywh(x y width height [round <border-radius>]) per CSS Shapes Level 1 §2.2
+        ClipRect.Left := RefBox.Left + ANode.GetSizePx(Shape.Xywh.X, RefBox.Width);
+        ClipRect.Top := RefBox.Top + ANode.GetSizePx(Shape.Xywh.Y, RefBox.Height);
+        ClipRect.Right := ClipRect.Left + ANode.GetSizePx(Shape.Xywh.Width, RefBox.Width);
+        ClipRect.Bottom := ClipRect.Top + ANode.GetSizePx(Shape.Xywh.Height, RefBox.Height);
+
+        RenderRoundedClipRect(ClipRect, RefBox, Shape.Xywh.BorderRadius);
+      end;
+
+    cskGeometryBox:
+      begin
+        // Per CSS Masking Level 1 §5.1: standalone <geometry-box> clips to the edges of RefBox
+        RenderRoundedClipRect(RefBox, RefBox, Default(TSvgClipBorderRadius));
+      end;
+
+    cskPolygon:
+      begin
+        if (Length(Shape.PolygonPoints) < 3) then
+          Exit;
+
+        SetLength(Points, Length(Shape.PolygonPoints));
+        for i := 0 to High(Shape.PolygonPoints) do
+        begin
+          Points[i].X := RefBox.Left + ANode.GetSizePx(Shape.PolygonPoints[i].X, RefBox.Width);
+          Points[i].Y := RefBox.Top + ANode.GetSizePx(Shape.PolygonPoints[i].Y, RefBox.Height);
+          Points[i] := FTransformation.Transform(Points[i]);
+        end;
+
+        if (Shape.FillRule = cfrEvenOdd) then
+          FillMode := pfAlternate
+        else
+          FillMode := pfWinding;
+
+        RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPolygon(Points), FillMode);
+      end;
+
+    cskPath:
+      begin
+        if (Shape.PathData = '') then
+          Exit;
+
+        PathCommands := TSvgPathCommands.Create;
+        try
+          ParseSvgPathData(TValuePUtf8Char.FromString(Shape.PathData), PathCommands);
+          PathCommands.EndPath;
+          if (PathCommands.Count = 0) then
+            Exit;
+
+          FTransformation.Push;
+          try
+            // Per CSS Masking Level 1 §5.1: path() coordinates are relative to RefBox origin
+            if (RefBox.Left <> 0.0) or (RefBox.Top <> 0.0) then
+            begin
+              ObjMat.Matrix := IdentityMatrix;
+              ObjMat.Translate(RefBox.Left, RefBox.Top);
+              ApplyMatrix(ObjMat.Matrix);
+            end;
+
+            PolyClosed := nil;
+            PolyPoints := PathCommands.Flatten(FViewportRect, FTransformation, PolyClosed);
+          finally
+            FTransformation.Pop;
+          end;
+
+          if (Length(PolyPoints) = 0) then
+            Exit;
+
+          if (Shape.FillRule = cfrEvenOdd) then
+            FillMode := pfAlternate
+          else
+            FillMode := pfWinding;
+
+          RenderPolyPolygon(AMaskBmp, nil, 1.0, TSvgColor.Create(clWhite32), PolyPoints, FillMode);
+        finally
+          PathCommands.Free;
+        end;
       end;
   end;
 end;
