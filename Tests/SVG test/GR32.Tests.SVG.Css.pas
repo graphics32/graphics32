@@ -55,6 +55,7 @@ type
     procedure TestCssFontShorthand;
     procedure TestCssCommentsAndCompoundSelectors;
     procedure TestStyleBodyCommentsAndMultipleStyles;
+    procedure TestInlineStyleCommentsAndWhitespace;
     procedure TestNestedDefsStyle;
     procedure TestCssCombinatorAndDescendantSelectors;
   end;
@@ -309,6 +310,36 @@ begin
   finally
     node.Free;
     sheet.Free;
+  end;
+end;
+
+procedure TTestSvgCss.TestInlineStyleCommentsAndWhitespace;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  rect1, rect2: TSvgPathNode;
+begin
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">' +
+    '  <rect id="r1" style="/* leading comment */ fill /* c */ : /* c ; */ red /* trailing */ ; stroke : blue ; stroke-width : 4px "/>' +
+    '  <rect id="r2" style="  fill  :  lime  ;  stroke  :  yellow  "/>' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'ParseSvgXml should return a non-nil TSvgDocumentNode');
+  try
+    rect1 := TSvgPathNode(docNode.FindNodeById('r1'));
+    Check(rect1 <> nil, 'r1 should be found');
+    CheckEquals(clRed32, rect1.Fill.Color.Color, 'r1 fill should be red despite inline CSS comments');
+    CheckEquals(clBlue32, rect1.Stroke.Color.Color, 'r1 stroke should be blue despite spaces around colon');
+    CheckEquals(4.0, rect1.Stroke.Width.Value, 1E-4, 'r1 stroke-width should be 4');
+
+    rect2 := TSvgPathNode(docNode.FindNodeById('r2'));
+    Check(rect2 <> nil, 'r2 should be found');
+    CheckEquals(clLime32, rect2.Fill.Color.Color, 'r2 fill should be lime with spaces around colon');
+    CheckEquals(clYellow32, rect2.Stroke.Color.Color, 'r2 stroke should be yellow with trailing spaces');
+  finally
+    docNode.Free;
   end;
 end;
 

@@ -181,6 +181,12 @@ type
     property HasTargetRules: Boolean read FHasTargetRules;
   end;
 
+// Strip CSS /* ... */ comments while preserving quoted strings.
+// The TValuePUtf8Char overload returns True if comments were stripped (AResult populated),
+// or False if no '/*' was found (no allocation performed).
+function StripCssComments(const ACssText: TValuePUtf8Char; out AResult: UTF8String): Boolean; overload;
+function StripCssComments(const ACssText: UTF8String): UTF8String; overload;
+
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
@@ -674,19 +680,17 @@ end;
 
 //------------------------------------------------------------------------------
 
-function StripCssComments(const ACssText: UTF8String): UTF8String;
+function StripCssComments(const ACssText: TValuePUtf8Char; out AResult: UTF8String): Boolean;
 var
   p, pEnd, pOut, pCopyStart: PUtf8Char;
-  Len: PtrInt;
   Quote: AnsiChar;
 begin
-  Len := Length(ACssText);
-  if (Len < 2) then
-    Exit(ACssText);
+  if (ACssText.Text = nil) or (ACssText.Len < 2) then
+    Exit(False);
 
-  // Fast path: return original string without allocation if no '/*' is present
-  p := PUtf8Char(ACssText);
-  pEnd := p + Len;
+  // Fast path: return False without allocation if no '/*' is present
+  p := ACssText.Text;
+  pEnd := p + ACssText.Len;
   while (p < pEnd - 1) do
   begin
     if (p^ = '/') and (p[1] = '*') then
@@ -694,12 +698,12 @@ begin
     Inc(p);
   end;
   if (p >= pEnd - 1) then
-    Exit(ACssText);
+    Exit(False);
 
   // Slow path: strip /* ... */ comments while preserving quoted strings
-  SetLength(Result, Len);
-  pOut := PUtf8Char(Result);
-  p := PUtf8Char(ACssText);
+  SetLength(AResult, ACssText.Len);
+  pOut := PUtf8Char(AResult);
+  p := ACssText.Text;
   pCopyStart := p;
   Quote := #0;
 
@@ -751,7 +755,14 @@ begin
     Inc(pOut, p - pCopyStart);
   end;
 
-  SetLength(Result, pOut - PUtf8Char(Result));
+  SetLength(AResult, pOut - PUtf8Char(AResult));
+  Result := True;
+end;
+
+function StripCssComments(const ACssText: UTF8String): UTF8String;
+begin
+  if not StripCssComments(TValuePUtf8Char.FromString(ACssText), Result) then
+    Result := ACssText;
 end;
 
 //------------------------------------------------------------------------------

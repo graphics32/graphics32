@@ -5007,20 +5007,33 @@ end;
 
 procedure TSvgNode.ParseStyleAttribute(AStyleStr: TValuePUtf8Char);
 var
+  CleanStyle: UTF8String;
+  StyleVal: TValuePUtf8Char;
   decl, k, v: TValuePUtf8Char;
   Keyword: TSvgAttributeKeyword;
 begin
-  AStyleStr.Trim;
-  while AStyleStr.Len > 0 do
+  if (AStyleStr.Len <= 0) then
+    Exit;
+
+  if StripCssComments(AStyleStr, CleanStyle) then
+    StyleVal := TValuePUtf8Char.FromString(CleanStyle)
+  else
+    StyleVal := AStyleStr;
+
+  StyleVal.Trim;
+  while StyleVal.Len > 0 do
   begin
-    decl := AStyleStr.Split(';', True);
+    decl := StyleVal.Split(';', True);
     decl.Trim;
+    decl.TrimEnd;
     if decl.Len > 0 then
     begin
       k := decl.Split(':', True);
       k.Trim;
+      k.TrimEnd;
       v := decl;
       v.Trim;
+      v.TrimEnd;
       if (k.Len > 0) and (v.Len > 0) then
       begin
         Keyword := KeywordLookup(k);
