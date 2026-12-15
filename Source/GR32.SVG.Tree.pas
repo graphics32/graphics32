@@ -541,6 +541,31 @@ type
     // GetVisualBoundingBox: Calculates visual bounding box including filter region expansions for offscreen surface allocation.
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; virtual;
     function CanCull: boolean; virtual; // Is it safe to perform frustum culling on the node?
+    // HandlesOwnOffscreen: Returns True when the node's specialized renderer
+    // (e.g. RenderPathNode, RenderTextNode) computes exact geometry-derived ROI
+    // and objectBoundingBox bounds and performs its own offscreen compositing
+    // (clip-path, mask, opacity, blend mode). When False, TSvgRenderer.RenderNode
+    // handles offscreen surface allocation and compositing generically using
+    // GetVisualBoundingBox / GetObjectBoundingBox.
+    // Dependency: Subclasses returning True MUST invoke TSvgRenderer's offscreen
+    // compositing pipeline themselves; RenderNode bypasses its generic offscreen
+    // path whenever HandlesOwnOffscreen returns True.
+    function HandlesOwnOffscreen: Boolean; virtual;
+    // NeedsOffscreenIsolation: Returns True when the node requires an isolated
+    // offscreen compositing surface due to container-level properties such as
+    // isolation="isolate" or enable-background="new" on non-root containers
+    // (W3C SVG 1.1 §15.2.1).
+    // Dependency: Evaluated by TSvgRenderer.NeedsOffscreenSurface when not
+    // rendering inside a <clipPath>.
+    function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; virtual;
+    // InheritsBlendMode: Returns True for graphics elements (shapes, images,
+    // text) that inherit an ancestor container's mix-blend-mode via
+    // GetEffectiveMixBlendMode and require an offscreen surface whenever the
+    // effective blend mode is non-normal. Container groups return False so a
+    // non-isolated <g mix-blend-mode="..."> passes blending down to its children
+    // without allocating a redundant group offscreen surface.
+    // Dependency: Evaluated by TSvgRenderer.NeedsOffscreenSurface.
+    function InheritsBlendMode: Boolean; virtual;
 {$if defined(UNIT_TEST)}
     function GetObjectBoundingBox: TFloatRect; overload;
 {$ifend}
@@ -665,6 +690,8 @@ type
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; override;
+    function InheritsBlendMode: Boolean; override;
     procedure AddChild(AChild: TSvgNode);
     property Children: TObjectList<TSvgNode> read FChildren;
   end;
@@ -1680,6 +1707,7 @@ type
     constructor Create(AParent: TSvgNode = nil); override;
     destructor Destroy; override;
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
+    function HandlesOwnOffscreen: Boolean; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; overload; override;
     // Note: The array returned by GetPathData is cached. It (or it's elements) must be considered
     // immutable. Do not perform in-place modifications on it.
@@ -2166,6 +2194,16 @@ type
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function CanCull: boolean; override;
+    function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; override;
+    function InheritsBlendMode: Boolean; override;
+    // IsTextRoot: Returns True for root text elements (<text>, <textArea>) whose
+    // element-level opacity, clip-path, and mask are composited at the element
+    // level (by RenderNode, RenderTextNode, or RenderFilter), and False for
+    // inline child spans (<tspan>, <textPath>) rendered within a parent text root.
+    // Dependency: TSvgRenderer.RenderTextPathData (GetAccumulatedTextOpacity)
+    // stops accumulating opacity at any node where IsTextRoot returns True so
+    // root text opacity is not applied twice.
+    function IsTextRoot: Boolean; virtual;
     property X: TSvgLength read GetX;
     property Y: TSvgLength read GetY;
     property Dx: TSvgLength read GetDx;
@@ -2196,6 +2234,9 @@ type
   TSvgTextNode = class(TSvgTextPositioningNode)
   protected
     function GetElementTag: UTF8String; override;
+  public
+    function HandlesOwnOffscreen: Boolean; override;
+    function IsTextRoot: Boolean; override;
   end;
 
 
@@ -2259,6 +2300,7 @@ type
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function IsTextRoot: Boolean; override;
     property Width: TSvgLength read FWidth write FWidth;
     property Height: TSvgLength read FHeight write FHeight;
   end;
@@ -4689,6 +4731,21 @@ begin
   Result := True;
 end;
 
+function TSvgNode.HandlesOwnOffscreen: Boolean;
+begin
+  Result := False;
+end;
+
+function TSvgNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
+begin
+  Result := False;
+end;
+
+function TSvgNode.InheritsBlendMode: Boolean;
+begin
+  Result := True;
+end;
+
 function TSvgNode.CheckRequiredExtensions: Boolean;
 var
   Value: TValuePUtf8Char;
@@ -5023,6 +5080,21 @@ begin
   end;
 end;
 
+function TSvgCustomGroupNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
+begin
+  // Note: For the root document node (ADocumentRoot), the render target is already
+  // the background canvas per W3C SVG 1.1 §15.2.1; isolating ADocumentRoot into
+  // an offscreen buffer causes scale distortion and position shift under zoom/pan
+  // with clamped filters (see TestEnableBackgroundRootZoomPan).
+  Result := (FIsolation = isoIsolate) or
+    ((Self <> ADocumentRoot) and (FEnableBackground = ebNew));
+end;
+
+function TSvgCustomGroupNode.InheritsBlendMode: Boolean;
+begin
+  Result := False;
+end;
+
 
 //------------------------------------------------------------------------------
 //
@@ -5089,6 +5161,24 @@ end;
 function TSvgTextPositioningNode.CanCull: boolean;
 begin
   Result := False; // It's possible but not worth the effort
+end;
+
+function TSvgTextPositioningNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
+begin
+  // TSvgTextPositioningNode inherits from TSvgCustomGroupNode only to store
+  // child text spans (<tspan>, <textPath>), not as a container group.
+  Result := False;
+end;
+
+function TSvgTextPositioningNode.InheritsBlendMode: Boolean;
+begin
+  // Text elements are graphics elements and inherit ancestor mix-blend-mode.
+  Result := True;
+end;
+
+function TSvgTextPositioningNode.IsTextRoot: Boolean;
+begin
+  Result := False;
 end;
 
 function TSvgTextPositioningNode.Clone(AParent: TSvgNode): TSvgNode;
@@ -9308,6 +9398,13 @@ begin
   end;
 end;
 
+function TSvgPathNode.HandlesOwnOffscreen: Boolean;
+begin
+  // RenderPathNode computes exact stroked geometry ROI and objectBoundingBox
+  // before allocating any offscreen surface.
+  Result := True;
+end;
+
 function TSvgPathNode.Clone(AParent: TSvgNode): TSvgNode;
 var
   pathRes: TSvgPathNode;
@@ -11402,6 +11499,18 @@ begin
   Result := 'text';
 end;
 
+function TSvgTextNode.HandlesOwnOffscreen: Boolean;
+begin
+  // RenderTextNode collects exact glyph-outline geometry to compute true
+  // objectBoundingBox and ROI bounds before allocating any offscreen surface.
+  Result := True;
+end;
+
+function TSvgTextNode.IsTextRoot: Boolean;
+begin
+  Result := True;
+end;
+
 
 //------------------------------------------------------------------------------
 //
@@ -11458,6 +11567,11 @@ end;
 function TSvgTextAreaNode.GetElementTag: UTF8String;
 begin
   Result := 'textarea';
+end;
+
+function TSvgTextAreaNode.IsTextRoot: Boolean;
+begin
+  Result := True;
 end;
 
 function TSvgTextAreaNode.DumpNode(Indent: Integer): string;
