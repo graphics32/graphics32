@@ -160,6 +160,7 @@ type
     procedure TestMaskType;
     procedure TestMaskOnSelf;
     procedure TestFillAndStrokeInherit;
+    procedure TestMarkerDefaultClipAndOverflow;
   end;
 
 implementation
@@ -7047,6 +7048,64 @@ begin
     CheckEquals(clGreen32, bmp.Pixel[25, 25], 'fill="inherit" must inherit parent green fill');
     CheckEquals(clGreen32, bmp.Pixel[75, 25], 'style="fill: inherit" must override fill="red" with parent green fill');
     CheckEquals(clBlue32, bmp.Pixel[105, 25], 'stroke="inherit" must inherit parent blue stroke');
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestMarkerDefaultClipAndOverflow;
+
+  procedure RenderMarkerXml(const AOverflowAttr: UTF8String; ABmp: TBitmap32);
+  var
+    xml: UTF8String;
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    xml :=
+      '<svg width="100" height="100" xmlns="http://www.w3.org/2000/svg">' +
+      '  <marker id="m1" refX="10" refY="10" markerWidth="20" markerHeight="20" ' + AOverflowAttr + '>' +
+      '    <rect x="-40" y="-40" width="100" height="100" fill="blue"/>' +
+      '  </marker>' +
+      '  <path d="M 50 50 L 50 50" marker-start="url(#m1)"/>' +
+      '</svg>';
+
+    ABmp.SetSize(100, 100);
+    ABmp.Clear(clWhite32);
+
+    docNode := ParseSvgXml(xml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+var
+  bmp: TBitmap32;
+begin
+  bmp := TBitmap32.Create;
+  try
+    // Default (overflow=hidden): clipped to 20x20 around (50,50) -> [40..60]
+    RenderMarkerXml('', bmp);
+    CheckEquals(clBlue32, bmp.Pixel[50, 50], 'Default marker: inside viewport must be blue');
+    CheckEquals(clWhite32, bmp.Pixel[20, 20], 'Default marker: outside viewport must be clipped');
+
+    // overflow="scroll": also clipped
+    RenderMarkerXml('overflow="scroll"', bmp);
+    CheckEquals(clBlue32, bmp.Pixel[50, 50], 'overflow="scroll": inside viewport must be blue');
+    CheckEquals(clWhite32, bmp.Pixel[20, 20], 'overflow="scroll": outside viewport must be clipped');
+
+    // overflow="visible": not clipped
+    RenderMarkerXml('overflow="visible"', bmp);
+    CheckEquals(clBlue32, bmp.Pixel[50, 50], 'overflow="visible": inside viewport must be blue');
+    CheckEquals(clBlue32, bmp.Pixel[20, 20], 'overflow="visible": outside viewport must remain visible');
   finally
     bmp.Free;
   end;

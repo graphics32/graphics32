@@ -3084,13 +3084,19 @@ end;
 
 procedure TSvgRenderer.RenderMarker(ATarget: TCustomBitmap32; AMarker: TSvgMarkerNode; const AVertex: TFloatPoint; AAngle: Single; AStrokeWidth: Single);
 var
-  mw, mh, rx, ry, scaleX, scaleY: Single;
-  markerMat: TFloatMatrixHelper;
+  mw, mh, rx, ry: Single;
+  vpMat: TFloatMatrixHelper;
   viewMat: TFloatMatrix;
   vpW, vpH: Single;
-  i: Integer;
+  i, k: Integer;
   markerViewBox: TSvgViewBox;
   RefPt: TFloatPoint;
+  MarkerClipRect, TransformedRect, ClipBounds: TFloatRect;
+  SavedClipRect, ClipRect, Roi: TRect;
+  IsAxisAligned: Boolean;
+  Pts: array[0..3] of TFloatPoint;
+  ClipPoly: TArrayOfArrayOfFloatPoint;
+  OffscreenBmp, MaskBmp: TCustomBitmap32;
 begin
   if (AMarker = nil) or (AMarker.Children.Count = 0) or (ATarget = nil) then
     Exit;
@@ -3105,27 +3111,21 @@ begin
   mw := AMarker.GetSizePx(AMarker.MarkerWidth, vpW);
   mh := AMarker.GetSizePx(AMarker.MarkerHeight, vpH);
 
-  if AMarker.MarkerUnits = muStrokeWidth then
-  begin
-    if AStrokeWidth <= 0 then
-      AStrokeWidth := 1.0;
-    scaleX := mw * AStrokeWidth;
-    scaleY := mh * AStrokeWidth;
-  end else
-  begin
-    scaleX := mw;
-    scaleY := mh;
-  end;
+  // Per SVG 1.1 §11.6.2, a markerWidth or markerHeight of <= 0 disables rendering of the marker.
+  if (mw <= 0) or (mh <= 0) then
+    Exit;
+
+  if (AMarker.MarkerUnits = muStrokeWidth) and (AStrokeWidth <= 0) then
+    AStrokeWidth := 1.0;
 
   rx := AMarker.GetSizePx(AMarker.RefX, mw);
   ry := AMarker.GetSizePx(AMarker.RefY, mh);
 
   // SVG Marker transformation sequence (innermost to outermost):
-  // 1. Local marker content -> Shift by (-refX, -refY) in viewBox user space
-  // 2. Map viewBox (0, 0, vbW, vbH) onto marker viewport (0, 0, mw, mh)
-  // 3. Scale by AStrokeWidth if markerUnits="strokeWidth"
-  // 4. Rotate by AAngle around origin (refX, refY)
-  // 5. Translate origin (refX, refY) to path vertex AVertex
+  // 1. Local marker content -> Map viewBox onto marker viewport (0, 0, mw, mh) via viewMat
+  // 2. Clip to marker viewport (0, 0, mw, mh) when overflow is hidden or scroll
+  // 3. Shift by (-RefPt.X, -RefPt.Y), scale by AStrokeWidth (if strokeWidth units),
+  //    rotate by AAngle, and translate to path vertex AVertex via vpMat
   if AMarker.ViewBox.IsValid then
   begin
     markerViewBox := AMarker.ViewBox;
@@ -3135,27 +3135,124 @@ begin
         AMarker.GetSizePx(AMarker.RefX, markerViewBox.Width),
         AMarker.GetSizePx(AMarker.RefY, markerViewBox.Height)
       ));
-    markerMat.Matrix := viewMat;
-    markerMat.Translate(-RefPt.X, -RefPt.Y);
-    if AMarker.MarkerUnits = muStrokeWidth then
-      markerMat.Scale(AStrokeWidth, AStrokeWidth);
   end else
   begin
-    markerMat.Matrix := IdentityMatrix;
-    markerMat.Translate(-rx, -ry);
-    markerMat.Scale(scaleX / mw, scaleY / mh);
+    viewMat := IdentityMatrix;
+    RefPt := FloatPoint(rx, ry);
   end;
 
+  vpMat.Matrix := IdentityMatrix;
+  vpMat.Translate(-RefPt.X, -RefPt.Y);
+  if AMarker.MarkerUnits = muStrokeWidth then
+    vpMat.Scale(AStrokeWidth, AStrokeWidth);
   if (AAngle <> 0) then
-    markerMat.Rotate(RadToDeg(AAngle));
-  markerMat.Translate(AVertex.X, AVertex.Y);
+    vpMat.Rotate(RadToDeg(AAngle));
+  vpMat.Translate(AVertex.X, AVertex.Y);
 
   FTransformation.Push;
   try
-    ApplyMatrix(markerMat.Matrix);
+    ApplyMatrix(vpMat.Matrix);
 
-    for i := 0 to AMarker.Children.Count - 1 do
-      RenderNode(ATarget, AMarker.Children[i]);
+    if (AMarker.Overflow in [ofHidden, ofScroll]) then
+    begin
+      MarkerClipRect := AMarker.GetClipRect(FloatRect(0, 0, mw, mh));
+      if MarkerClipRect.IsEmpty then
+        Exit;
+
+      IsAxisAligned := (Abs(FTransformation.Matrix[0, 1]) < 1e-5) and
+                       (Abs(FTransformation.Matrix[1, 0]) < 1e-5);
+      if IsAxisAligned then
+      begin
+        // Fast path: axis-aligned marker viewport maps directly to Bitmap.ClipRect.
+        TransformedRect := FTransformation.GetTransformedBounds(MarkerClipRect);
+        ClipRect := MakeRect(TransformedRect, rrOutside);
+        if not GR32.IntersectRect(ClipRect, ATarget.ClipRect, ClipRect) then
+          Exit;
+
+        SavedClipRect := ATarget.ClipRect;
+        try
+          ATarget.ClipRect := ClipRect;
+          ApplyMatrix(viewMat);
+          for i := 0 to AMarker.Children.Count - 1 do
+            RenderNode(ATarget, AMarker.Children[i]);
+        finally
+          ATarget.ClipRect := SavedClipRect;
+        end;
+      end else
+      begin
+        // Non-axis-aligned marker viewport (e.g. orient="auto" rotated marker):
+        // Render into an offscreen ROI and alpha-mask with the transformed viewport quad.
+        Pts[0] := FTransformation.Transform(FloatPoint(MarkerClipRect.Left, MarkerClipRect.Top));
+        Pts[1] := FTransformation.Transform(FloatPoint(MarkerClipRect.Right, MarkerClipRect.Top));
+        Pts[2] := FTransformation.Transform(FloatPoint(MarkerClipRect.Right, MarkerClipRect.Bottom));
+        Pts[3] := FTransformation.Transform(FloatPoint(MarkerClipRect.Left, MarkerClipRect.Bottom));
+
+        ClipBounds := FloatRect(Pts[0].X, Pts[0].Y, Pts[0].X, Pts[0].Y);
+        for k := 1 to 3 do
+        begin
+          if Pts[k].X < ClipBounds.Left then ClipBounds.Left := Pts[k].X;
+          if Pts[k].X > ClipBounds.Right then ClipBounds.Right := Pts[k].X;
+          if Pts[k].Y < ClipBounds.Top then ClipBounds.Top := Pts[k].Y;
+          if Pts[k].Y > ClipBounds.Bottom then ClipBounds.Bottom := Pts[k].Y;
+        end;
+
+        if not GR32.IntersectRect(ClipBounds, ClipBounds, FloatRect(ATarget.ClipRect)) then
+          Exit;
+
+        Roi := MakeRect(ClipBounds, rrOutside);
+        if (Roi.Width <= 0) or (Roi.Height <= 0) then
+          Exit;
+
+        OffscreenBmp := GetOffscreenBitmap(Roi.Width, Roi.Height, True);
+        try
+          FTransformation.Push;
+          Inc(FOffscreenOffset.X, Roi.Left);
+          Inc(FOffscreenOffset.Y, Roi.Top);
+          try
+            FTransformation.Translate(-Roi.Left, -Roi.Top);
+            ApplyMatrix(viewMat);
+            for i := 0 to AMarker.Children.Count - 1 do
+              RenderNode(OffscreenBmp, AMarker.Children[i]);
+          finally
+            Dec(FOffscreenOffset.X, Roi.Left);
+            Dec(FOffscreenOffset.Y, Roi.Top);
+            FTransformation.Pop;
+          end;
+
+          MaskBmp := GetOffscreenBitmap(Roi.Width, Roi.Height, False);
+          try
+            MaskBmp.Clear(0);
+            SetLength(ClipPoly, 1);
+            SetLength(ClipPoly[0], 4);
+            for k := 0 to 3 do
+            begin
+              ClipPoly[0][k].X := Pts[k].X - Roi.Left;
+              ClipPoly[0][k].Y := Pts[k].Y - Roi.Top;
+            end;
+
+            if FPolyRenderer = nil then
+              FPolyRenderer := DefaultPolygonRendererClass.Create(MaskBmp);
+            FPolyRenderer.Bitmap := MaskBmp;
+            FPolyRenderer.Color := clWhite32;
+            FPolyRenderer.FillMode := pfWinding;
+            FPolyRenderer.PolyPolygonFS(ClipPoly);
+
+            ApplyAlphaMask(MaskBmp, OffscreenBmp);
+          finally
+            ReleaseOffscreenBitmap(MaskBmp);
+          end;
+
+          BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, Roi.Left, Roi.Top);
+        finally
+          ReleaseOffscreenBitmap(OffscreenBmp);
+        end;
+      end;
+    end else
+    begin
+      ApplyMatrix(viewMat);
+      for i := 0 to AMarker.Children.Count - 1 do
+        RenderNode(ATarget, AMarker.Children[i]);
+    end;
   finally
     FTransformation.Pop;
   end;
