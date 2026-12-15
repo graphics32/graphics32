@@ -5429,7 +5429,11 @@ procedure TSvgRenderer.RenderTextPathData(ATarget: TCustomBitmap32; const APathP
   function GetAccumulatedTextOpacity(Node: TSvgNode): Single;
   begin
     Result := 1.0;
-    while (Node <> nil) and (Node is TSvgTextPositioningNode) do
+    // The root <text> / <textArea> opacity is applied at the element level by
+    // RenderNode (offscreen compositing) or RenderFilter, so only accumulate
+    // opacity from descendant spans (<tspan>, <textPath>).
+    while (Node <> nil) and (Node is TSvgTextPositioningNode) and
+      (not (Node is TSvgTextNode)) and (not (Node is TSvgTextAreaNode)) do
     begin
       Result := Result * Node.Opacity;
       Node := Node.Parent;
@@ -5691,6 +5695,84 @@ type
     FontStyle: TFontStyles;
     UseFontKerning: Boolean;
     ExplicitKerningPx: Single;
+  end;
+  TCollectedGlyph = record
+    Node: TSvgNode;
+    Points: TArrayOfArrayOfFloatPoint;
+  end;
+  TCollectedGlyphArray = array of TCollectedGlyph;
+
+var
+  CollectForOffscreen: Boolean;
+  CollectedGlyphs: TCollectedGlyphArray;
+  CollectedCount: Integer;
+  HasBounds: Boolean;
+  ObjectBounds, VisualBounds: TFloatRect;
+  MaxNonScalingStroke: Single;
+
+  procedure UnionBounds(var ADest: TFloatRect; const ASrc: TFloatRect);
+  begin
+    if ASrc.Left < ADest.Left then ADest.Left := ASrc.Left;
+    if ASrc.Top < ADest.Top then ADest.Top := ASrc.Top;
+    if ASrc.Right > ADest.Right then ADest.Right := ASrc.Right;
+    if ASrc.Bottom > ADest.Bottom then ADest.Bottom := ASrc.Bottom;
+  end;
+
+  procedure EmitTextPathData(const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
+  var
+    UserPts: TArrayOfArrayOfFloatPoint;
+    GlyphBounds: TFloatRect;
+    StrokeWidth, HalfStroke: Single;
+  begin
+    if (Length(APathPoints) = 0) then
+      Exit;
+
+    if not CollectForOffscreen then
+    begin
+      RenderTextPathData(ATarget, APathPoints, ANode);
+      Exit;
+    end;
+
+    // During offscreen collection, FTransformation starts at IdentityMatrix so
+    // GetTransformedPoints maps each glyph into ATextNode's local user space.
+    UserPts := GetTransformedPoints(APathPoints);
+    if (Length(UserPts) = 0) then
+      Exit;
+
+    if CollectedCount >= Length(CollectedGlyphs) then
+      SetLength(CollectedGlyphs, Max(16, Length(CollectedGlyphs) * 2));
+    CollectedGlyphs[CollectedCount].Node := ANode;
+    CollectedGlyphs[CollectedCount].Points := UserPts;
+    Inc(CollectedCount);
+
+    GlyphBounds := PolyPolygonBounds(UserPts);
+    if not HasBounds then
+    begin
+      ObjectBounds := GlyphBounds;
+      VisualBounds := GlyphBounds;
+      HasBounds := True;
+    end else
+    begin
+      UnionBounds(ObjectBounds, GlyphBounds);
+      UnionBounds(VisualBounds, GlyphBounds);
+    end;
+
+    StrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect.Width);
+    if (StrokeWidth > 0) and
+       ((ANode.Stroke.ResolvedPaintServer <> nil) or ANode.Stroke.Color.IsVisible or
+        ANode.Stroke.ContextFill or ANode.Stroke.ContextStroke) then
+    begin
+      HalfStroke := (StrokeWidth * 0.5) * Max(1.0, ANode.Stroke.MiterLimit);
+      if (ANode.VectorEffect = veNonScalingStroke) then
+      begin
+        if HalfStroke > MaxNonScalingStroke then
+          MaxNonScalingStroke := HalfStroke;
+      end else
+      begin
+        GR32.InflateRect(GlyphBounds, HalfStroke, HalfStroke);
+        UnionBounds(VisualBounds, GlyphBounds);
+      end;
+    end;
   end;
 
   procedure ComputeTextLengthAdjust(
@@ -6080,7 +6162,7 @@ type
 
               // ...and rasterize it
               if (Canvas.Path <> nil) then
-                RenderTextPathData(ATarget, Canvas.Path, CurrentNode);
+                EmitTextPathData(Canvas.Path, CurrentNode);
 
               Canvas.Clear;
               Canvas.EndUpdate;
@@ -6419,7 +6501,7 @@ type
 
               // ...and rasterize it
               if (Canvas.Path <> nil) then
-                RenderTextPathData(ATarget, Canvas.Path, ANode);
+                EmitTextPathData(Canvas.Path, ANode);
 
               // TODO: Implement 'text-decoration' support for text glyphs/spans (ANode.TextDecoration).
               // Underline, overline, and line-through lines should be constructed and rendered
@@ -6475,6 +6557,12 @@ var
   BitmapWithFont: TCustomBitmap32;
   Cursor: TFloatPoint;
   LastGlyph: TLastGlyphState;
+  NeedsOffscreen: Boolean;
+  EffectiveBlendMode: TSvgBlendMode;
+  TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
+  NodeRoi: TRect;
+  OffscreenBmp: TCustomBitmap32;
+  GlyphIdx: Integer;
 begin
   // RenderTextNode decomposes <text> and <tspan> elements into vector path outlines using TCanvas32.
   // It applies font properties, measures text width for text-anchor alignment, updates cursor positions,
@@ -6488,6 +6576,20 @@ begin
 
   if (not FCanRasterizeText) then
     exit;
+
+  EffectiveBlendMode := GetEffectiveMixBlendMode(ATextNode);
+  if (ATextNode = FFilteredNode) then
+    NeedsOffscreen := False
+  else
+    NeedsOffscreen := (ATextNode.HasClipPath) or
+      ((not IsRenderingClipPath) and
+       ((EffectiveBlendMode <> bmNormal) or (ATextNode.ResolvedMask <> nil) or (ATextNode.Opacity < 1.0)));
+
+  CollectForOffscreen := NeedsOffscreen;
+  CollectedGlyphs := nil;
+  CollectedCount := 0;
+  HasBounds := False;
+  MaxNonScalingStroke := 0.0;
 
   // We can't be sure that the FTarget bitmap has a backend that supports
   // the Font property and the ATarget bitmap is most likely an off-screen
@@ -6520,7 +6622,17 @@ begin
 
       Canvas.BeginLockUpdate;
 
-      ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
+      if CollectForOffscreen then
+      begin
+        FTransformation.Push;
+        try
+          FTransformation.Clear(IdentityMatrix);
+          ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
+        finally
+          FTransformation.Pop;
+        end;
+      end else
+        ProcessTextPositioningNode(ATextNode, Canvas, Cursor, LastGlyph);
 
       Canvas.EndLockUpdate;
       Canvas.Clear;
@@ -6529,6 +6641,57 @@ begin
     end;
   finally
     TempBitmap.Free;
+  end;
+
+  if (not NeedsOffscreen) or (CollectedCount = 0) or (not HasBounds) then
+    Exit;
+
+  // Compute exact world-space ROI from the collected glyph outlines so offscreen
+  // compositing and objectBoundingBox clip-paths/masks use true font geometry
+  // rather than the parser's heuristic bounding box estimate.
+  TargetWorldBounds := FTransformation.GetTransformedBounds(VisualBounds);
+  if MaxNonScalingStroke > 0 then
+    GR32.InflateRect(TargetWorldBounds, MaxNonScalingStroke, MaxNonScalingStroke);
+
+  UnclippedWorldBounds := TargetWorldBounds;
+  if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
+    Exit;
+
+  NodeRoi := MakeRect(TargetWorldBounds, rrOutside);
+
+  OffscreenBmp := GetOffscreenBitmap(NodeRoi.Width, NodeRoi.Height, True);
+  try
+    Inc(FOffscreenOffset.X, NodeRoi.Left);
+    Inc(FOffscreenOffset.Y, NodeRoi.Top);
+    FTransformation.Push;
+    try
+      FTransformation.Translate(-NodeRoi.Left, -NodeRoi.Top);
+
+      for GlyphIdx := 0 to CollectedCount - 1 do
+        RenderTextPathData(OffscreenBmp, CollectedGlyphs[GlyphIdx].Points, CollectedGlyphs[GlyphIdx].Node);
+    finally
+      Dec(FOffscreenOffset.X, NodeRoi.Left);
+      Dec(FOffscreenOffset.Y, NodeRoi.Top);
+      FTransformation.Pop;
+    end;
+
+    // Apply ClipPath and Alpha Mask using exact glyph-outline ObjectBounds
+    if (ATextNode.HasClipPath) then
+      ApplyClipPath(OffscreenBmp, ATextNode, ObjectBounds, NodeRoi);
+
+    if (not IsRenderingClipPath) and (ATextNode.ResolvedMask <> nil) then
+      ApplyMaskNode(OffscreenBmp, ATextNode.ResolvedMask, ObjectBounds, UnclippedWorldBounds, NodeRoi);
+
+    // Apply Opacity (bypassed inside clipPath)
+    if (not IsRenderingClipPath) and (ATextNode.Opacity < 1.0) then
+      ApplyOpacity(OffscreenBmp, ATextNode.Opacity);
+
+    if IsRenderingClipPath then
+      BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, NodeRoi.Left, NodeRoi.Top)
+    else
+      BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, NodeRoi.Left, NodeRoi.Top);
+  finally
+    ReleaseOffscreenBitmap(OffscreenBmp);
   end;
 end;
 
@@ -6571,7 +6734,7 @@ var
   NodeRoi: TRect;
   Points: array[0..3] of TFloatPoint;
   i: Integer;
-  NeedsOffscreen: Boolean;
+  IsGroupNode, NeedsOffscreen: Boolean;
   SaveCombineMode, CombineMode: TCombineMode;
   SaveTarget: TCustomBitmap32;
 begin
@@ -6637,19 +6800,25 @@ begin
 
     EffectiveBlendMode := GetEffectiveMixBlendMode(ANode);
 
-    // Non-group renderable nodes need offscreen surface if they have ClipPath,
-    // Mask, Opacity < 1, or Non-normal blend mode.
-    // Per W3C SVG 1.1 §14.3.5, offscreen opacity/mask/clip surface allocation
-    // is bypassed inside a <clipPath>.
+    // Non-group renderable nodes (including <text> and <textArea>, which inherit
+    // from TSvgCustomGroupNode for child span storage but are not routed through
+    // RenderGroupNode) need an offscreen surface if they have ClipPath, Mask,
+    // Opacity < 1, or Non-normal blend mode.
+    // Per W3C SVG 1.1 §14.3.5, offscreen opacity/mask/blend surface allocation
+    // is bypassed inside a <clipPath>, while clip-path references still apply.
     // Per W3C SVG 1.1 §15.2, bypass offscreen surface creation for the node being filtered when generating SourceGraphic
+    IsGroupNode := (ANode is TSvgCustomGroupNode) and (not (ANode is TSvgTextNode)) and (not (ANode is TSvgTextAreaNode));
     if (ANode = FFilteredNode) then
       NeedsOffscreen := False
     else
-      NeedsOffscreen := (not IsRenderingClipPath) and (not (ANode is TSvgCustomGroupNode)) and
-        ((EffectiveBlendMode <> bmNormal) or (ANode.HasClipPath) or (ANode.ResolvedMask <> nil) or (ANode.Opacity < 1.0));
+      NeedsOffscreen := (not IsGroupNode) and
+        ((ANode.HasClipPath) or
+         ((not IsRenderingClipPath) and
+          ((EffectiveBlendMode <> bmNormal) or (ANode.ResolvedMask <> nil) or (ANode.Opacity < 1.0))));
 
-    // Polygon nodes (TSvgPathNode) handle their own ROI calculation after stroking inside RenderPathNode
-    if NeedsOffscreen and (ATarget <> nil) and (not (ANode is TSvgPathNode)) then
+    // Polygon nodes (TSvgPathNode) and text nodes (TSvgTextNode) handle their own
+    // exact ROI and objectBoundingBox calculation inside RenderPathNode / RenderTextNode.
+    if NeedsOffscreen and (ATarget <> nil) and (not (ANode is TSvgPathNode)) and (not (ANode is TSvgTextNode)) then
     begin
       FTransformation.Push;
       try
@@ -6705,7 +6874,7 @@ begin
           end;
 
           // Apply ClipPath and Alpha Mask
-          if (ANode.HasClipPath) or (ANode.ResolvedMask <> nil) then
+          if (ANode.HasClipPath) or ((not IsRenderingClipPath) and (ANode.ResolvedMask <> nil)) then
           begin
             MaskObjectBounds := ANode.GetObjectBoundingBox(FViewportRect);
             if MaskObjectBounds.IsEmpty then
@@ -6714,15 +6883,18 @@ begin
             if (ANode.HasClipPath) then
               ApplyClipPath(OffscreenBmp, ANode, MaskObjectBounds, NodeRoi);
 
-            if (ANode.ResolvedMask <> nil) then
+            if (not IsRenderingClipPath) and (ANode.ResolvedMask <> nil) then
               ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, NodeRoi);
           end;
 
-          // Apply Opacity
-          if (ANode.Opacity < 1.0) then
+          // Apply Opacity (bypassed inside clipPath)
+          if (not IsRenderingClipPath) and (ANode.Opacity < 1.0) then
             ApplyOpacity(OffscreenBmp, ANode.Opacity);
 
-          BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, NodeRoi.Left, NodeRoi.Top);
+          if IsRenderingClipPath then
+            BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, NodeRoi.Left, NodeRoi.Top)
+          else
+            BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, NodeRoi.Left, NodeRoi.Top);
         finally
           ReleaseOffscreenBitmap(OffscreenBmp);
         end;

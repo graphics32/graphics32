@@ -154,6 +154,7 @@ type
     procedure TestClipPathPolygonFillRuleAndEdgeCases;
     procedure TestClipPathPathBasicAndGeometryBox;
     procedure TestClipPathPathFillRuleCurvesAndEdgeCases;
+    procedure TestClipPathOnTransformedText;
   end;
 
 implementation
@@ -6667,6 +6668,96 @@ begin
     end;
   finally
     docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestClipPathOnTransformedText;
+var
+  xmlClipped, xmlUnclipped: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmpClipped, bmpUnclipped: TBitmap32;
+  renderer: TSvgRenderer;
+  x, y, ClippedCount, UnclippedCount, LeadingClippedCount, TrailingClippedCount: Integer;
+begin
+  // Verify that clip-path (with clipPathUnits="objectBoundingBox") is applied
+  // to transformed <text> elements using exact glyph-outline bounding boxes.
+  xmlClipped :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <clipPath id="clip1" clipPathUnits="objectBoundingBox">' +
+    '    <rect x="0.2" y="0.2" width="0.6" height="0.6" rx="0.1" ry="0.1"/>' +
+    '  </clipPath>' +
+    '  <text fill="green" clip-path="url(#clip1)"' +
+    '        font-size="80" transform="translate(20 60) rotate(45)">Text</text>' +
+    '</svg>';
+
+  xmlUnclipped :=
+    '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+    '  <text fill="green"' +
+    '        font-size="80" transform="translate(20 60) rotate(45)">Text</text>' +
+    '</svg>';
+
+  bmpClipped := TBitmap32.Create;
+  bmpUnclipped := TBitmap32.Create;
+  try
+    bmpClipped.SetSize(200, 200);
+    bmpClipped.Clear(clWhite32);
+    bmpUnclipped.SetSize(200, 200);
+    bmpUnclipped.Clear(clWhite32);
+
+    renderer := TSvgRenderer.Create;
+    try
+      docNode := ParseSvgXml(xmlClipped);
+      CheckNotNull(docNode);
+      try
+        docNode.Resolve;
+        renderer.RenderDocument(bmpClipped, docNode);
+      finally
+        docNode.Free;
+      end;
+
+      docNode := ParseSvgXml(xmlUnclipped);
+      CheckNotNull(docNode);
+      try
+        docNode.Resolve;
+        renderer.RenderDocument(bmpUnclipped, docNode);
+      finally
+        docNode.Free;
+      end;
+    finally
+      renderer.Free;
+    end;
+
+    ClippedCount := 0;
+    UnclippedCount := 0;
+    LeadingClippedCount := 0;
+    TrailingClippedCount := 0;
+    for y := 0 to 199 do
+      for x := 0 to 199 do
+      begin
+        if bmpUnclipped.Pixel[x, y] <> clWhite32 then
+          Inc(UnclippedCount);
+        if bmpClipped.Pixel[x, y] <> clWhite32 then
+        begin
+          Inc(ClippedCount);
+          // Leading 'T' region (top-left of rotated text) and trailing 't' region (bottom-right)
+          if (y < 55) then
+            Inc(LeadingClippedCount);
+          if (x > 140) and (y > 140) then
+            Inc(TrailingClippedCount);
+        end;
+      end;
+
+    Check(UnclippedCount > 500, Format('Unclipped text should render visible pixels (found %d)', [UnclippedCount]));
+    Check(ClippedCount > 100, Format('Clipped text should still render middle glyphs (found %d)', [ClippedCount]));
+    Check(ClippedCount < UnclippedCount div 2,
+      Format('Clipped text (%d px) should have significantly fewer pixels than unclipped (%d px)', [ClippedCount, UnclippedCount]));
+    CheckEquals(0, LeadingClippedCount,
+      Format('Leading text region (y < 55) should be completely clipped out (found %d px)', [LeadingClippedCount]));
+    CheckEquals(0, TrailingClippedCount,
+      Format('Trailing text region (x > 140, y > 140) should be completely clipped out (found %d px)', [TrailingClippedCount]));
+  finally
+    bmpUnclipped.Free;
+    bmpClipped.Free;
   end;
 end;
 
