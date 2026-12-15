@@ -360,6 +360,17 @@ type
     procedure BeginRenderClipPath;
     procedure EndRenderClipPath;
     property IsRenderingClipPath: boolean read GetIsRenderingClipPath;
+    // NeedsOffscreenSurface: Centralized check determining whether ANode requires
+    // offscreen surface allocation for clip-path, mask, opacity, blend mode, or
+    // container isolation, and resolves the effective blend mode to use when
+    // compositing. Depends on ANode.InheritsBlendMode and
+    // ANode.NeedsOffscreenIsolation(FDocumentRoot).
+    function NeedsOffscreenSurface(ANode: TSvgNode; out ABlendMode: TSvgBlendMode): Boolean;
+    // CompositeOffscreenSurface: Applies clip-path, alpha mask, opacity, and
+    // blends AOffscreenBmp onto ATarget at ARoi's origin in the standard SVG
+    // compositing order (clip-path -> mask -> opacity -> blend).
+    procedure CompositeOffscreenSurface(ATarget, AOffscreenBmp: TCustomBitmap32; ANode: TSvgNode;
+      const AObjectBounds, AUnclippedWorldBounds: TFloatRect; const ARoi: TRect; ABlendMode: TSvgBlendMode);
 
     property Target: TCustomBitmap32 read FTarget;
     property Resampler[Quality: TResamplerQuality]: TCustomResampler read GetResampler;
@@ -1777,6 +1788,52 @@ begin
   BlendOffscreenSurface(ATarget, ASource, ABlendMode, 0, 0);
 end;
 
+function TSvgRenderer.NeedsOffscreenSurface(ANode: TSvgNode; out ABlendMode: TSvgBlendMode): Boolean;
+begin
+  ABlendMode := bmNormal;
+  // Per W3C SVG 1.1 §15.2, bypass offscreen surface creation for the node being
+  // filtered when generating SourceGraphic (RenderFilter applies clip/mask/opacity
+  // after filter execution).
+  if (ANode = nil) or (ANode = FFilteredNode) then
+    Exit(False);
+
+  if not IsRenderingClipPath then
+  begin
+    if ANode.InheritsBlendMode then
+      ABlendMode := GetEffectiveMixBlendMode(ANode)
+    else
+      ABlendMode := ANode.MixBlendMode;
+  end;
+
+  // Per W3C SVG 1.1 §14.3.5, offscreen opacity/mask/blend/isolation allocation
+  // is bypassed inside a <clipPath>, while clip-path references still apply.
+  Result := (ANode.HasClipPath) or
+    ((not IsRenderingClipPath) and
+     ((ANode.Opacity < 1.0) or
+      (ANode.ResolvedMask <> nil) or
+      (ANode.InheritsBlendMode and (ABlendMode <> bmNormal)) or
+      ANode.NeedsOffscreenIsolation(FDocumentRoot)));
+end;
+
+procedure TSvgRenderer.CompositeOffscreenSurface(ATarget, AOffscreenBmp: TCustomBitmap32; ANode: TSvgNode;
+  const AObjectBounds, AUnclippedWorldBounds: TFloatRect; const ARoi: TRect; ABlendMode: TSvgBlendMode);
+begin
+  if (ANode.HasClipPath) then
+    ApplyClipPath(AOffscreenBmp, ANode, AObjectBounds, ARoi);
+
+  if (not IsRenderingClipPath) and (ANode.ResolvedMask <> nil) then
+    ApplyMaskNode(AOffscreenBmp, ANode.ResolvedMask, AObjectBounds, AUnclippedWorldBounds, ARoi);
+
+  // Opacity and mix-blend-mode are bypassed when evaluating <clipPath> geometry.
+  if (not IsRenderingClipPath) and (ANode.Opacity < 1.0) then
+    ApplyOpacity(AOffscreenBmp, ANode.Opacity);
+
+  if IsRenderingClipPath then
+    BlendOffscreenSurface(ATarget, AOffscreenBmp, bmNormal, ARoi.Left, ARoi.Top)
+  else
+    BlendOffscreenSurface(ATarget, AOffscreenBmp, ABlendMode, ARoi.Left, ARoi.Top);
+end;
+
 function TSvgRenderer.GetTransformedPoints(const APoints: TArrayOfArrayOfFloatPoint): TArrayOfArrayOfFloatPoint;
 var
   i, j, len: Integer;
@@ -2255,20 +2312,12 @@ begin
     *)
     if NeedsOffscreen then
     begin
-      // Apply ClipPath in ROI space
-      if (APathNode.HasClipPath) then
-        ApplyClipPath(OffscreenBmp, APathNode, ObjectBoundingBox, RoiRect);
+      if (APathNode.HasClipPath) or (APathNode.ResolvedMask <> nil) then
+        BoundingBox := ObjectBoundingBox
+      else
+        BoundingBox := Default(TFloatRect);
 
-      // Apply Alpha Mask in ROI space
-      if (APathNode.ResolvedMask <> nil) then
-        ApplyMaskNode(OffscreenBmp, APathNode.ResolvedMask, ObjectBoundingBox, FloatRoi, RoiRect);
-
-      // Apply Opacity
-      if (APathNode.Opacity < 1.0) then
-        ApplyOpacity(OffscreenBmp, APathNode.Opacity);
-
-      // Blend ROI offscreen surface onto destination target at ROI origin
-      BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, RoiRect.Left, RoiRect.Top);
+      CompositeOffscreenSurface(ATarget, OffscreenBmp, APathNode, BoundingBox, FloatRoi, RoiRect, EffectiveBlendMode);
     end;
 
   finally
@@ -3615,29 +3664,7 @@ begin
   if (ATarget = nil) then
     Exit;
 
-  // Offscreen rendering required if we have transparency, a ClipPath, a Mask,
-  // or if Isolation = isoIsolate.
-  // Per W3C SVG 1.1 §14.3.5, offscreen opacity and mask/clip compositing are
-  // bypassed when rendering children inside a <clipPath>, but clip-path
-  // references on group elements still apply.
-  // Per W3C SVG 1.1 §15.2, clip-path, mask, and opacity on the filtered group itself
-  // are bypassed during SourceGraphic rasterization and applied after filter execution in RenderFilter.
-  if (AGroupNode = FFilteredNode) then
-    NeedsOffscreen := False
-  else
-    // Offscreen surface required if group has clip-path, opacity < 1, mask, isolation,
-    // or enable-background="new" (W3C SVG 1.1 §15.2.1: establishes a new background
-    // canvas initialized to transparent black).
-    // Note: For the root document node (FDocumentRoot), ATarget is already the target canvas
-    // establishing the background canvas per W3C SVG 1.1 §15.2.1; isolating FDocumentRoot into
-    // an offscreen buffer causes scale distortion and position shift under zoom/pan with clamped filters
-    // (per unit test TestEnableBackgroundRootZoomPan).
-    NeedsOffscreen := (AGroupNode.HasClipPath) or
-                      ((not IsRenderingClipPath) and
-                       ((AGroupNode.Opacity < 1.0) or
-                        (AGroupNode.ResolvedMask <> nil) or
-                        (AGroupNode.Isolation = isoIsolate) or
-                        ((AGroupNode <> FDocumentRoot) and (AGroupNode.EnableBackground = ebNew))));
+  NeedsOffscreen := NeedsOffscreenSurface(AGroupNode, EffectiveBlendMode);
 
   if not NeedsOffscreen then
   begin
@@ -3703,31 +3730,16 @@ begin
       FTransformation.Pop;
     end;
 
-    // Apply ClipPath and Alpha Mask in ROI coordinate space
+    // Apply ClipPath, Alpha Mask, Opacity, and Blend in ROI coordinate space
     if (AGroupNode.HasClipPath) or ((not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil)) then
     begin
       MaskObjectBounds := AGroupNode.GetObjectBoundingBox(FViewportRect);
       if MaskObjectBounds.IsEmpty then
         MaskObjectBounds := GroupBounds;
+    end else
+      MaskObjectBounds := Default(TFloatRect);
 
-      if (AGroupNode.HasClipPath) then
-        ApplyClipPath(OffscreenBmp, AGroupNode, MaskObjectBounds, GroupRoi);
-
-      if (not IsRenderingClipPath) and (AGroupNode.ResolvedMask <> nil) then
-        ApplyMaskNode(OffscreenBmp, AGroupNode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, GroupRoi);
-    end;
-
-    // Apply Group Opacity (bypassed inside clipPath)
-    if (not IsRenderingClipPath) and (AGroupNode.Opacity < 1.0) then
-      ApplyOpacity(OffscreenBmp, AGroupNode.Opacity);
-
-    if IsRenderingClipPath then
-      EffectiveBlendMode := bmNormal
-    else
-      EffectiveBlendMode := AGroupNode.MixBlendMode;
-
-    // Blend ROI offscreen surface onto target canvas at group ROI origin
-    BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, GroupRoi.Left, GroupRoi.Top);
+    CompositeOffscreenSurface(ATarget, OffscreenBmp, AGroupNode, MaskObjectBounds, UnclippedWorldBounds, GroupRoi, EffectiveBlendMode);
 
   finally
     ReleaseOffscreenBitmap(OffscreenBmp);
@@ -5429,11 +5441,11 @@ procedure TSvgRenderer.RenderTextPathData(ATarget: TCustomBitmap32; const APathP
   function GetAccumulatedTextOpacity(Node: TSvgNode): Single;
   begin
     Result := 1.0;
-    // The root <text> / <textArea> opacity is applied at the element level by
-    // RenderNode (offscreen compositing) or RenderFilter, so only accumulate
-    // opacity from descendant spans (<tspan>, <textPath>).
+    // Root text elements (IsTextRoot = True) apply element-level opacity via
+    // RenderNode / RenderTextNode / RenderFilter, so only accumulate opacity
+    // from descendant text spans (<tspan>, <textPath>).
     while (Node <> nil) and (Node is TSvgTextPositioningNode) and
-      (not (Node is TSvgTextNode)) and (not (Node is TSvgTextAreaNode)) do
+      (not TSvgTextPositioningNode(Node).IsTextRoot) do
     begin
       Result := Result * Node.Opacity;
       Node := Node.Parent;
@@ -6577,13 +6589,7 @@ begin
   if (not FCanRasterizeText) then
     exit;
 
-  EffectiveBlendMode := GetEffectiveMixBlendMode(ATextNode);
-  if (ATextNode = FFilteredNode) then
-    NeedsOffscreen := False
-  else
-    NeedsOffscreen := (ATextNode.HasClipPath) or
-      ((not IsRenderingClipPath) and
-       ((EffectiveBlendMode <> bmNormal) or (ATextNode.ResolvedMask <> nil) or (ATextNode.Opacity < 1.0)));
+  NeedsOffscreen := NeedsOffscreenSurface(ATextNode, EffectiveBlendMode);
 
   CollectForOffscreen := NeedsOffscreen;
   CollectedGlyphs := nil;
@@ -6675,21 +6681,7 @@ begin
       FTransformation.Pop;
     end;
 
-    // Apply ClipPath and Alpha Mask using exact glyph-outline ObjectBounds
-    if (ATextNode.HasClipPath) then
-      ApplyClipPath(OffscreenBmp, ATextNode, ObjectBounds, NodeRoi);
-
-    if (not IsRenderingClipPath) and (ATextNode.ResolvedMask <> nil) then
-      ApplyMaskNode(OffscreenBmp, ATextNode.ResolvedMask, ObjectBounds, UnclippedWorldBounds, NodeRoi);
-
-    // Apply Opacity (bypassed inside clipPath)
-    if (not IsRenderingClipPath) and (ATextNode.Opacity < 1.0) then
-      ApplyOpacity(OffscreenBmp, ATextNode.Opacity);
-
-    if IsRenderingClipPath then
-      BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, NodeRoi.Left, NodeRoi.Top)
-    else
-      BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, NodeRoi.Left, NodeRoi.Top);
+    CompositeOffscreenSurface(ATarget, OffscreenBmp, ATextNode, ObjectBounds, UnclippedWorldBounds, NodeRoi, EffectiveBlendMode);
   finally
     ReleaseOffscreenBitmap(OffscreenBmp);
   end;
@@ -6873,28 +6865,16 @@ begin
             FTransformation.Pop;
           end;
 
-          // Apply ClipPath and Alpha Mask
+          // Apply ClipPath, Alpha Mask, Opacity, and Blend
           if (ANode.HasClipPath) or ((not IsRenderingClipPath) and (ANode.ResolvedMask <> nil)) then
           begin
             MaskObjectBounds := ANode.GetObjectBoundingBox(FViewportRect);
             if MaskObjectBounds.IsEmpty then
               MaskObjectBounds := NodeBounds;
+          end else
+            MaskObjectBounds := Default(TFloatRect);
 
-            if (ANode.HasClipPath) then
-              ApplyClipPath(OffscreenBmp, ANode, MaskObjectBounds, NodeRoi);
-
-            if (not IsRenderingClipPath) and (ANode.ResolvedMask <> nil) then
-              ApplyMaskNode(OffscreenBmp, ANode.ResolvedMask, MaskObjectBounds, UnclippedWorldBounds, NodeRoi);
-          end;
-
-          // Apply Opacity (bypassed inside clipPath)
-          if (not IsRenderingClipPath) and (ANode.Opacity < 1.0) then
-            ApplyOpacity(OffscreenBmp, ANode.Opacity);
-
-          if IsRenderingClipPath then
-            BlendOffscreenSurface(ATarget, OffscreenBmp, bmNormal, NodeRoi.Left, NodeRoi.Top)
-          else
-            BlendOffscreenSurface(ATarget, OffscreenBmp, EffectiveBlendMode, NodeRoi.Left, NodeRoi.Top);
+          CompositeOffscreenSurface(ATarget, OffscreenBmp, ANode, MaskObjectBounds, UnclippedWorldBounds, NodeRoi, EffectiveBlendMode);
         finally
           ReleaseOffscreenBitmap(OffscreenBmp);
         end;
