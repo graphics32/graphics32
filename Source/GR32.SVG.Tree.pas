@@ -596,6 +596,15 @@ type
     function GetRadiiPx(const ARxLength, ARyLength: TSvgLength; const AViewport: TFloatRect; out Rx, Ry: Single): boolean; overload; // AViewport = The nearest viewport
     function GetLetterSpacingPx(const ARefSize: Single = 100.0): Single;
     function GetKerningPx(const ARefSize: Single = 100.0): Single;
+    // GetEffectiveTextDecorations: Returns the union of 'text-decoration' values
+    // declared on this node and all ancestor elements (SVG 1.1 §10.10).
+    function GetEffectiveTextDecorations: TSvgTextDecorations;
+    // GetTextDecorationStyler: Resolves the element whose paint and style
+    // properties govern rendering of ADecoration for this text node.
+    // Returns nil if ADecoration is not active on this node or its ancestors.
+    // Decorations declared on ancestors outside the root <text>/<textArea>
+    // element are styled by the root text element itself.
+    function GetTextDecorationStyler(ADecoration: TSvgTextDecoration; ATextRoot: TSvgNode = nil): TSvgNode;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; virtual;
     procedure ParseAttribute(const AName, AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload;
 {$if defined(UNIT_TEST)}
@@ -3439,7 +3448,10 @@ begin
     FFontStyle := FParent.FontStyle;
     FTextAnchor := FParent.TextAnchor;
     FTextAlign := FParent.TextAlign;
-    FTextDecoration := FParent.TextDecoration;
+    // Per SVG 1.1 §10.10 / CSS 2.1 §16.3.1, 'text-decoration' is not an
+    // inherited property; ancestor decorations propagate visually while
+    // retaining the declaring element's paint style.
+    FTextDecoration := cDefaultTextDecorations;
     FLetterSpacing := FParent.LetterSpacing;
     FKerning := FParent.Kerning;
     FFontKerning := FParent.FontKerning;
@@ -4076,6 +4088,60 @@ begin
   end;
 end;
 
+function TSvgNode.GetEffectiveTextDecorations: TSvgTextDecorations;
+var
+  Node: TSvgNode;
+begin
+  Result := [];
+  Node := Self;
+  while Node <> nil do
+  begin
+    Result := Result + Node.FTextDecoration;
+    Node := Node.FParent;
+  end;
+end;
+
+function TSvgNode.GetTextDecorationStyler(ADecoration: TSvgTextDecoration; ATextRoot: TSvgNode): TSvgNode;
+var
+  Node, RootNode: TSvgNode;
+begin
+  Result := nil;
+  RootNode := nil;
+  Node := Self;
+
+  // Walk up to the root text element (<text> or <textArea>).
+  // The innermost text element that declares ADecoration styles it.
+  while Node <> nil do
+  begin
+    if ADecoration in Node.FTextDecoration then
+      Exit(Node);
+
+    if (Node = ATextRoot) or
+       ((ATextRoot = nil) and
+        (((Node is TSvgTextPositioningNode) and TSvgTextPositioningNode(Node).IsTextRoot) or
+         (Node is TSvgTextAreaNode))) then
+    begin
+      RootNode := Node;
+      Break;
+    end;
+
+    Node := Node.FParent;
+  end;
+
+  // If an ancestor outside the root text element declares ADecoration,
+  // SVG 1.1 §10.10 requires the root text element's paint/style to be used.
+  if RootNode <> nil then
+  begin
+    Node := RootNode.FParent;
+    while Node <> nil do
+    begin
+      if ADecoration in Node.FTextDecoration then
+        Exit(RootNode);
+      Node := Node.FParent;
+    end;
+  end;
+end;
+
 function TSvgNode.KeywordLookup(const AName: TValuePUtf8Char): TSvgAttributeKeyword;
 begin
   if not SvgAttributeKeywordDictionary.Lookup(AName, Result) then
@@ -4376,6 +4442,7 @@ var
   Val: TValuePUtf8Char;
   WhiteSpaceValue: TSvgWhiteSpace;
   FontKerningValue: TSvgFontKerning;
+  TextDecorationValue: TSvgTextDecorations;
   ClipShape: TSvgClipShape;
 begin
   case AKeyword of
@@ -4654,7 +4721,19 @@ begin
       FTextAnchor := ParseSvgTextAnchor(AValue);
 
     attrTextDecoration:
-      FTextDecoration := ParseSvgTextDecoration(AValue);
+      begin
+        Val := AValue;
+        Val.Trim(sWhiteSpaceSeparators);
+        if Val.CompareText('inherit') then
+        begin
+          if FParent <> nil then
+            FTextDecoration := FParent.TextDecoration
+          else
+            FTextDecoration := cDefaultTextDecorations;
+        end else
+        if TryParseSvgTextDecoration(Val, TextDecorationValue) then
+          FTextDecoration := TextDecorationValue;
+      end;
 
     attrTextAlign:
       begin

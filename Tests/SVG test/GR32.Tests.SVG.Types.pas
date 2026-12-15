@@ -55,6 +55,7 @@ type
     procedure TestSvgKeywordDictionary;
     procedure TestSvgClipRectParse;
     procedure TestSvgClipShapeParse;
+    procedure TestSvgTextDecorationParse;
   end;
 
 implementation
@@ -819,6 +820,46 @@ begin
   CheckFalse(TSvgClipShape.TryParse('path(invalid, ''M 0 0'')', Shape), 'unknown fill-rule should fail');
   CheckFalse(TSvgClipShape.TryParse('path(''M 0 0'' ''M 1 1'')', Shape), 'multiple strings should fail');
   CheckFalse(TSvgClipShape.TryParse('path(''M 0 0''', Shape), 'unclosed paren should fail');
+end;
+
+procedure TTestSvgTypes.TestSvgTextDecorationParse;
+var
+  Deco: TSvgTextDecorations;
+begin
+  // Single values
+  CheckTrue(TryParseSvgTextDecoration('none', Deco));
+  CheckTrue(Deco = []);
+
+  CheckTrue(TryParseSvgTextDecoration('underline', Deco));
+  CheckTrue(Deco = [tdUnderline]);
+
+  CheckTrue(TryParseSvgTextDecoration('overline', Deco));
+  CheckTrue(Deco = [tdOverline]);
+
+  CheckTrue(TryParseSvgTextDecoration('line-through', Deco));
+  CheckTrue(Deco = [tdLineThrough]);
+
+  CheckTrue(TryParseSvgTextDecoration('blink', Deco));
+  CheckTrue(Deco = []);
+
+  // Multiple space-separated values (and case-insensitivity / extra whitespace)
+  CheckTrue(TryParseSvgTextDecoration('  underline   overline  line-through  ', Deco));
+  CheckTrue(Deco = [tdUnderline, tdOverline, tdLineThrough]);
+
+  CheckTrue(TryParseSvgTextDecoration('UNDERLINE blink', Deco));
+  CheckTrue(Deco = [tdUnderline]);
+
+  // Invalid values: comma-separated, concatenated, empty, mixed with none, unknown
+  CheckFalse(TryParseSvgTextDecoration('', Deco), 'empty string should fail');
+  CheckFalse(TryParseSvgTextDecoration('   ', Deco), 'whitespace-only should fail');
+  CheckFalse(TryParseSvgTextDecoration('underline,overline,line-through', Deco), 'comma-separated list must fail');
+  CheckFalse(TryParseSvgTextDecoration('underlineoverlineline-through', Deco), 'no spaces must fail');
+  CheckFalse(TryParseSvgTextDecoration('none underline', Deco), 'none combined with line value must fail');
+  CheckFalse(TryParseSvgTextDecoration('underline invalid', Deco), 'unknown token must fail');
+
+  // ParseSvgTextDecoration falls back to [] on invalid input
+  CheckTrue(ParseSvgTextDecoration('underline,overline') = []);
+  CheckTrue(ParseSvgTextDecoration('underline overline') = [tdUnderline, tdOverline]);
 end;
 
 initialization

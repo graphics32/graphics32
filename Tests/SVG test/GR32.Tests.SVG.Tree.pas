@@ -104,6 +104,7 @@ type
     procedure TestClipPathGeometryBoxParsing;
     procedure TestClipPathPolygonParsing;
     procedure TestClipPathPathParsing;
+    procedure TestTextDecorationParsingAndResolution;
   end;
 
 implementation
@@ -3042,6 +3043,94 @@ begin
       CheckEquals(Ord(cgbStrokeBox), Ord(ClonedNode.ClipPathShape.GeometryBox));
       CheckEquals(Ord(cfrEvenOdd), Ord(ClonedNode.ClipPathShape.FillRule));
       CheckEquals('M 0 0 H 140 V 140 H 0 Z', string(ClonedNode.ClipPathShape.PathData));
+    finally
+      ClonedNode.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestTextDecorationParsingAndResolution;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  g1, g2, text1, text2, tspan1, tspan2, tspan3, tspanInherit, textInvalid: TSvgNode;
+  ClonedNode: TSvgNode;
+begin
+  xml := '<svg width="200" height="200">' +
+         '  <g id="g1" text-decoration="underline">' +
+         '    <g id="g2" text-decoration="overline">' +
+         '      <text id="text1" x="10" y="50" text-decoration="line-through">Text</text>' +
+         '    </g>' +
+         '    <text id="text2" x="10" y="100" fill="blue">' +
+         '      <tspan id="tspan1" fill="green" text-decoration="overline">' +
+         '        <tspan id="tspan2" fill="pink">Te</tspan>' +
+         '        <tspan id="tspan3" fill="red" text-decoration="overline">xt</tspan>' +
+         '        <tspan id="tspanInherit" fill="yellow" text-decoration="inherit">!</tspan>' +
+         '      </tspan>' +
+         '    </text>' +
+         '  </g>' +
+         '  <text id="textInvalid" x="10" y="150" text-decoration="underline,overline">Bad</text>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should not be nil');
+  try
+    g1 := docNode.FindNodeById('g1');
+    g2 := docNode.FindNodeById('g2');
+    text1 := docNode.FindNodeById('text1');
+    text2 := docNode.FindNodeById('text2');
+    tspan1 := docNode.FindNodeById('tspan1');
+    tspan2 := docNode.FindNodeById('tspan2');
+    tspan3 := docNode.FindNodeById('tspan3');
+    tspanInherit := docNode.FindNodeById('tspanInherit');
+    textInvalid := docNode.FindNodeById('textInvalid');
+
+    Check(g1 <> nil);
+    Check(g2 <> nil);
+    Check(text1 <> nil);
+    Check(text2 <> nil);
+    Check(tspan1 <> nil);
+    Check(tspan2 <> nil);
+    Check(tspan3 <> nil);
+    Check(tspanInherit <> nil);
+    Check(textInvalid <> nil);
+
+    // Own declared TextDecoration values (not inherited)
+    CheckTrue(g1.TextDecoration = [tdUnderline]);
+    CheckTrue(g2.TextDecoration = [tdOverline]);
+    CheckTrue(text1.TextDecoration = [tdLineThrough]);
+    CheckTrue(text2.TextDecoration = []);
+    CheckTrue(tspan1.TextDecoration = [tdOverline]);
+    CheckTrue(tspan2.TextDecoration = []);
+    CheckTrue(tspan3.TextDecoration = [tdOverline]);
+    CheckTrue(tspanInherit.TextDecoration = [tdOverline], 'text-decoration="inherit" should copy parent''s own decoration');
+    CheckTrue(textInvalid.TextDecoration = [], 'comma-separated text-decoration must be ignored');
+
+    // Accumulated effective decorations
+    CheckTrue(text1.GetEffectiveTextDecorations = [tdUnderline, tdOverline, tdLineThrough]);
+    CheckTrue(tspan2.GetEffectiveTextDecorations = [tdUnderline, tdOverline]);
+
+    // Styler resolution: decorations outside <text> are styled by <text>
+    Check(text1.GetTextDecorationStyler(tdUnderline) = text1);
+    Check(text1.GetTextDecorationStyler(tdOverline) = text1);
+    Check(text1.GetTextDecorationStyler(tdLineThrough) = text1);
+
+    // Styler resolution inside <text>: innermost declaring <tspan> wins, outside-<text> uses <text>
+    Check(tspan2.GetTextDecorationStyler(tdUnderline) = text2, 'underline from <g> should be styled by <text>');
+    Check(tspan2.GetTextDecorationStyler(tdOverline) = tspan1, 'overline from <tspan1> should be styled by <tspan1>');
+    Check(tspan2.GetTextDecorationStyler(tdLineThrough) = nil);
+
+    Check(tspan3.GetTextDecorationStyler(tdUnderline) = text2);
+    Check(tspan3.GetTextDecorationStyler(tdOverline) = tspan3, 'redeclared overline on <tspan3> should be styled by <tspan3>');
+
+    Check(tspanInherit.GetTextDecorationStyler(tdOverline) = tspanInherit, 'inherited overline on <tspanInherit> should be styled by <tspanInherit>');
+
+    // Verify Clone preserves own TextDecoration
+    ClonedNode := text1.Clone;
+    try
+      CheckTrue(ClonedNode.TextDecoration = [tdLineThrough]);
     finally
       ClonedNode.Free;
     end;

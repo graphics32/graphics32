@@ -339,11 +339,12 @@ const
 // TSvgTextDecoration defines the text decoration lines for SVG text elements.
 //------------------------------------------------------------------------------
 type
-  TSvgTextDecorations = set of (
+  TSvgTextDecoration = (
     tdUnderline,
     tdOverline,
     tdLineThrough
   );
+  TSvgTextDecorations = set of TSvgTextDecoration;
 
 const
   cDefaultTextDecorations: TSvgTextDecorations = [];
@@ -414,6 +415,7 @@ function ParseSvgMeshType(const AName: TValuePUtf8Char): TSvgMeshType; overload;
 function ParseSvgMeshType(const AName: UTF8String): TSvgMeshType; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 function ParseSvgPaintOrder(const AValue: TValuePUtf8Char): TSvgPaintOrder; overload;
 function ParseSvgPaintOrder(const AValue: UTF8String): TSvgPaintOrder; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
+function TryParseSvgTextDecoration(const AValue: TValuePUtf8Char; out ADecorations: TSvgTextDecorations): Boolean;
 function ParseSvgTextDecoration(const AValue: TValuePUtf8Char): TSvgTextDecorations; overload;
 function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations; overload; {$if not defined(UNIT_TEST)} deprecated;{$ifend}
 function TryParseSvgColorInterpolation(const AName: TValuePUtf8Char; out AValue: TSvgColorInterpolation): Boolean;
@@ -1342,6 +1344,63 @@ end;
 //      TSvgTextDecorations
 //
 //------------------------------------------------------------------------------
+function TryParseSvgTextDecoration(const AValue: TValuePUtf8Char; out ADecorations: TSvgTextDecorations): Boolean;
+var
+  Parser, Token: TValuePUtf8Char;
+  Decorations: TSvgTextDecorations;
+  TokenCount: Integer;
+begin
+  Result := False;
+  ADecorations := cDefaultTextDecorations;
+
+  Parser := AValue;
+  Parser.Trim(sWhiteSpaceSeparators);
+  if Parser.Len = 0 then
+    Exit;
+
+  if Parser.CompareText('none') then
+  begin
+    ADecorations := [];
+    Exit(True);
+  end;
+
+  Decorations := [];
+  TokenCount := 0;
+  while Parser.Len > 0 do
+  begin
+    Token := Parser.Split(sWhiteSpaceSeparators, True);
+    Token.Trim(sWhiteSpaceSeparators);
+    if Token.Len = 0 then
+    begin
+      Parser.Trim(sWhiteSpaceSeparators);
+      Continue;
+    end;
+
+    Inc(TokenCount);
+    if Token.CompareText('underline') then
+      Include(Decorations, tdUnderline)
+    else
+    if Token.CompareText('overline') then
+      Include(Decorations, tdOverline)
+    else
+    if Token.CompareText('line-through') then
+      Include(Decorations, tdLineThrough)
+    else
+    if Token.CompareText('blink') then
+      // Valid SVG 1.1 / CSS 2.1 keyword; no line decoration to render
+    else
+      Exit(False);
+
+    Parser.Trim(sWhiteSpaceSeparators);
+  end;
+
+  if TokenCount > 0 then
+  begin
+    ADecorations := Decorations;
+    Result := True;
+  end;
+end;
+
 function ParseSvgTextDecoration(const AValue: UTF8String): TSvgTextDecorations;
 var
   Val: TValuePUtf8Char;
@@ -1352,40 +1411,9 @@ begin
 end;
 
 function ParseSvgTextDecoration(const AValue: TValuePUtf8Char): TSvgTextDecorations;
-var
-  Parser, Token: TValuePUtf8Char;
 begin
-  Result := cDefaultTextDecorations;
-
-  Parser := AValue;
-  Parser.Trim(sListSeparators);
-  if Parser.Len = 0 then
-    Exit;
-
-  if Parser.CompareText('none') then
-    Exit;
-
-  while Parser.Len > 0 do
-  begin
-    Token := Parser.Split(sListSeparators, True);
-    Token.Trim(sListSeparators);
-    if Token.Len = 0 then
-    begin
-      Parser.Trim(sListSeparators);
-      Continue;
-    end;
-
-    if Token.CompareText('underline') then
-      Include(Result, tdUnderline)
-    else
-    if Token.CompareText('overline') then
-      Include(Result, tdOverline)
-    else
-    if Token.CompareText('line-through') then
-      Include(Result, tdLineThrough);
-
-    Parser.Trim(sListSeparators);
-  end;
+  if not TryParseSvgTextDecoration(AValue, Result) then
+    Result := cDefaultTextDecorations;
 end;
 
 function SvgTextDecorationToString(ADecorations: TSvgTextDecorations): string;
