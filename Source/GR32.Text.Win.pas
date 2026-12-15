@@ -1407,6 +1407,11 @@ begin
   else
     AFontFaceMetrics.EMSpaceWidth := FFontData.OutlineTextMetric.otmTextMetrics.tmAveCharWidth * FFontData.Scale; // Better than nothing :-/
 
+  AFontFaceMetrics.UnderlinePosition := FFontData.OutlineTextMetric.otmsUnderscorePosition * FFontData.Scale;
+  AFontFaceMetrics.UnderlineThickness := FFontData.OutlineTextMetric.otmsUnderscoreSize * FFontData.Scale;
+  AFontFaceMetrics.StrikeoutPosition := FFontData.OutlineTextMetric.otmsStrikeoutPosition * FFontData.Scale;
+  AFontFaceMetrics.StrikeoutThickness := FFontData.OutlineTextMetric.otmsStrikeoutSize * FFontData.Scale;
+
   Result := True;
 end;
 

@@ -163,6 +163,10 @@ type
     LineGap: Single;
     EMSize: integer;
     EMSpaceWidth: Single;
+    UnderlinePosition: Single;
+    UnderlineThickness: Single;
+    StrikeoutPosition: Single;
+    StrikeoutThickness: Single;
 
   public
     property Height: Single read GetHeight;
