@@ -5650,6 +5650,7 @@ var
     UserPts: TArrayOfArrayOfFloatPoint;
     GlyphBounds: TFloatRect;
     StrokeWidth, HalfStroke: Single;
+    i: Integer;
   begin
     if (Length(APathPoints) = 0) then
       Exit;
@@ -5661,8 +5662,15 @@ var
     end;
 
     // During offscreen collection, FTransformation starts at IdentityMatrix so
-    // GetTransformedPoints maps each glyph into ATextNode's local user space.
-    UserPts := GetTransformedPoints(APathPoints);
+    // non-rotated / non-textPath glyphs are already in ATextNode's local user
+    // space and can be copied directly without per-vertex matrix multiplication.
+    if IsIdentityMatrix(FTransformation.Matrix) then
+    begin
+      SetLength(UserPts, Length(APathPoints));
+      for i := 0 to High(APathPoints) do
+        UserPts[i] := Copy(APathPoints[i]);
+    end else
+      UserPts := GetTransformedPoints(APathPoints);
     if (Length(UserPts) = 0) then
       Exit;
 
