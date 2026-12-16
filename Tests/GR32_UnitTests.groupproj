@@ -3,6 +3,9 @@
         <ProjectGuid>{D4421905-E810-4745-8F02-A235E3EEFB70}</ProjectGuid>
     </PropertyGroup>
     <ItemGroup>
+        <Projects Include="Text Test\TextTest.dproj">
+            <Dependencies/>
+        </Projects>
         <Projects Include="SVG test\SvgTest.dproj">
             <Dependencies/>
         </Projects>
@@ -47,6 +50,15 @@
             <Default.Personality/>
         </BorlandProject>
     </ProjectExtensions>
+    <Target Name="TextTest">
+        <MSBuild Projects="Text Test\TextTest.dproj"/>
+    </Target>
+    <Target Name="TextTest:Clean">
+        <MSBuild Projects="Text Test\TextTest.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="TextTest:Make">
+        <MSBuild Projects="Text Test\TextTest.dproj" Targets="Make"/>
+    </Target>
     <Target Name="SvgTest">
         <MSBuild Projects="SVG test\SvgTest.dproj"/>
     </Target>
@@ -156,13 +168,13 @@
         <MSBuild Projects="GR32_Filters\GR32_FiltersTest.dproj" Targets="Make"/>
     </Target>
     <Target Name="Build">
-        <CallTarget Targets="SvgTest;BlendTest;ColorSpaceTest;LowLevelTest;GuiPngTest;BitmapTest;PolygonTest;TransposeTest;BindingTest;OrdinalMapsTest;ResamplerTest;GR32_FiltersTest"/>
+        <CallTarget Targets="TextTest;SvgTest;BlendTest;ColorSpaceTest;LowLevelTest;GuiPngTest;BitmapTest;PolygonTest;TransposeTest;BindingTest;OrdinalMapsTest;ResamplerTest;GR32_FiltersTest"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="SvgTest:Clean;BlendTest:Clean;ColorSpaceTest:Clean;LowLevelTest:Clean;GuiPngTest:Clean;BitmapTest:Clean;PolygonTest:Clean;TransposeTest:Clean;BindingTest:Clean;OrdinalMapsTest:Clean;ResamplerTest:Clean;GR32_FiltersTest:Clean"/>
+        <CallTarget Targets="TextTest:Clean;SvgTest:Clean;BlendTest:Clean;ColorSpaceTest:Clean;LowLevelTest:Clean;GuiPngTest:Clean;BitmapTest:Clean;PolygonTest:Clean;TransposeTest:Clean;BindingTest:Clean;OrdinalMapsTest:Clean;ResamplerTest:Clean;GR32_FiltersTest:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="SvgTest:Make;BlendTest:Make;ColorSpaceTest:Make;LowLevelTest:Make;GuiPngTest:Make;BitmapTest:Make;PolygonTest:Make;TransposeTest:Make;BindingTest:Make;OrdinalMapsTest:Make;ResamplerTest:Make;GR32_FiltersTest:Make"/>
+        <CallTarget Targets="TextTest:Make;SvgTest:Make;BlendTest:Make;ColorSpaceTest:Make;LowLevelTest:Make;GuiPngTest:Make;BitmapTest:Make;PolygonTest:Make;TransposeTest:Make;BindingTest:Make;OrdinalMapsTest:Make;ResamplerTest:Make;GR32_FiltersTest:Make"/>
     </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
 </Project>
