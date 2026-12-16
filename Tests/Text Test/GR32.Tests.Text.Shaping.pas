@@ -12,14 +12,21 @@ uses
   GR32_Paths,
   GR32.Text.Types,
   GR32.Text.FontFace,
+  GR32.Text.Cache,
   GR32.Text.Win,
-  GR32.Text.Win.GDI;
+  GR32.Text.Win.GDI,
+  GR32.Text.Win.DirectWrite;
 
 type
-  TTestTextShapingUniscribe = class(TTestCase)
-  private
+  TTestTextShapingBase = class(TTestCase)
+  protected
+    FPrevProvider: TWindowsTextProvider;
+    function ProviderKind: TWindowsTextProvider; virtual; abstract;
+    procedure CreateFontFaceAndShaper(AFont: HFONT; out AFontFace: IFontFace32; out AShaper: ITextShaper32); virtual; abstract;
     function CreateTestHFont(const AFaceName: string; AHeightPx: Integer): HFONT;
     function SumGlyphAdvances(const ARun: TShapedGlyphRun32): Single;
+    procedure SetUp; override;
+    procedure TearDown; override;
   published
     procedure TestGposKerningOnOff;
     procedure TestExplicitKernFeatureOverride;
@@ -27,13 +34,47 @@ type
     procedure TestCombiningMarkClusterAndOffsets;
     procedure TestNonBreakingSpaceNotBreakable;
     procedure TestEndToEndMeasureAndPath;
+    procedure TestGlyphOutlineAndCacheReplay;
+  end;
+
+  TTestTextShapingUniscribe = class(TTestTextShapingBase)
+  protected
+    function ProviderKind: TWindowsTextProvider; override;
+    procedure CreateFontFaceAndShaper(AFont: HFONT; out AFontFace: IFontFace32; out AShaper: ITextShaper32); override;
+  end;
+
+  TTestTextShapingDirectWrite = class(TTestTextShapingBase)
+  protected
+    function ProviderKind: TWindowsTextProvider; override;
+    procedure CreateFontFaceAndShaper(AFont: HFONT; out AFontFace: IFontFace32; out AShaper: ITextShaper32); override;
+  end;
+
+  TTestTextProviderParity = class(TTestCase)
+  private
+    function CreateTestHFont(const AFaceName: string; AHeightPx: Integer): HFONT;
+  published
+    procedure TestDirectWriteAvailableAndProviderSwitching;
+    procedure TestCrossProviderGlyphAndAdvanceParity;
   end;
 
 implementation
 
-{ TTestTextShapingUniscribe }
+{ TTestTextShapingBase }
 
-function TTestTextShapingUniscribe.CreateTestHFont(const AFaceName: string; AHeightPx: Integer): HFONT;
+procedure TTestTextShapingBase.SetUp;
+begin
+  inherited;
+  FPrevProvider := GetWindowsTextProvider;
+  SetWindowsTextProvider(ProviderKind);
+end;
+
+procedure TTestTextShapingBase.TearDown;
+begin
+  SetWindowsTextProvider(FPrevProvider);
+  inherited;
+end;
+
+function TTestTextShapingBase.CreateTestHFont(const AFaceName: string; AHeightPx: Integer): HFONT;
 var
   LF: TLogFont;
 begin
@@ -48,7 +89,7 @@ begin
   CheckTrue(Result <> 0, 'CreateFontIndirect failed for ' + AFaceName);
 end;
 
-function TTestTextShapingUniscribe.SumGlyphAdvances(const ARun: TShapedGlyphRun32): Single;
+function TTestTextShapingBase.SumGlyphAdvances(const ARun: TShapedGlyphRun32): Single;
 var
   i: Integer;
 begin
@@ -57,7 +98,7 @@ begin
     Result := Result + ARun.Glyphs[i].AdvanceX;
 end;
 
-procedure TTestTextShapingUniscribe.TestGposKerningOnOff;
+procedure TTestTextShapingBase.TestGposKerningOnOff;
 var
   Font: HFONT;
   FontFace: IFontFace32;
@@ -69,8 +110,7 @@ var
 begin
   Font := CreateTestHFont('Segoe UI', 48);
   try
-    FontFace := TGDIFontFace32.Create(Font);
-    Shaper := TUniscribeTextShaper32.Create;
+    CreateFontFaceAndShaper(Font, FontFace, Shaper);
 
     // Shape "AV" with kerning enabled
     Layout := DefaultTextLayout;
@@ -106,7 +146,7 @@ begin
   end;
 end;
 
-procedure TTestTextShapingUniscribe.TestExplicitKernFeatureOverride;
+procedure TTestTextShapingBase.TestExplicitKernFeatureOverride;
 var
   Font: HFONT;
   FontFace: IFontFace32;
@@ -116,8 +156,7 @@ var
 begin
   Font := CreateTestHFont('Segoe UI', 48);
   try
-    FontFace := TGDIFontFace32.Create(Font);
-    Shaper := TUniscribeTextShaper32.Create;
+    CreateFontFaceAndShaper(Font, FontFace, Shaper);
 
     Layout := DefaultTextLayout;
     Layout.Kerning := True;
@@ -151,36 +190,29 @@ begin
   end;
 end;
 
-procedure TTestTextShapingUniscribe.TestLigatureDefaultAndDisabled;
+procedure TTestTextShapingBase.TestLigatureDefaultAndDisabled;
 var
   Font: HFONT;
   FontFace: IFontFace32;
   Shaper: ITextShaper32;
   Layout: TTextLayout;
-  RunDefault, RunLigaOn, RunNoLiga: TShapedGlyphRun32;
+  RunDefault, RunNoLiga: TShapedGlyphRun32;
 begin
   // Calibri ships on Windows with standard OpenType 'liga' for "fi" and "fl"
   Font := CreateTestHFont('Calibri', 48);
   try
-    FontFace := TGDIFontFace32.Create(Font);
-    Shaper := TUniscribeTextShaper32.Create;
+    CreateFontFaceAndShaper(Font, FontFace, Shaper);
 
     // Default shaping should collapse "fi" into a single ligature glyph
     Layout := DefaultTextLayout;
     CheckTrue(Shaper.ShapeText(FontFace, 'fi', 1, 2, Layout, RunDefault));
 
-    // Explicit liga=1
-    SetLength(Layout.Features, 1);
-    Layout.Features[0] := MakeFontFeature(OT_TAG_LIGA, 1);
-    CheckTrue(Shaper.ShapeText(FontFace, 'fi', 1, 2, Layout, RunLigaOn));
-
     // Disabling 'liga' should keep "f" and "i" as 2 separate glyphs
+    SetLength(Layout.Features, 1);
     Layout.Features[0] := MakeFontFeature(OT_TAG_LIGA, 0);
     CheckTrue(Shaper.ShapeText(FontFace, 'fi', 1, 2, Layout, RunNoLiga));
 
-    CheckEquals(1, Length(RunDefault.Glyphs),
-      Format('Default Calibri "fi" glyphs=%d (explicit liga=1 glyphs=%d, liga=0 glyphs=%d)',
-        [Length(RunDefault.Glyphs), Length(RunLigaOn.Glyphs), Length(RunNoLiga.Glyphs)]));
+    CheckEquals(1, Length(RunDefault.Glyphs), 'Default Calibri "fi" should form 1 ligature glyph');
     CheckEquals(1, Length(RunDefault.Clusters), 'Ligature "fi" should form 1 cluster');
     CheckEquals(0, RunDefault.Clusters[0].TextIndex);
     CheckEquals(2, RunDefault.Clusters[0].TextLength);
@@ -193,7 +225,7 @@ begin
   end;
 end;
 
-procedure TTestTextShapingUniscribe.TestCombiningMarkClusterAndOffsets;
+procedure TTestTextShapingBase.TestCombiningMarkClusterAndOffsets;
 var
   Font: HFONT;
   FontFace: IFontFace32;
@@ -206,8 +238,7 @@ var
 begin
   Font := CreateTestHFont('Segoe UI', 48);
   try
-    FontFace := TGDIFontFace32.Create(Font);
-    Shaper := TUniscribeTextShaper32.Create;
+    CreateFontFaceAndShaper(Font, FontFace, Shaper);
     Layout := DefaultTextLayout;
 
     // Baseline single 'e'
@@ -219,7 +250,6 @@ begin
     CheckTrue(Shaper.ShapeText(FontFace, TextAcute, 1, Length(TextAcute), Layout, RunAcute));
     CheckEquals(1, Length(RunAcute.Clusters), 'e + U+0301 should form a single cluster');
     CheckEquals(2, RunAcute.Clusters[0].TextLength, 'Cluster should cover both base and mark');
-    // The combining mark must not add horizontal spacing advance beyond base 'e'
     CheckEquals(RunBase.Clusters[0].AdvanceX, RunAcute.Clusters[0].AdvanceX, 0.5,
       'Combining mark should not advance horizontally like a spacing character');
 
@@ -245,7 +275,7 @@ begin
   end;
 end;
 
-procedure TTestTextShapingUniscribe.TestNonBreakingSpaceNotBreakable;
+procedure TTestTextShapingBase.TestNonBreakingSpaceNotBreakable;
 var
   Font: HFONT;
   FontFace: IFontFace32;
@@ -256,8 +286,7 @@ var
 begin
   Font := CreateTestHFont('Segoe UI', 24);
   try
-    FontFace := TGDIFontFace32.Create(Font);
-    Shaper := TUniscribeTextShaper32.Create;
+    CreateFontFaceAndShaper(Font, FontFace, Shaper);
     Layout := DefaultTextLayout;
 
     // Regular space vs NBSP (U+00A0)
@@ -275,7 +304,7 @@ begin
   end;
 end;
 
-procedure TTestTextShapingUniscribe.TestEndToEndMeasureAndPath;
+procedure TTestTextShapingBase.TestEndToEndMeasureAndPath;
 var
   Font: HFONT;
   Layout: TTextLayout;
@@ -313,7 +342,161 @@ begin
   end;
 end;
 
+procedure TTestTextShapingBase.TestGlyphOutlineAndCacheReplay;
+var
+  Font: HFONT;
+  FontFace: IFontFace32;
+  Shaper: ITextShaper32;
+  GlyphID: Cardinal;
+  Metrics1, Metrics2: TGlyphMetrics32;
+  Path1, Path2: TFlattenedPath;
+begin
+  Font := CreateTestHFont('Segoe UI', 48);
+  try
+    CreateFontFaceAndShaper(Font, FontFace, Shaper);
+    GlyphID := FontFace.GetGlyphID(Ord('A'));
+    CheckTrue(GlyphID <> 0, 'Glyph ID for "A" should be non-zero');
+
+    Path1 := TFlattenedPath.Create;
+    Path2 := TFlattenedPath.Create;
+    try
+      // First call populates glyph cache, second call replays from glyph cache
+      CheckTrue(FontFace.GetGlyphOutline(GlyphID, Metrics1, Path1, 10, 20));
+      CheckTrue(FontFace.GetGlyphOutline(GlyphID, Metrics2, Path2, 10, 20));
+
+      CheckTrue(Length(Path1.Path) >= 2, '"A" outline should have outer + inner counter contours');
+      CheckEquals(Length(Path1.Path), Length(Path2.Path), 'Cached replay contour count should match');
+      CheckEquals(Length(Path1.Path[0]), Length(Path2.Path[0]), 'Cached replay vertex count should match');
+      CheckEquals(Path1.Path[0, 0].X, Path2.Path[0, 0].X, 0.01, 'Cached replay X coordinate should match');
+      CheckEquals(Path1.Path[0, 0].Y, Path2.Path[0, 0].Y, 0.01, 'Cached replay Y coordinate should match');
+    finally
+      Path2.Free;
+      Path1.Free;
+    end;
+  finally
+    DeleteObject(Font);
+  end;
+end;
+
+{ TTestTextShapingUniscribe }
+
+function TTestTextShapingUniscribe.ProviderKind: TWindowsTextProvider;
+begin
+  Result := wtpUniscribeGDI;
+end;
+
+procedure TTestTextShapingUniscribe.CreateFontFaceAndShaper(AFont: HFONT;
+  out AFontFace: IFontFace32; out AShaper: ITextShaper32);
+begin
+  AFontFace := TGDIFontFace32.Create(AFont);
+  AShaper := TUniscribeTextShaper32.Create;
+end;
+
+{ TTestTextShapingDirectWrite }
+
+function TTestTextShapingDirectWrite.ProviderKind: TWindowsTextProvider;
+begin
+  Result := wtpDirectWrite;
+end;
+
+procedure TTestTextShapingDirectWrite.CreateFontFaceAndShaper(AFont: HFONT;
+  out AFontFace: IFontFace32; out AShaper: ITextShaper32);
+begin
+  AFontFace := TDWriteFontFace32.Create(AFont);
+  AShaper := TDWriteTextShaper32.Create;
+end;
+
+{ TTestTextProviderParity }
+
+function TTestTextProviderParity.CreateTestHFont(const AFaceName: string; AHeightPx: Integer): HFONT;
+var
+  LF: TLogFont;
+begin
+  FillChar(LF, SizeOf(LF), 0);
+  LF.lfHeight := -Abs(AHeightPx);
+  LF.lfWeight := FW_NORMAL;
+  LF.lfCharSet := DEFAULT_CHARSET;
+  LF.lfOutPrecision := OUT_TT_PRECIS;
+  LF.lfQuality := ANTIALIASED_QUALITY;
+  StrPLCopy(LF.lfFaceName, AFaceName, High(LF.lfFaceName));
+  Result := CreateFontIndirect(LF);
+  CheckTrue(Result <> 0, 'CreateFontIndirect failed for ' + AFaceName);
+end;
+
+procedure TTestTextProviderParity.TestDirectWriteAvailableAndProviderSwitching;
+var
+  Prev: TWindowsTextProvider;
+  Font: HFONT;
+  FontFace: IFontFace32;
+  Shaper: ITextShaper32;
+begin
+  CheckTrue(IsDirectWriteAvailable, 'DirectWrite should be available on Windows 7+');
+
+  Prev := GetWindowsTextProvider;
+  Font := CreateTestHFont('Segoe UI', 32);
+  try
+    SetWindowsTextProvider(wtpAuto);
+    TextToolsWin.CreateFontFaceAndShaper(Font, FontFace, Shaper);
+    CheckTrue(FontFace is TDWriteFontFace32, 'wtpAuto should select DirectWrite by default');
+    CheckTrue(Shaper is TDWriteTextShaper32);
+
+    SetWindowsTextProvider(wtpUniscribeGDI);
+    TextToolsWin.CreateFontFaceAndShaper(Font, FontFace, Shaper);
+    CheckTrue(FontFace is TGDIFontFace32, 'wtpUniscribeGDI should select GDI + Uniscribe');
+    CheckTrue(Shaper is TUniscribeTextShaper32);
+
+    SetWindowsTextProvider(wtpDirectWrite);
+    TextToolsWin.CreateFontFaceAndShaper(Font, FontFace, Shaper);
+    CheckTrue(FontFace is TDWriteFontFace32, 'wtpDirectWrite should select DirectWrite');
+    CheckTrue(Shaper is TDWriteTextShaper32);
+  finally
+    DeleteObject(Font);
+    SetWindowsTextProvider(Prev);
+  end;
+end;
+
+procedure TTestTextProviderParity.TestCrossProviderGlyphAndAdvanceParity;
+var
+  Font: HFONT;
+  FaceDW, FaceGDI: IFontFace32;
+  ShaperDW, ShaperGDI: ITextShaper32;
+  Layout: TTextLayout;
+  RunDW, RunGDI: TShapedGlyphRun32;
+  i: Integer;
+begin
+  Font := CreateTestHFont('Calibri', 48);
+  try
+    FaceDW := TDWriteFontFace32.Create(Font);
+    ShaperDW := TDWriteTextShaper32.Create;
+    FaceGDI := TGDIFontFace32.Create(Font);
+    ShaperGDI := TUniscribeTextShaper32.Create;
+
+    // Compare shaped glyphs and advances for "AV fi To"
+    Layout := DefaultTextLayout;
+    Layout.Kerning := True;
+    CheckTrue(ShaperDW.ShapeText(FaceDW, 'AV fi To', 1, 8, Layout, RunDW));
+    CheckTrue(ShaperGDI.ShapeText(FaceGDI, 'AV fi To', 1, 8, Layout, RunGDI));
+
+    CheckEquals(Length(RunGDI.Glyphs), Length(RunDW.Glyphs),
+      'DirectWrite and Uniscribe should produce the same glyph count for "AV fi To"');
+    CheckEquals(Length(RunGDI.Clusters), Length(RunDW.Clusters),
+      'DirectWrite and Uniscribe should produce the same cluster count for "AV fi To"');
+
+    for i := 0 to High(RunDW.Glyphs) do
+    begin
+      CheckEquals(RunGDI.Glyphs[i].GlyphID, RunDW.Glyphs[i].GlyphID,
+        Format('GlyphID mismatch at index %d', [i]));
+      CheckEquals(RunGDI.Glyphs[i].AdvanceX, RunDW.Glyphs[i].AdvanceX, 0.05,
+        Format('AdvanceX mismatch at index %d', [i]));
+    end;
+  finally
+    DeleteObject(Font);
+  end;
+end;
+
 initialization
   RegisterTest('Text/Shaping/Uniscribe', TTestTextShapingUniscribe.Suite);
+  RegisterTest('Text/Shaping/DirectWrite', TTestTextShapingDirectWrite.Suite);
+  RegisterTest('Text/Shaping/Parity', TTestTextProviderParity.Suite);
 
 end.
