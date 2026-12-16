@@ -44,10 +44,10 @@ uses
 // UCS4 = UTF-32
 // A Unicode 2.0 codepoint - 32 bits wide
 //------------------------------------------------------------------------------
-// The UnicodeÆ Standard, Version 15.0 ñ Core Specification, Appendix C
+// The Unicode¬Æ Standard, Version 15.0 ‚Äì Core Specification, Appendix C
 // Relationship to ISO/IEC 10646
 // Section C.2 Encoding Forms in ISO/IEC 10646
-// UCS-4 stands for ìUniversal Character Set coded in 4 octets.î It is now
+// UCS-4 stands for ‚ÄúUniversal Character Set coded in 4 octets.‚Äù It is now
 // treated simply as a synonym for UTF-32, and is considered the canonical form
 // for representation of characters in [ISO/IEC] 10646.
 //------------------------------------------------------------------------------
@@ -90,8 +90,14 @@ type
     //------------------------------------------------------------------------------
     // Convert between 16-bit Unicode (native char/string) and 32-bit Unicode
     //------------------------------------------------------------------------------
+    class function ToUTF16(const AText: string): UnicodeString; {$ifdef UseInlining}inline;{$endif} static;
+
+    class function UTF16ToUTF32(const AText: UnicodeString; var Index: integer): TCodePoint; overload; static;
+    class function UTF16ToUTF32(const AText: UnicodeString): TCodePoints; overload; static;
+{$if SizeOf(Char) <> SizeOf(WideChar)}
     class function UTF16ToUTF32(const AText: string; var Index: integer): TCodePoint; overload; static;
     class function UTF16ToUTF32(const AText: string): TCodePoints; overload; static;
+{$ifend}
 
     class function UTF32ToUTF16(const ACodePoints: TCodePoints): string; static;
   end;
@@ -110,7 +116,18 @@ implementation
 //              String conversion
 //
 //------------------------------------------------------------------------------
-class function Graphics32Unicode.UTF16ToUTF32(const AText: string; var Index: integer): TCodePoint;
+class function Graphics32Unicode.ToUTF16(const AText: string): UnicodeString;
+begin
+{$if SizeOf(Char) = SizeOf(WideChar)}
+  Result := AText;
+{$else}
+  Result := UTF8Decode(AText);
+{$ifend}
+end;
+
+//------------------------------------------------------------------------------
+
+class function Graphics32Unicode.UTF16ToUTF32(const AText: UnicodeString; var Index: integer): TCodePoint;
 var
   CodePoint: TCodePoint;
 begin
@@ -140,7 +157,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-class function Graphics32Unicode.UTF16ToUTF32(const AText: string): TCodePoints;
+class function Graphics32Unicode.UTF16ToUTF32(const AText: UnicodeString): TCodePoints;
 var
   Index, i: integer;
 begin
@@ -157,6 +174,25 @@ begin
 
   SetLength(Result, i);
 end;
+
+{$if SizeOf(Char) <> SizeOf(WideChar)}
+//------------------------------------------------------------------------------
+
+class function Graphics32Unicode.UTF16ToUTF32(const AText: string; var Index: integer): TCodePoint;
+var
+  UTF16: UnicodeString;
+begin
+  UTF16 := ToUTF16(AText);
+  Result := UTF16ToUTF32(UTF16, Index);
+end;
+
+//------------------------------------------------------------------------------
+
+class function Graphics32Unicode.UTF16ToUTF32(const AText: string): TCodePoints;
+begin
+  Result := UTF16ToUTF32(ToUTF16(AText));
+end;
+{$ifend}
 
 //------------------------------------------------------------------------------
 

@@ -51,6 +51,7 @@ type
     procedure TestSurrogatePairsRoundTrip;
     procedure TestMalformedSurrogates;
     procedure TestOutOfRangeCodepoints;
+    procedure TestToUTF16;
   end;
 
 implementation
@@ -151,6 +152,21 @@ begin
   CheckEquals(Ord(Graphics32Unicode.UCS4Replacement), Ord(Encoded[1]));
   CheckEquals(Ord(Graphics32Unicode.UCS4Replacement), Ord(Encoded[2]));
   CheckEquals(Ord(Graphics32Unicode.UCS4Replacement), Ord(Encoded[3]));
+end;
+
+procedure TTestTextUnicode.TestToUTF16;
+var
+  S: string;
+  U: UnicodeString;
+begin
+  S := 'Hello'#$00E9#$20AC;
+  U := Graphics32Unicode.ToUTF16(S);
+  CheckEquals(7, Length(U));
+  CheckEquals(Word(Ord('H')), Word(U[1]));
+  CheckEquals(Word($00E9), Word(U[6]));
+  CheckEquals(Word($20AC), Word(U[7]));
+
+  CheckEquals(0, Length(Graphics32Unicode.ToUTF16('')));
 end;
 
 initialization
