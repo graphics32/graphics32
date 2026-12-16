@@ -182,6 +182,8 @@ type
     // The desired font size is specified by AFontData.LogFont.lfHeight.
     // AFontData.LogFont is not modified.
     procedure GetFontData(var AFontData: TFontData);
+    // Maps a supplementary-plane UCS-4 codepoint (> $FFFF) via OpenType cmap format 12.
+    function GetNonBmpGlyphID(ACodePoint: Cardinal): Cardinal;
   end;
 
 type
@@ -240,6 +242,8 @@ type
     procedure EndSession;
 
     function GetFontFaceMetrics(const ATextLayout: TTextLayout; var AFontFaceMetrics: TFontFaceMetrics32): boolean;
+    function GetGlyphID(ACodePoint: Cardinal): Cardinal;
+    function GetGlyphIDs(const ACodePoints: TCodepointString; out AGlyphs: TGlyphString): boolean;
     function GetGlyphMetrics(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32): boolean;
     function GetGlyphOutline(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32; APath: TCustomPath; AOffsetX: Single = 0; AOffsetY: Single = 0): boolean;
     function GetKerning(AFirstGlyph, ASecondGlyph: Cardinal): Single;
@@ -308,8 +312,10 @@ var
 implementation
 
 uses
+  Classes,
   Math,
   SysUtils,
+  GR32.BigEndian,
   GR32.Text.Unicode;
 
 const
@@ -321,15 +327,23 @@ const
   );
 
 const
+{$if not declared(GGO_GLYPH_INDEX)}
+  GGO_GLYPH_INDEX = $0080;
+{$ifend}
   GGO_UNHINTED = $0100;
+{$if not declared(GGI_MARK_NONEXISTING_GLYPHS)}
+  GGI_MARK_NONEXISTING_GLYPHS = $0001;
+{$ifend}
+  CMAP_TABLE_TAG = $70616D63; // 'cmap' in little-endian DWORD order
 
 const
   TT_PRIM_CSPLINE = 3;
 
 //------------------------------------------------------------------------------
 
-// import GetKerningPairs from gdi32 library
+// import GetKerningPairs and GetGlyphIndicesW from gdi32 library
 function GetKerningPairs(DC: HDC; Count: DWORD; P: PKerningPair): DWORD; stdcall; external gdi32 name 'GetKerningPairs';
+function GetGlyphIndicesW(DC: HDC; lpstr: LPCWSTR; c: Integer; pgi: PWord; fl: DWORD): DWORD; stdcall; external gdi32 name 'GetGlyphIndicesW';
 
 //------------------------------------------------------------------------------
 
@@ -445,19 +459,29 @@ end;
 class function TextToolsWin.GetGlyphMetrics(AFont: HFont; const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
 var
   FontFace: IFontFace32;
+  CodePoints: TCodePoints;
+  Glyphs: TGlyphString;
   i: integer;
 begin
   Result := False;
 
-  FontFace := TFontFace32.Create(AFont);
-
-  SetLength(GlyphMetrics, Length(Text));
-  for i := 1 to Length(Text) do
+  CodePoints := Graphics32Unicode.UTF16ToUTF32(Graphics32Unicode.ToUTF16(Text));
+  if (Length(CodePoints) = 0) then
   begin
-    if (FontFace.GetGlyphMetrics(Ord(Text[i]), GlyphMetrics[i-1])) then
-      Result := Result or GlyphMetrics[i-1].Valid
+    SetLength(GlyphMetrics, 0);
+    Exit;
+  end;
+
+  FontFace := TFontFace32.Create(AFont);
+  FontFace.GetGlyphIDs(CodePoints, Glyphs);
+
+  SetLength(GlyphMetrics, Length(Glyphs));
+  for i := 0 to High(Glyphs) do
+  begin
+    if (FontFace.GetGlyphMetrics(Glyphs[i], GlyphMetrics[i])) then
+      Result := Result or GlyphMetrics[i].Valid
     else
-      GlyphMetrics[i-1].Valid := False;
+      GlyphMetrics[i].Valid := False;
   end;
 end;
 
@@ -508,13 +532,24 @@ end;
 //
 //------------------------------------------------------------------------------
 type
+  TCmapFormat12Group = record
+    StartCharCode: Cardinal;
+    EndCharCode: Cardinal;
+    StartGlyphID: Cardinal;
+  end;
+
   TFontItem = class(TInterfacedObject, IFontItem)
   strict private
     FFontData: TFontData;
+    FCmap12Loaded: Boolean;
+    FCmap12Groups: TArray<TCmapFormat12Group>;
+
+    procedure LoadCmapFormat12;
 
   private
     // IFontItem
     procedure GetFontData(var AFontData: TFontData);
+    function GetNonBmpGlyphID(ACodePoint: Cardinal): Cardinal;
 
   public
     constructor Create(AFont: HFONT; var AFontData: TFontData);
@@ -628,6 +663,112 @@ begin
     AFontData.ScaleInv := 1 / AFontData.Scale
   else
     AFontData.ScaleInv := 0;
+end;
+
+procedure TFontItem.LoadCmapFormat12;
+var
+  TableSize: DWORD;
+  Stream: TMemoryStream;
+  NumTables: Word;
+  i: Integer;
+  PlatformID, EncodingID: Word;
+  SubtableOffset: Cardinal;
+  BestOffset: Cardinal;
+  FormatVal: Word;
+  NumGroups: Cardinal;
+begin
+  FCmap12Loaded := True;
+  SetLength(FCmap12Groups, 0);
+
+  TableSize := Windows.GetFontData(FFontData.FontDC, CMAP_TABLE_TAG, 0, nil, 0);
+  if (TableSize = GDI_ERROR) or (TableSize < 4) then
+    Exit;
+
+  Stream := TMemoryStream.Create;
+  try
+    Stream.SetSize(TableSize);
+    if (Windows.GetFontData(FFontData.FontDC, CMAP_TABLE_TAG, 0, Stream.Memory, TableSize) = GDI_ERROR) then
+      Exit;
+
+    // cmap header: version (UInt16), numTables (UInt16)
+    Stream.Position := 2;
+    NumTables := BigEndian.ReadWord(Stream);
+    if (4 + Cardinal(NumTables) * 8 > TableSize) then
+      Exit;
+
+    // Prefer Windows UCS-4 (platform 3, encoding 10), else Unicode full (platform 0, encoding 4)
+    BestOffset := 0;
+    for i := 0 to NumTables - 1 do
+    begin
+      Stream.Position := 4 + Int64(i) * 8;
+      PlatformID := BigEndian.ReadWord(Stream);
+      EncodingID := BigEndian.ReadWord(Stream);
+      SubtableOffset := BigEndian.ReadCardinal(Stream);
+
+      if ((PlatformID = 3) and (EncodingID = 10)) or ((PlatformID = 0) and (EncodingID = 4)) then
+      begin
+        if (SubtableOffset + 16 <= TableSize) then
+        begin
+          Stream.Position := SubtableOffset;
+          FormatVal := BigEndian.ReadWord(Stream);
+          if (FormatVal = 12) then
+          begin
+            BestOffset := SubtableOffset;
+            if (PlatformID = 3) then
+              Break;
+          end;
+        end;
+      end;
+    end;
+
+    if (BestOffset = 0) then
+      Exit;
+
+    // Format 12 header: format (2), reserved (2), length (4), language (4), numGroups (4)
+    Stream.Position := BestOffset + 12;
+    NumGroups := BigEndian.ReadCardinal(Stream);
+    if (BestOffset + 16 + NumGroups * 12 > TableSize) then
+      Exit;
+
+    SetLength(FCmap12Groups, NumGroups);
+    for i := 0 to Integer(NumGroups) - 1 do
+    begin
+      FCmap12Groups[i].StartCharCode := BigEndian.ReadCardinal(Stream);
+      FCmap12Groups[i].EndCharCode := BigEndian.ReadCardinal(Stream);
+      FCmap12Groups[i].StartGlyphID := BigEndian.ReadCardinal(Stream);
+    end;
+  finally
+    Stream.Free;
+  end;
+end;
+
+function TFontItem.GetNonBmpGlyphID(ACodePoint: Cardinal): Cardinal;
+var
+  L, H, Mid: Integer;
+begin
+  if (not FCmap12Loaded) then
+    LoadCmapFormat12;
+
+  Result := 0;
+  if (Length(FCmap12Groups) = 0) then
+    Exit;
+
+  L := 0;
+  H := High(FCmap12Groups);
+  while (L <= H) do
+  begin
+    Mid := L + (H - L) div 2;
+    if (ACodePoint < FCmap12Groups[Mid].StartCharCode) then
+      H := Mid - 1
+    else
+    if (ACodePoint > FCmap12Groups[Mid].EndCharCode) then
+      L := Mid + 1
+    else
+    begin
+      Result := FCmap12Groups[Mid].StartGlyphID + (ACodePoint - FCmap12Groups[Mid].StartCharCode);
+      Exit;
+    end;
+  end;
 end;
 
 
@@ -774,6 +915,80 @@ end;
 
 //------------------------------------------------------------------------------
 
+function TFontFace32.GetGlyphID(ACodePoint: Cardinal): Cardinal;
+var
+  WCh: WideChar;
+  GlyphIdx: Word;
+begin
+  if (ACodePoint > $FFFF) then
+  begin
+    if (FFontItem <> nil) then
+      Result := FFontItem.GetNonBmpGlyphID(ACodePoint)
+    else
+      Result := 0;
+    Exit;
+  end;
+
+  WCh := WideChar(ACodePoint);
+  GlyphIdx := 0;
+  if (GetGlyphIndicesW(FFontData.FontDC, @WCh, 1, @GlyphIdx, GGI_MARK_NONEXISTING_GLYPHS) = GDI_ERROR) or
+     (GlyphIdx = $FFFF) then
+    Result := 0
+  else
+    Result := GlyphIdx;
+end;
+
+//------------------------------------------------------------------------------
+
+function TFontFace32.GetGlyphIDs(const ACodePoints: TCodepointString; out AGlyphs: TGlyphString): boolean;
+var
+  Count, i: Integer;
+  HasNonBmp: Boolean;
+  WChars: TArray<WideChar>;
+  GlyphIndices: TArray<Word>;
+begin
+  Count := Length(ACodePoints);
+  SetLength(AGlyphs, Count);
+  if (Count = 0) then
+    Exit(True);
+
+  HasNonBmp := False;
+  for i := 0 to Count - 1 do
+    if (ACodePoints[i] > $FFFF) then
+    begin
+      HasNonBmp := True;
+      Break;
+    end;
+
+  if (not HasNonBmp) then
+  begin
+    SetLength(WChars, Count);
+    SetLength(GlyphIndices, Count);
+    for i := 0 to Count - 1 do
+      WChars[i] := WideChar(ACodePoints[i]);
+
+    if (GetGlyphIndicesW(FFontData.FontDC, @WChars[0], Count, @GlyphIndices[0], GGI_MARK_NONEXISTING_GLYPHS) = GDI_ERROR) then
+    begin
+      FillChar(AGlyphs[0], Count * SizeOf(Cardinal), 0);
+      Exit(False);
+    end;
+
+    for i := 0 to Count - 1 do
+      if (GlyphIndices[i] = $FFFF) then
+        AGlyphs[i] := 0
+      else
+        AGlyphs[i] := GlyphIndices[i];
+  end else
+  begin
+    for i := 0 to Count - 1 do
+      AGlyphs[i] := GetGlyphID(ACodePoints[i]);
+  end;
+
+  Result := True;
+end;
+
+//------------------------------------------------------------------------------
+
 function TFontFace32.GetGlyphMetrics(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32): boolean;
 
   function ResolveFromGlyphCache: boolean;
@@ -812,10 +1027,10 @@ begin
   try
 
     (*
-    ** Get metrics from Windows
+    ** Get metrics from Windows (AGlyph is a font Glyph ID)
     *)
     GlyphMetrics := Default(TGlyphMetrics);
-    Res := Windows.GetGlyphOutline(FFontData.FontDC, AGlyph, GGO_METRICS, GlyphMetrics, 0, nil, VertFlip_mat2);
+    Res := Windows.GetGlyphOutline(FFontData.FontDC, AGlyph, GGO_METRICS or GGO_GLYPH_INDEX, GlyphMetrics, 0, nil, VertFlip_mat2);
 
     if (Res = GDI_ERROR) then
     begin
@@ -1032,9 +1247,9 @@ begin
 
 
     (*
-    ** Get bezier data (and the glyph metrics) from Windows
+    ** Get bezier data (and the glyph metrics) from Windows (AGlyph is a font Glyph ID)
     *)
-    PolygonHeaderSize := Windows.GetGlyphOutline(FFontData.FontDC, AGlyph, GGO_NATIVE or GGO_UNHINTED, GlyphMetrics, 0, nil, VertFlip_mat2);
+    PolygonHeaderSize := Windows.GetGlyphOutline(FFontData.FontDC, AGlyph, GGO_NATIVE or GGO_UNHINTED or GGO_GLYPH_INDEX, GlyphMetrics, 0, nil, VertFlip_mat2);
 
     Result := (PolygonHeaderSize <> GDI_ERROR) and (PolygonHeaderSize <> 0);
     if (not Result) then
@@ -1044,7 +1259,7 @@ begin
     try
 
       PolygonHeader := PolygonHeaderAlloc;
-      PolygonHeaderSize := Windows.GetGlyphOutline(FFontData.FontDC, AGlyph, GGO_NATIVE or GGO_UNHINTED, GlyphMetrics, PolygonHeaderSize, PolygonHeader, VertFlip_mat2);
+      PolygonHeaderSize := Windows.GetGlyphOutline(FFontData.FontDC, AGlyph, GGO_NATIVE or GGO_UNHINTED or GGO_GLYPH_INDEX, GlyphMetrics, PolygonHeaderSize, PolygonHeader, VertFlip_mat2);
 
       if (PolygonHeaderSize = GDI_ERROR) or (PolygonHeader.dwType <> TT_POLYGON_TYPE) then
         exit;
@@ -1364,14 +1579,21 @@ end;
 
 function TFontFace32.GetFontFaceMetrics(const ATextLayout: TTextLayout; var AFontFaceMetrics: TFontFaceMetrics32): boolean;
 var
+  GlyphID: Cardinal;
   GlyphMetrics: TGlyphMetrics32;
 begin
+  GlyphMetrics := Default(TGlyphMetrics32);
   BeginSession;
   try
 
-    if (not GetGlyphMetrics(Graphics32Unicode.cpEmSpace, GlyphMetrics)) then
+    GlyphID := GetGlyphID(Graphics32Unicode.cpEmSpace);
+    if (GlyphID = 0) or (not GetGlyphMetrics(GlyphID, GlyphMetrics)) then
+    begin
       // Fall back to regular space
-      GetGlyphMetrics(32, GlyphMetrics);
+      GlyphID := GetGlyphID(32);
+      if (GlyphID <> 0) then
+        GetGlyphMetrics(GlyphID, GlyphMetrics);
+    end;
 
   finally
     EndSession;

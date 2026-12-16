@@ -47,7 +47,8 @@ uses
   GR32_Brushes,
   GR32.Text.Types,
   GR32.Text.FontFace,
-  GR32.Text.Layout;
+  GR32.Text.Layout,
+  GR32.Text.Win;
 
 type
   TTestTextLayout = class(TTestCase)
@@ -67,6 +68,8 @@ type
     procedure TestTextToPathEmptyWithKerning;
     procedure TestCanvas32MeasureAndRenderText;
     procedure TestOpenTypeFeatureHelpers;
+    procedure TestNominalShaperClustersAndKerning;
+    procedure TestWinFontFaceGlyphIDsAndOutlines;
   end;
 
 implementation
@@ -82,6 +85,8 @@ type
     procedure BeginSession;
     procedure EndSession;
     function GetFontFaceMetrics(const ATextLayout: TTextLayout; var AFontFaceMetrics: TFontFaceMetrics32): Boolean;
+    function GetGlyphID(ACodePoint: Cardinal): Cardinal;
+    function GetGlyphIDs(const ACodePoints: TCodepointString; out AGlyphs: TGlyphString): Boolean;
     function GetGlyphMetrics(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32): Boolean;
     function GetGlyphOutline(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32;
       APath: TCustomPath; OffsetX: Single = 0; OffsetY: Single = 0): Boolean;
@@ -115,11 +120,31 @@ begin
   Result := True;
 end;
 
+function TMockFontFace.GetGlyphID(ACodePoint: Cardinal): Cardinal;
+begin
+  // Mock font uses a shifted glyph ID (CodePoint + 100) to verify callers
+  // pass Glyph IDs rather than raw Unicode codepoints to GetGlyphMetrics/Outline.
+  if ACodePoint = 0 then
+    Result := 0
+  else
+    Result := ACodePoint + 100;
+end;
+
+function TMockFontFace.GetGlyphIDs(const ACodePoints: TCodepointString; out AGlyphs: TGlyphString): Boolean;
+var
+  i: Integer;
+begin
+  SetLength(AGlyphs, Length(ACodePoints));
+  for i := 0 to High(ACodePoints) do
+    AGlyphs[i] := GetGlyphID(ACodePoints[i]);
+  Result := True;
+end;
+
 function TMockFontFace.GetGlyphMetrics(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32): Boolean;
 begin
   AGlyphMetrics := Default(TGlyphMetrics32);
   AGlyphMetrics.Valid := True;
-  if AGlyph = 32 then
+  if AGlyph = (32 + 100) then
   begin
     AGlyphMetrics.OffsetX := 0.0;
     AGlyphMetrics.OffsetY := 0.0;
@@ -143,7 +168,7 @@ function TMockFontFace.GetGlyphOutline(AGlyph: Cardinal; var AGlyphMetrics: TGly
   APath: TCustomPath; OffsetX, OffsetY: Single): Boolean;
 begin
   Result := GetGlyphMetrics(AGlyph, AGlyphMetrics);
-  if (APath <> nil) and (AGlyph <> 32) then
+  if (APath <> nil) and (AGlyph <> (32 + 100)) then
   begin
     APath.BeginPath;
     APath.MoveTo(OffsetX + 1.0, OffsetY - 10.0);
@@ -514,6 +539,111 @@ begin
   CheckEquals(Cardinal(1), Feature.Value);
 
   CheckEquals(0, Length(DefaultTextLayout.Features));
+end;
+
+procedure TTestTextLayout.TestNominalShaperClustersAndKerning;
+var
+  FontFace: IFontFace32;
+  Shaper: ITextShaper32;
+  Layout: TTextLayout;
+  Run: TShapedGlyphRun32;
+  TextWithSurrogate: UnicodeString;
+begin
+  FontFace := CreateMockFontFace;
+  Shaper := TNominalTextShaper32.Create;
+
+  Layout := DefaultTextLayout;
+  Layout.Kerning := False;
+
+  // 'A', 'V', space, U+1D400 (surrogate pair D835 DC00)
+  TextWithSurrogate := 'AV ' + WideChar($D835) + WideChar($DC00);
+  CheckTrue(Shaper.ShapeText(FontFace, TextWithSurrogate, 1, Length(TextWithSurrogate), Layout, Run));
+
+  CheckEquals(4, Length(Run.Glyphs));
+  CheckEquals(4, Length(Run.Clusters));
+
+  // Verify GlyphIDs (MockFontFace maps CodePoint -> CodePoint + 100)
+  CheckEquals(Cardinal(Ord('A') + 100), Run.Glyphs[0].GlyphID);
+  CheckEquals(Cardinal(Ord('V') + 100), Run.Glyphs[1].GlyphID);
+  CheckEquals(Cardinal(32 + 100), Run.Glyphs[2].GlyphID);
+  CheckEquals(Cardinal($1D400 + 100), Run.Glyphs[3].GlyphID);
+
+  // Verify cluster UTF-16 indices and lengths
+  CheckEquals(0, Run.Clusters[0].TextIndex);
+  CheckEquals(1, Run.Clusters[0].TextLength);
+  CheckEquals(2, Run.Clusters[2].TextIndex);
+  CheckTrue(Run.Clusters[2].IsWhitespace);
+  CheckEquals(Ord(TextBreakBreakable), Ord(Run.Clusters[2].BreakCategory));
+  CheckEquals(3, Run.Clusters[3].TextIndex);
+  CheckEquals(2, Run.Clusters[3].TextLength, 'Surrogate pair cluster must span 2 UTF-16 WideChars');
+
+  // Unkerned 'A' advance = 10.0
+  CheckEquals(10.0, Run.Glyphs[0].AdvanceX, 1E-4);
+
+  // With Kerning = True, 'A'+'V' applies -2.0 -> 8.0
+  Layout.Kerning := True;
+  CheckTrue(Shaper.ShapeText(FontFace, TextWithSurrogate, 1, Length(TextWithSurrogate), Layout, Run));
+  CheckEquals(8.0, Run.Glyphs[0].AdvanceX, 1E-4);
+  CheckEquals(8.0, Run.Clusters[0].AdvanceX, 1E-4);
+end;
+
+procedure TTestTextLayout.TestWinFontFaceGlyphIDsAndOutlines;
+var
+  Bmp: TBitmap32;
+  FontFace: IFontFace32;
+  GlyphA, GlyphSpace: Cardinal;
+  CodePoints: TCodepointString;
+  Glyphs: TGlyphString;
+  Metrics: TGlyphMetrics32;
+  FaceMetrics: TFontFaceMetrics32;
+  Path: TFlattenedPath;
+begin
+  Bmp := TBitmap32.Create;
+  try
+    Bmp.Font.Name := 'Arial';
+    Bmp.Font.Height := -32;
+
+    FontFace := TFontFace32.Create(Bmp.Font.Handle);
+
+    GlyphA := FontFace.GetGlyphID(Ord('A'));
+    GlyphSpace := FontFace.GetGlyphID(32);
+
+    // TrueType Arial maps 'A' -> glyph 36 and ' ' -> glyph 3 (distinct from ASCII 65 and 32)
+    CheckTrue(GlyphA > 0, 'Arial must have a valid glyph ID for A');
+    CheckTrue(GlyphSpace > 0, 'Arial must have a valid glyph ID for space');
+    CheckNotEquals(Cardinal(Ord('A')), GlyphA, 'Glyph ID for A should differ from ASCII codepoint 65');
+    CheckNotEquals(Cardinal(32), GlyphSpace, 'Glyph ID for space should differ from ASCII codepoint 32');
+
+    // Batch lookup matches single lookup
+    SetLength(CodePoints, 2);
+    CodePoints[0] := Ord('A');
+    CodePoints[1] := 32;
+    CheckTrue(FontFace.GetGlyphIDs(CodePoints, Glyphs));
+    CheckEquals(2, Length(Glyphs));
+    CheckEquals(GlyphA, Glyphs[0]);
+    CheckEquals(GlyphSpace, Glyphs[1]);
+
+    // Metrics by GlyphID
+    CheckTrue(FontFace.GetGlyphMetrics(GlyphSpace, Metrics));
+    CheckTrue(Metrics.Valid);
+    CheckTrue(Metrics.AdvanceX > 0, 'Space glyph must have positive advance');
+
+    // Outline by GlyphID (via GGO_GLYPH_INDEX)
+    Path := TFlattenedPath.Create;
+    try
+      CheckTrue(FontFace.GetGlyphOutline(GlyphA, Metrics, Path, 0, 0));
+      CheckTrue(Length(Path.Path) >= 2, 'Letter A outline should have outer + inner hole contours');
+    finally
+      Path.Free;
+    end;
+
+    // Font face metrics (verifies EMSpaceWidth lookup uses GlyphID)
+    CheckTrue(FontFace.GetFontFaceMetrics(DefaultTextLayout, FaceMetrics));
+    CheckTrue(FaceMetrics.Valid);
+    CheckTrue(FaceMetrics.EMSpaceWidth > 0);
+  finally
+    Bmp.Free;
+  end;
 end;
 
 initialization

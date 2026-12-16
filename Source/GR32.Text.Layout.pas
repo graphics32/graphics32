@@ -93,6 +93,7 @@ type
     Char: Char;
 {$endif DEBUG_TEXT_CHAR}
     CodePoint: Cardinal;
+    GlyphID: Cardinal;
     UnicodeCategory: TUnicodeCategory;
     BreakCategory: TTextBreakCategory;
     Metrics: TGlyphMetrics32;
@@ -516,8 +517,11 @@ var
   i: integer;
 begin
   for i := 0 to High(AText) do
-    if (not AFontFace.GetGlyphMetrics(AText[i].CodePoint, AText[i].Metrics)) then
+  begin
+    AText[i].GlyphID := AFontFace.GetGlyphID(AText[i].CodePoint);
+    if (not AFontFace.GetGlyphMetrics(AText[i].GlyphID, AText[i].Metrics)) then
       AText[i].Metrics := Default(TGlyphMetrics32);
+  end;
 end;
 
 
@@ -1099,7 +1103,7 @@ begin
         ** Output character glyph
         *)
         if (not Skip) then
-          AFontFace.GetGlyphOutline(TextCharacterString[i].CodePoint, GlyphMetrics, TextPath, X, Y);
+          AFontFace.GetGlyphOutline(TextCharacterString[i].GlyphID, GlyphMetrics, TextPath, X, Y);
 
         // Advance horizontally to next char
         X := X + AdvanceX;
