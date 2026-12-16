@@ -276,6 +276,25 @@ type
 
 
 //------------------------------------------------------------------------------
+//
+//      TUniscribeTextShaper32
+//
+//------------------------------------------------------------------------------
+// Implements ITextShaper32 for Windows using Uniscribe (usp10.dll) OpenType
+// shaping (ScriptItemizeOpenType / ScriptShapeOpenType / ScriptPlaceOpenType)
+// with automatic fallback to legacy ScriptShape / ScriptPlace and GDI
+// GetKerningPairs for fonts without a GPOS table.
+//------------------------------------------------------------------------------
+type
+  TUniscribeTextShaper32 = class(TInterfacedObject, ITextShaper32)
+  public
+    function ShapeText(const AFontFace: IFontFace32; const AText: UnicodeString;
+      AStartIndex, ALength: Integer; const ATextLayout: TTextLayout;
+      out ARun: TShapedGlyphRun32): boolean;
+  end;
+
+
+//------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 
@@ -1695,6 +1714,467 @@ begin
   AFontFaceMetrics.StrikeoutPosition := FFontData.OutlineTextMetric.otmsStrikeoutPosition * FFontData.Scale;
   AFontFaceMetrics.StrikeoutThickness := FFontData.OutlineTextMetric.otmsStrikeoutSize * FFontData.Scale;
 
+  Result := True;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TUniscribeTextShaper32
+//
+//------------------------------------------------------------------------------
+
+function TUniscribeTextShaper32.ShapeText(const AFontFace: IFontFace32;
+  const AText: UnicodeString; AStartIndex, ALength: Integer;
+  const ATextLayout: TTextLayout; out ARun: TShapedGlyphRun32): boolean;
+var
+  GDIAccess: IGDIFontFaceAccess;
+  NominalShaper: ITextShaper32;
+  FontDC: HDC;
+  Scale: Single;
+  ScriptCache: PScriptCache;
+  HasGPOS: Boolean;
+  PText: PWideChar;
+  Features: TArray<TOpenTypeFeatureRecord>;
+  EffectiveKerning: Boolean;
+  i, j: Integer;
+  Found: Boolean;
+  Control: TScriptControl;
+  State: TScriptState;
+  MaxItems, ItemCount: Integer;
+  Items: TArray<TScriptItem>;
+  ScriptTags: TArray<Cardinal>;
+  HasOpenType: Boolean;
+  hr: HRESULT;
+  ItemIdx: Integer;
+  RunStart, RunLen: Integer;
+  RunChars: PWideChar;
+  ItemAnalysis: TScriptAnalysis;
+  LogAttr: TArray<TScriptLogAttr>;
+  LogClust: TArray<Word>;
+  CharProps: TArray<TScriptCharProp>;
+  Glyphs: TArray<Word>;
+  GlyphProps: TArray<TScriptGlyphProp>;
+  VisAttr: TArray<TScriptVisAttr>;
+  Advances: TArray<Integer>;
+  Offsets: TArray<TGOffset>;
+  RunABC: TABC;
+  MaxGlyphs, GlyphCount: Integer;
+  RangeChars: Integer;
+  RangeProps: TTextRangeProperties;
+  RangePropPtr: PTextRangeProperties;
+  UsedOpenType: Boolean;
+  OutGlyphs: TShapedGlyphs32;
+  OutGlyphCount: Integer;
+  OutClusters: TTextClusters32;
+  OutClusterCount: Integer;
+  IsRTL: Boolean;
+  c, cEnd, g: Integer;
+  GlyphStart, GlyphEnd, PrevGlyphEnd: Integer;
+  WCh: Word;
+  IsSpace, UnsafeToBreak: Boolean;
+  BreakCat: TTextBreakCategory;
+  ClusterFirstGlyph: Integer;
+  ClusterAdvanceX: Single;
+  FirstCode, SecondCode: Cardinal;
+  Kern: Single;
+
+  procedure EnsureGlyphCapacity(ANeeded: Integer);
+  var
+    NewCap: Integer;
+  begin
+    if (ANeeded > Length(OutGlyphs)) then
+    begin
+      NewCap := Length(OutGlyphs) * 2;
+      if (NewCap < ANeeded) then
+        NewCap := ANeeded;
+      SetLength(OutGlyphs, NewCap);
+    end;
+  end;
+
+  procedure EnsureClusterCapacity(ANeeded: Integer);
+  var
+    NewCap: Integer;
+  begin
+    if (ANeeded > Length(OutClusters)) then
+    begin
+      NewCap := Length(OutClusters) * 2;
+      if (NewCap < ANeeded) then
+        NewCap := ANeeded;
+      SetLength(OutClusters, NewCap);
+    end;
+  end;
+
+  procedure EmitCluster(ACharStart, ACharEnd, AGlyphStart, AGlyphEnd: Integer);
+  var
+    k: Integer;
+    Flags: TShapedGlyphFlags;
+  begin
+    if (AGlyphStart < 0) then
+      AGlyphStart := 0;
+    if (AGlyphEnd > GlyphCount) then
+      AGlyphEnd := GlyphCount;
+    if (AGlyphEnd < AGlyphStart) then
+      AGlyphEnd := AGlyphStart;
+
+    WCh := Ord(RunChars[ACharStart]);
+    case WCh of
+      $00A0, // No-break space
+      $2007, // Figure space
+      $202F, // Narrow no-break space
+      $2060, // Word joiner
+      $FEFF: // Zero width no-break space
+        begin
+          IsSpace := False;
+          BreakCat := TextBreakNoBreak;
+        end;
+    else
+      IsSpace := ((LogAttr[ACharStart] and SCRIPT_LOGATTR_WHITESPACE) <> 0);
+      if (IsSpace) or ((LogAttr[ACharStart] and SCRIPT_LOGATTR_SOFTBREAK) <> 0) then
+        BreakCat := TextBreakBreakable
+      else
+        BreakCat := TextBreakNoBreak;
+    end;
+
+    UnsafeToBreak := ((CharProps[ACharStart] and SCRIPT_CHARPROP_CAN_GLYPH_ALONE) = 0);
+
+    ClusterFirstGlyph := OutGlyphCount;
+    ClusterAdvanceX := 0.0;
+    EnsureGlyphCapacity(OutGlyphCount + (AGlyphEnd - AGlyphStart));
+
+    for k := AGlyphStart to AGlyphEnd - 1 do
+    begin
+      Flags := [];
+      if (k = AGlyphStart) then
+        Include(Flags, sgfClusterStart);
+      if (UnsafeToBreak) then
+        Include(Flags, sgfUnsafeToBreak);
+      if (IsSpace) then
+        Include(Flags, sgfWhitespace);
+      if ((GlyphProps[k].sva and SCRIPT_VISATTR_ZERO_WIDTH) <> 0) then
+        Include(Flags, sgfZeroWidth);
+
+      OutGlyphs[OutGlyphCount].GlyphID := Glyphs[k];
+      OutGlyphs[OutGlyphCount].Cluster := RunStart + ACharStart;
+      OutGlyphs[OutGlyphCount].AdvanceX := Advances[k] * Scale;
+      OutGlyphs[OutGlyphCount].AdvanceY := 0.0;
+      OutGlyphs[OutGlyphCount].AdvanceOffset := Offsets[k].du * Scale;
+      OutGlyphs[OutGlyphCount].AscenderOffset := Offsets[k].dv * Scale;
+      OutGlyphs[OutGlyphCount].Flags := Flags;
+
+      ClusterAdvanceX := ClusterAdvanceX + OutGlyphs[OutGlyphCount].AdvanceX;
+      Inc(OutGlyphCount);
+    end;
+
+    EnsureClusterCapacity(OutClusterCount + 1);
+    OutClusters[OutClusterCount].TextIndex := RunStart + ACharStart;
+    OutClusters[OutClusterCount].TextLength := ACharEnd - ACharStart;
+    OutClusters[OutClusterCount].GlyphIndex := ClusterFirstGlyph;
+    OutClusters[OutClusterCount].GlyphCount := AGlyphEnd - AGlyphStart;
+    OutClusters[OutClusterCount].BreakCategory := BreakCat;
+    OutClusters[OutClusterCount].IsWhitespace := IsSpace;
+    OutClusters[OutClusterCount].UnsafeToBreak := UnsafeToBreak;
+    OutClusters[OutClusterCount].AdvanceX := ClusterAdvanceX;
+    Inc(OutClusterCount);
+  end;
+
+begin
+  ARun := Default(TShapedGlyphRun32);
+  ARun.FontFace := AFontFace;
+  ARun.IsRightToLeft := False;
+
+  if (AFontFace = nil) or (ALength <= 0) or (AStartIndex < 1) or (AStartIndex > Length(AText)) then
+    Exit(True);
+
+  if (AStartIndex + ALength - 1 > Length(AText)) then
+    ALength := Length(AText) - AStartIndex + 1;
+
+  if (not EnsureUniscribeLoaded) or (not Supports(AFontFace, IGDIFontFaceAccess, GDIAccess)) then
+  begin
+    NominalShaper := TNominalTextShaper32.Create;
+    Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
+    Exit;
+  end;
+
+  // Build effective OpenType feature list starting with deterministic 'kern'
+  // (Uniscribe enables 'kern' by default unless explicitly set to 0).
+  SetLength(Features, 1);
+  Features[0].tagFeature := OT_TAG_KERN.AsCardinal;
+  Features[0].lParameter := Ord(ATextLayout.Kerning);
+  EffectiveKerning := ATextLayout.Kerning;
+
+  for i := 0 to High(ATextLayout.Features) do
+  begin
+    Found := False;
+    // TODO : Keep ordered so we can binary search instead - or use TPascalTypeFeatures
+    for j := 0 to High(Features) do
+    begin
+      if (Features[j].tagFeature = ATextLayout.Features[i].Tag.AsCardinal) then
+      begin
+        Features[j].lParameter := LongInt(ATextLayout.Features[i].Value);
+        Found := True;
+        Break;
+      end;
+    end;
+    if (not Found) then
+    begin
+      j := Length(Features);
+      SetLength(Features, j + 1);
+      Features[j].tagFeature := ATextLayout.Features[i].Tag.AsCardinal;
+      Features[j].lParameter := LongInt(ATextLayout.Features[i].Value);
+    end;
+    if (ATextLayout.Features[i].Tag = OT_TAG_KERN) then
+      EffectiveKerning := (ATextLayout.Features[i].Value <> 0);
+  end;
+
+  PText := @AText[AStartIndex];
+  Control := 0;
+  State := 0;
+  MaxItems := Max(16, ALength + 2);
+  ItemCount := 0;
+  HasOpenType := Assigned(GScriptItemizeOpenType) and Assigned(GScriptShapeOpenType) and Assigned(GScriptPlaceOpenType);
+
+  if (HasOpenType) then
+  begin
+    repeat
+      SetLength(Items, MaxItems);
+      SetLength(ScriptTags, MaxItems);
+      hr := GScriptItemizeOpenType(PText, ALength, MaxItems - 1, @Control, @State, @Items[0], @ScriptTags[0], @ItemCount);
+      if (hr = E_OUTOFMEMORY) then
+        MaxItems := MaxItems * 2;
+    until (hr <> E_OUTOFMEMORY);
+
+    if (Failed(hr)) then
+      HasOpenType := False;
+  end;
+
+  if (not HasOpenType) then
+  begin
+    if (not Assigned(GScriptItemize)) then
+    begin
+      NominalShaper := TNominalTextShaper32.Create;
+      Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
+      Exit;
+    end;
+
+    repeat
+      SetLength(Items, MaxItems);
+      hr := GScriptItemize(PText, ALength, MaxItems - 1, @Control, @State, @Items[0], @ItemCount);
+      if (hr = E_OUTOFMEMORY) then
+        MaxItems := MaxItems * 2;
+    until (hr <> E_OUTOFMEMORY);
+
+    if (Failed(hr)) then
+    begin
+      NominalShaper := TNominalTextShaper32.Create;
+      Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
+      Exit;
+    end;
+
+    SetLength(ScriptTags, ItemCount);
+    if (ItemCount > 0) then
+      FillChar(ScriptTags[0], ItemCount * SizeOf(Cardinal), 0);
+  end;
+
+  FontDC := GDIAccess.GetFontDC;
+  Scale := GDIAccess.GetFontScale;
+  ScriptCache := GDIAccess.GetScriptCache;
+  HasGPOS := GDIAccess.HasGPOSTable;
+
+  SetLength(OutGlyphs, ALength);
+  SetLength(OutClusters, ALength);
+  OutGlyphCount := 0;
+  OutClusterCount := 0;
+
+  AFontFace.BeginSession;
+  try
+    for ItemIdx := 0 to ItemCount - 1 do
+    begin
+      RunStart := Items[ItemIdx].iCharPos;
+      RunLen := Items[ItemIdx + 1].iCharPos - RunStart;
+      if (RunLen <= 0) then
+        Continue;
+
+      RunChars := PText + RunStart;
+      ItemAnalysis := Items[ItemIdx].a;
+
+      SetLength(LogAttr, RunLen);
+      FillChar(LogAttr[0], RunLen * SizeOf(TScriptLogAttr), 0);
+      GScriptBreak(RunChars, RunLen, @ItemAnalysis, @LogAttr[0]);
+
+      SetLength(LogClust, RunLen);
+      SetLength(CharProps, RunLen);
+      MaxGlyphs := Max(32, (RunLen * 3) div 2 + 16);
+      GlyphCount := 0;
+      UsedOpenType := False;
+      hr := E_FAIL;
+
+      if (HasOpenType) then
+      begin
+        RangeChars := RunLen;
+        RangeProps.potfRecords := @Features[0];
+        RangeProps.cotfRecords := Length(Features);
+        RangePropPtr := @RangeProps;
+
+        repeat
+          SetLength(Glyphs, MaxGlyphs);
+          SetLength(GlyphProps, MaxGlyphs);
+          hr := GScriptShapeOpenType(
+            FontDC, ScriptCache, @ItemAnalysis,
+            ScriptTags[ItemIdx], 0,
+            @RangeChars, @RangePropPtr, 1,
+            RunChars, RunLen, MaxGlyphs,
+            @LogClust[0], @CharProps[0],
+            @Glyphs[0], @GlyphProps[0], @GlyphCount);
+          if (hr = E_OUTOFMEMORY) then
+            MaxGlyphs := MaxGlyphs * 2;
+        until (hr <> E_OUTOFMEMORY);
+
+        if (Succeeded(hr)) and (GlyphCount > 0) then
+        begin
+          SetLength(Advances, GlyphCount);
+          SetLength(Offsets, GlyphCount);
+          hr := GScriptPlaceOpenType(
+            FontDC, ScriptCache, @ItemAnalysis,
+            ScriptTags[ItemIdx], 0,
+            @RangeChars, @RangePropPtr, 1,
+            RunChars, @LogClust[0], @CharProps[0], RunLen,
+            @Glyphs[0], @GlyphProps[0], GlyphCount,
+            @Advances[0], @Offsets[0], @RunABC);
+          UsedOpenType := Succeeded(hr);
+        end else
+        if (Succeeded(hr)) then
+          UsedOpenType := True;
+      end;
+
+      if (not UsedOpenType) then
+      begin
+        if (not Assigned(GScriptShape)) or (not Assigned(GScriptPlace)) then
+        begin
+          NominalShaper := TNominalTextShaper32.Create;
+          Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
+          Exit;
+        end;
+
+        // If the font does not support the itemized script, fall back to SCRIPT_UNDEFINED
+        if (hr = USP_E_SCRIPT_NOT_IN_FONT) then
+          ItemAnalysis.Flags := ItemAnalysis.Flags and (not SCRIPT_ANALYSIS_SCRIPT_MASK);
+
+        repeat
+          SetLength(Glyphs, MaxGlyphs);
+          SetLength(VisAttr, MaxGlyphs);
+          hr := GScriptShape(FontDC, ScriptCache, RunChars, RunLen, MaxGlyphs,
+            @ItemAnalysis, @Glyphs[0], @LogClust[0], @VisAttr[0], @GlyphCount);
+          if (hr = USP_E_SCRIPT_NOT_IN_FONT) and ((ItemAnalysis.Flags and SCRIPT_ANALYSIS_SCRIPT_MASK) <> SCRIPT_UNDEFINED) then
+          begin
+            ItemAnalysis.Flags := ItemAnalysis.Flags and (not SCRIPT_ANALYSIS_SCRIPT_MASK);
+            hr := E_OUTOFMEMORY; // Retry once with SCRIPT_UNDEFINED
+          end else
+          if (hr = E_OUTOFMEMORY) then
+            MaxGlyphs := MaxGlyphs * 2;
+        until (hr <> E_OUTOFMEMORY);
+
+        if (Failed(hr)) then
+        begin
+          NominalShaper := TNominalTextShaper32.Create;
+          Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
+          Exit;
+        end;
+
+        if (GlyphCount > 0) then
+        begin
+          SetLength(Advances, GlyphCount);
+          SetLength(Offsets, GlyphCount);
+          hr := GScriptPlace(FontDC, ScriptCache, @Glyphs[0], GlyphCount, @VisAttr[0],
+            @ItemAnalysis, @Advances[0], @Offsets[0], @RunABC);
+          if (Failed(hr)) then
+          begin
+            NominalShaper := TNominalTextShaper32.Create;
+            Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
+            Exit;
+          end;
+
+          SetLength(GlyphProps, GlyphCount);
+          for g := 0 to GlyphCount - 1 do
+          begin
+            GlyphProps[g].sva := VisAttr[g];
+            GlyphProps[g].reserved := 0;
+          end;
+        end;
+
+        for c := 0 to RunLen - 1 do
+          CharProps[c] := SCRIPT_CHARPROP_CAN_GLYPH_ALONE;
+      end;
+
+      IsRTL := ((ItemAnalysis.Flags and SCRIPT_ANALYSIS_RTL) <> 0);
+
+      if (not IsRTL) then
+      begin
+        c := 0;
+        while (c < RunLen) do
+        begin
+          GlyphStart := LogClust[c];
+          cEnd := c + 1;
+          while (cEnd < RunLen) and (LogClust[cEnd] = GlyphStart) do
+            Inc(cEnd);
+
+          if (cEnd < RunLen) then
+            GlyphEnd := LogClust[cEnd]
+          else
+            GlyphEnd := GlyphCount;
+
+          EmitCluster(c, cEnd, GlyphStart, GlyphEnd);
+          c := cEnd;
+        end;
+      end else
+      begin
+        // Defensive handling for RTL script items (visual glyph order runs right-to-left)
+        c := 0;
+        PrevGlyphEnd := GlyphCount;
+        while (c < RunLen) do
+        begin
+          GlyphStart := LogClust[c];
+          cEnd := c + 1;
+          while (cEnd < RunLen) and (LogClust[cEnd] = GlyphStart) do
+            Inc(cEnd);
+
+          GlyphEnd := PrevGlyphEnd;
+          EmitCluster(c, cEnd, GlyphStart, GlyphEnd);
+          PrevGlyphEnd := GlyphStart;
+          c := cEnd;
+        end;
+      end;
+    end;
+
+    // Legacy TrueType 'kern' table fallback when the font lacks an OpenType GPOS table
+    // and kerning is effectively enabled.
+    if (not HasGPOS) and EffectiveKerning and (OutClusterCount >= 2) then
+    begin
+      for i := 0 to OutClusterCount - 2 do
+      begin
+        if (OutClusters[i].TextLength = 1) and (OutClusters[i + 1].TextLength = 1) and
+           (OutClusters[i].GlyphCount >= 1) then
+        begin
+          FirstCode := Ord(AText[AStartIndex + OutClusters[i].TextIndex]);
+          SecondCode := Ord(AText[AStartIndex + OutClusters[i + 1].TextIndex]);
+          Kern := AFontFace.GetKerning(FirstCode, SecondCode);
+          if (Kern <> 0.0) then
+          begin
+            g := OutClusters[i].GlyphIndex + OutClusters[i].GlyphCount - 1;
+            OutGlyphs[g].AdvanceX := OutGlyphs[g].AdvanceX + Kern;
+            OutClusters[i].AdvanceX := OutClusters[i].AdvanceX + Kern;
+          end;
+        end;
+      end;
+    end;
+  finally
+    AFontFace.EndSession;
+  end;
+
+  SetLength(OutGlyphs, OutGlyphCount);
+  SetLength(OutClusters, OutClusterCount);
+  ARun.Glyphs := OutGlyphs;
+  ARun.Clusters := OutClusters;
   Result := True;
 end;
 

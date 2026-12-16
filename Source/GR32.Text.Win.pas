@@ -87,6 +87,8 @@ type
 //------------------------------------------------------------------------------
 type
   TextToolsWin = record
+    class function CreateShaper: ITextShaper32; static;
+
     class procedure TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; AFlags: Cardinal = 0); overload; static;
     class procedure TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; const ALayout: TTextLayout); overload; static;
 
@@ -130,18 +132,25 @@ uses
 //      TextToolsWin
 //
 //------------------------------------------------------------------------------
+class function TextToolsWin.CreateShaper: ITextShaper32;
+begin
+  Result := TUniscribeTextShaper32.Create;
+end;
+
 class procedure TextToolsWin.TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; const ALayout: TTextLayout);
 var
   R: TFloatRect;
   FontFace: IFontFace32;
+  Shaper: ITextShaper32;
 begin
   FontFace := TFontFace32.Create(AFont);
+  Shaper := CreateShaper;
 
   FontFace.BeginSession;
 
   R := ARect;
 
-  LayoutEngine.TextToPath(FontFace, APath, R, AText, ALayout);
+  LayoutEngine.TextToPath(FontFace, Shaper, APath, R, AText, ALayout);
 
   FontFace.EndSession;
 end;
@@ -243,12 +252,14 @@ end;
 class function TextToolsWin.MeasureText(AFont: HFont; const ARect: TFloatRect; const AText: string; const ALayout: TTextLayout): TFloatRect;
 var
   FontFace: IFontFace32;
+  Shaper: ITextShaper32;
 begin
   Result := ARect;
 
   FontFace := TFontFace32.Create(AFont);
+  Shaper := CreateShaper;
 
-  LayoutEngine.TextToPath(FontFace, nil, Result, AText, ALayout);
+  LayoutEngine.TextToPath(FontFace, Shaper, nil, Result, AText, ALayout);
 end;
 
 class function TextToolsWin.MeasureText(AFont: HFont; const ARect: TFloatRect; const AText: string; AFlags: Cardinal): TFloatRect;
