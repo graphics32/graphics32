@@ -244,41 +244,51 @@ class function LayoutEngine.TextToParagraphs(const AText: string; var AParagraph
     Count: integer;
     CodePoint: TCodePoint;
     PrevCodePoint: TCodePoint;
+    RawCodePoint: TCodePoint;
   begin
     Count := 0;
     TextIndex := 1;
-    CodePoint := 0;
+    PrevCodePoint := 0;
 
 
     while (TextIndex <= Length(AText)) do
     begin
 
-      // PrevCodePoint is used to handle mixed CR, LF, and CR/LF
-      PrevCodePoint := CodePoint;
-
       // UTF16 to UCS4 conversion
-      CodePoint := Graphics32Unicode.UTF16ToUTF32(AText, TextIndex);
+      RawCodePoint := Graphics32Unicode.UTF16ToUTF32(AText, TextIndex);
+      CodePoint := RawCodePoint;
       Result[Count].UnicodeCategory := DoGetUnicodeCategory(CodePoint);
 
 {$ifdef DEBUG_TEXT_CHAR}
       Result[Count].Char := Char(CodePoint);
 {$endif DEBUG_TEXT_CHAR}
 
-      case CodePoint of
+      case RawCodePoint of
 
         $000A: // End of Line
           if (PrevCodePoint <> $000D) then
-            CodePoint := 32
-          else
+          begin
+            PrevCodePoint := RawCodePoint;
+            CodePoint := 32;
+          end else
+          begin
+            PrevCodePoint := 0;
             continue;
+          end;
 
         $000D: // Carriage Return
           if (PrevCodePoint <> $000A) then
-            CodePoint := 32
-          else
+          begin
+            PrevCodePoint := RawCodePoint;
+            CodePoint := 32;
+          end else
+          begin
+            PrevCodePoint := 0;
             continue;
+          end;
 
       else
+        PrevCodePoint := RawCodePoint;
 
         case Result[Count].UnicodeCategory of
 
