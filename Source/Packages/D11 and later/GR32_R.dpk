@@ -69,6 +69,7 @@ contains
   GR32.Text.Types in '..\..\GR32.Text.Types.pas',
   GR32.Text.Win in '..\..\GR32.Text.Win.pas',
   GR32.Text.Win.GDI in '..\..\GR32.Text.Win.GDI.pas',
+  GR32.Text.Win.DirectWrite in '..\..\GR32.Text.Win.DirectWrite.pas',
   GR32.Text.Cache in '..\..\GR32.Text.Cache.pas',
   GR32.Text.FontFace in '..\..\GR32.Text.FontFace.pas',
   GR32.Text.Layout in '..\..\GR32.Text.Layout.pas',
