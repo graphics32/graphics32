@@ -255,7 +255,7 @@ procedure TGDIBackend.InitializeSurface(NewWidth, NewHeight: Integer; ClearBuffe
 begin
   FBitmapInfo.bmiHeader.biWidth := NewWidth;
   FBitmapInfo.bmiHeader.biHeight := -NewHeight; // Bottom-up DIB
-  FBitmapInfo.bmiHeader.biSizeImage := NewWidth * NewHeight * SizeOf(SizeOf(TRGBQuad));
+  FBitmapInfo.bmiHeader.biSizeImage := NewWidth * NewHeight * SizeOf(TRGBQuad);
 
   PrepareFileMapping(NewWidth, NewHeight);
 
