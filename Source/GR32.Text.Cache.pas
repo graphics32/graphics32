@@ -371,7 +371,7 @@ end;
 
 function TDoubleLinked<T>.IsEmpty: boolean;
 begin
-  Result := (Prev = Next);
+  Result := (Next = @Self);
 end;
 
 function TDoubleLinked<T>.IsHead: boolean;
@@ -462,8 +462,11 @@ destructor TGlyphCacheData.Destroy;
 begin
   FLRUlink.Unlink;
 
-  FFontCacheItem.UnreserveCacheSpace(FSizeInBytes);
-  FFontCacheItem.FGlyphCache.ExtractPair(Glyph);
+  if (FFontCacheItem <> nil) then
+  begin
+    FFontCacheItem.UnreserveCacheSpace(FSizeInBytes);
+    FFontCacheItem.FGlyphCache.ExtractPair(Glyph);
+  end;
 
   inherited;
 end;
@@ -505,7 +508,7 @@ var
   pDest, pSource: PFloatPoint;
   Path: TArrayOfArrayOfFloatPoint;
 begin
-  if (FSizeInBytes > 0) then
+  if (FFontCacheItem <> nil) and (FSizeInBytes > 0) then
     FFontCacheItem.UnreserveCacheSpace(FSizeInBytes);
 
   Path := APath.Path; // Avoid going through the getter repeatedly
@@ -514,7 +517,8 @@ begin
   for i := AFirst to High(Path) do
     Inc(FSizeInBytes, Length(Path[i]) * SizeOf(TFloatPoint) + SizeOf(Boolean));
 
-  FFontCacheItem.ReserveCacheSpace(FSizeInBytes);
+  if (FFontCacheItem <> nil) then
+    FFontCacheItem.ReserveCacheSpace(FSizeInBytes);
 
   SetLength(FPath, Length(Path) - AFirst);
   SetLength(FPathClosed, Length(FPath));
@@ -570,7 +574,23 @@ begin
 end;
 
 destructor TGlyphCacheFontItem.Destroy;
+var
+  Item: IGlyphCacheData;
+  Data: TGlyphCacheData;
 begin
+  // Detach all cached entries before clearing so any externally held
+  // IGlyphCacheData references do not access a destroyed TGlyphCacheFontItem.
+  for Item in FGlyphCache.Values do
+  begin
+    Data := TGlyphCacheData(Item.Instance);
+    Data.FLRUlink.Unlink;
+    if (Data.FFontCacheItem <> nil) then
+    begin
+      UnreserveCacheSpace(Data.FSizeInBytes);
+      Data.FFontCacheItem := nil;
+    end;
+  end;
+
   FGlyphCache.Clear;
   FGlyphCache.Free;
 
@@ -686,9 +706,9 @@ begin
 
   // Move item to start of LRU list unless it's already there
   // Make item the MRU
-  if (not GlyphInfo.LRUlink.IsMRU) then
+  if (not GlyphInfo.FLRUlink.IsMRU) then
   begin
-    GlyphInfo.LRUlink.Unlink;
+    GlyphInfo.FLRUlink.Unlink;
     FLRUList.Add(GlyphInfo.FLRUlink);
   end;
 end;
