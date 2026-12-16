@@ -1896,11 +1896,21 @@ begin
     Exit;
   end;
 
-  // Build effective OpenType feature list starting with deterministic 'kern'
-  // (Uniscribe enables 'kern' by default unless explicitly set to 0).
-  SetLength(Features, 1);
+  // Build effective OpenType feature list starting with deterministic defaults
+  // matching DirectWrite / OpenType spec:
+  // - 'kern' explicitly set from ATextLayout.Kerning (Uniscribe enables it by default)
+  // - 'liga', 'clig', 'calt' enabled by default (Uniscribe does not enable 'liga'
+  //   automatically for Latin, unlike DirectWrite)
+  // Any matching tag in ATextLayout.Features overrides these defaults.
+  SetLength(Features, 4);
   Features[0].tagFeature := OT_TAG_KERN.AsCardinal;
   Features[0].lParameter := Ord(ATextLayout.Kerning);
+  Features[1].tagFeature := OT_TAG_LIGA.AsCardinal;
+  Features[1].lParameter := 1;
+  Features[2].tagFeature := OT_TAG_CLIG.AsCardinal;
+  Features[2].lParameter := 1;
+  Features[3].tagFeature := OT_TAG_CALT.AsCardinal;
+  Features[3].lParameter := 1;
   EffectiveKerning := ATextLayout.Kerning;
 
   for i := 0 to High(ATextLayout.Features) do
