@@ -40,17 +40,17 @@ uses
   Windows, Types, Math, D2D1, GR32, GR32_Paths;
 
 procedure TextToPath(Font: HFONT; const FontHeight: Integer; Path: TCustomPath;
-  const ARect: TFloatRect; const Text: string; Flags: Cardinal = 0);
+  const ARect: TFloatRect; const Text: string; Flags: Cardinal = 0); deprecated 'Use TCanvas32.RenderText / GR32.Text.Win.DirectWrite instead';
 function TextToPolyPolygon(Font: HFONT; const FontHeight: Integer;
   const ARect: TFloatRect; const Text: string;
-  Flags: Cardinal = 0): TArrayOfArrayOfFloatPoint;
+  Flags: Cardinal = 0): TArrayOfArrayOfFloatPoint; deprecated 'Use TCanvas32.RenderText / GR32.Text.Win.DirectWrite instead';
 
 function MeasureTextDC(DC: HDC; const FontHeight: Integer;
   const ARect: TFloatRect; const Text: string;
-  Flags: Cardinal = 0): TFloatRect; overload;
+  Flags: Cardinal = 0): TFloatRect; overload; deprecated 'Use TCanvas32.MeasureText / GR32.Text.Win.DirectWrite instead';
 function MeasureText(Font: HFONT; const FontHeight: Integer;
   const ARect: TFloatRect; const Text: string;
-  Flags: Cardinal = 0): TFloatRect;
+  Flags: Cardinal = 0): TFloatRect; deprecated 'Use TCanvas32.MeasureText / GR32.Text.Win.DirectWrite instead';
 
 type
   TTextGeometrySink = class(TInterfacedObject, ID2D1SimplifiedGeometrySink, ID2D1GeometrySink)
