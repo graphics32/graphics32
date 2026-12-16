@@ -70,6 +70,10 @@ type
     procedure TestOpenTypeFeatureHelpers;
     procedure TestNominalShaperClustersAndKerning;
     procedure TestWinFontFaceGlyphIDsAndOutlines;
+    procedure TestSplitParagraphs;
+    procedure TestShapedLigatureCluster;
+    procedure TestShapedCombiningMarkOffsetsAndJustification;
+    procedure TestUnsafeToBreakReshaping;
   end;
 
 implementation
@@ -80,7 +84,16 @@ type
   // - Space (32): AdvanceX = 5, OffsetX = 0, Width = 0 (RSB = 5)
   // - Kerning pair ('A', 'V'): -2.0
   // - Ascent = 10, Descent = -4 (Height = 14), LineGap = 2, EMSpaceWidth = 10
+  TEmittedGlyph = record
+    GlyphID: Cardinal;
+    X: Single;
+    Y: Single;
+  end;
+
   TMockFontFace = class(TInterfacedObject, IFontFace32)
+  public
+    Emitted: TArray<TEmittedGlyph>;
+    EmittedCount: Integer;
   private
     procedure BeginSession;
     procedure EndSession;
@@ -91,6 +104,17 @@ type
     function GetGlyphOutline(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32;
       APath: TCustomPath; OffsetX: Single = 0; OffsetY: Single = 0): Boolean;
     function GetKerning(AFirstGlyph, ASecondGlyph: Cardinal): Single;
+  end;
+
+  // Synthetic shaper for testing N-to-1 ligatures, 1-to-N combining marks with
+  // 2D GPOS offsets, and UnsafeToBreak line-boundary re-shaping.
+  TComplexMockShaper = class(TInterfacedObject, ITextShaper32)
+  public
+    ShapeCalls: Integer;
+    MarkUnsafe: Boolean;
+    function ShapeText(const AFontFace: IFontFace32; const AText: UnicodeString;
+      AStartIndex, ALength: Integer; const ATextLayout: TTextLayout;
+      out ARun: TShapedGlyphRun32): Boolean;
   end;
 
 { TMockFontFace }
@@ -170,6 +194,13 @@ begin
   Result := GetGlyphMetrics(AGlyph, AGlyphMetrics);
   if (APath <> nil) and (AGlyph <> (32 + 100)) then
   begin
+    if EmittedCount >= Length(Emitted) then
+      SetLength(Emitted, EmittedCount + 16);
+    Emitted[EmittedCount].GlyphID := AGlyph;
+    Emitted[EmittedCount].X := OffsetX;
+    Emitted[EmittedCount].Y := OffsetY;
+    Inc(EmittedCount);
+
     APath.BeginPath;
     APath.MoveTo(OffsetX + 1.0, OffsetY - 10.0);
     APath.LineTo(OffsetX + 9.0, OffsetY - 10.0);
@@ -185,6 +216,137 @@ begin
     Result := -2.0
   else
     Result := 0.0;
+end;
+
+{ TComplexMockShaper }
+
+function TComplexMockShaper.ShapeText(const AFontFace: IFontFace32;
+  const AText: UnicodeString; AStartIndex, ALength: Integer;
+  const ATextLayout: TTextLayout; out ARun: TShapedGlyphRun32): Boolean;
+const
+  GLYPH_FI_LIGATURE = 500;
+  GLYPH_COMBINING_ACUTE = 600;
+var
+  i, EndIdx: Integer;
+  GCount, CCount: Integer;
+  Ch, NextCh: WideChar;
+begin
+  Inc(ShapeCalls);
+  ARun := Default(TShapedGlyphRun32);
+  ARun.FontFace := AFontFace;
+  ARun.IsRightToLeft := False;
+
+  EndIdx := AStartIndex + ALength - 1;
+  if (EndIdx > Length(AText)) then
+    EndIdx := Length(AText);
+
+  SetLength(ARun.Glyphs, ALength * 2);
+  SetLength(ARun.Clusters, ALength);
+  GCount := 0;
+  CCount := 0;
+  i := AStartIndex;
+
+  while (i <= EndIdx) do
+  begin
+    Ch := AText[i];
+
+    // N-to-1 ligature: 'f' + 'i' -> single glyph 500, AdvanceX = 12
+    if (Ch = 'f') and (i < EndIdx) and (AText[i + 1] = 'i') then
+    begin
+      ARun.Glyphs[GCount].GlyphID := GLYPH_FI_LIGATURE;
+      ARun.Glyphs[GCount].Cluster := i - AStartIndex;
+      ARun.Glyphs[GCount].AdvanceX := 12.0;
+      ARun.Glyphs[GCount].AdvanceY := 0.0;
+      ARun.Glyphs[GCount].AdvanceOffset := 0.0;
+      ARun.Glyphs[GCount].AscenderOffset := 0.0;
+      ARun.Glyphs[GCount].Flags := [sgfClusterStart];
+
+      ARun.Clusters[CCount].TextIndex := i - AStartIndex;
+      ARun.Clusters[CCount].TextLength := 2;
+      ARun.Clusters[CCount].GlyphIndex := GCount;
+      ARun.Clusters[CCount].GlyphCount := 1;
+      ARun.Clusters[CCount].BreakCategory := TextBreakNoBreak;
+      ARun.Clusters[CCount].IsWhitespace := False;
+      ARun.Clusters[CCount].UnsafeToBreak := MarkUnsafe;
+      ARun.Clusters[CCount].AdvanceX := 12.0;
+
+      Inc(GCount);
+      Inc(CCount);
+      Inc(i, 2);
+      continue;
+    end;
+
+    // 1 cluster -> 2 glyphs: base char + combining acute U+0301
+    if (i < EndIdx) and (AText[i + 1] = WideChar($0301)) then
+    begin
+      // Base glyph
+      ARun.Glyphs[GCount].GlyphID := AFontFace.GetGlyphID(Ord(Ch));
+      ARun.Glyphs[GCount].Cluster := i - AStartIndex;
+      ARun.Glyphs[GCount].AdvanceX := 10.0;
+      ARun.Glyphs[GCount].AdvanceY := 0.0;
+      ARun.Glyphs[GCount].AdvanceOffset := 0.0;
+      ARun.Glyphs[GCount].AscenderOffset := 0.0;
+      ARun.Glyphs[GCount].Flags := [sgfClusterStart];
+
+      // Combining mark glyph: 0 advance, shifted (-6, +4 up)
+      ARun.Glyphs[GCount + 1].GlyphID := GLYPH_COMBINING_ACUTE;
+      ARun.Glyphs[GCount + 1].Cluster := i - AStartIndex;
+      ARun.Glyphs[GCount + 1].AdvanceX := 0.0;
+      ARun.Glyphs[GCount + 1].AdvanceY := 0.0;
+      ARun.Glyphs[GCount + 1].AdvanceOffset := -6.0;
+      ARun.Glyphs[GCount + 1].AscenderOffset := 4.0;
+      ARun.Glyphs[GCount + 1].Flags := [];
+
+      ARun.Clusters[CCount].TextIndex := i - AStartIndex;
+      ARun.Clusters[CCount].TextLength := 2;
+      ARun.Clusters[CCount].GlyphIndex := GCount;
+      ARun.Clusters[CCount].GlyphCount := 2;
+      ARun.Clusters[CCount].BreakCategory := TextBreakNoBreak;
+      ARun.Clusters[CCount].IsWhitespace := False;
+      ARun.Clusters[CCount].UnsafeToBreak := MarkUnsafe;
+      ARun.Clusters[CCount].AdvanceX := 10.0;
+
+      Inc(GCount, 2);
+      Inc(CCount);
+      Inc(i, 2);
+      continue;
+    end;
+
+    // Regular single character
+    NextCh := Ch;
+    ARun.Glyphs[GCount].GlyphID := AFontFace.GetGlyphID(Ord(NextCh));
+    ARun.Glyphs[GCount].Cluster := i - AStartIndex;
+    if (NextCh = ' ') then
+      ARun.Glyphs[GCount].AdvanceX := 5.0
+    else
+      ARun.Glyphs[GCount].AdvanceX := 10.0;
+    ARun.Glyphs[GCount].AdvanceY := 0.0;
+    ARun.Glyphs[GCount].AdvanceOffset := 0.0;
+    ARun.Glyphs[GCount].AscenderOffset := 0.0;
+    ARun.Glyphs[GCount].Flags := [sgfClusterStart];
+    if (NextCh = ' ') then
+      Include(ARun.Glyphs[GCount].Flags, sgfWhitespace);
+
+    ARun.Clusters[CCount].TextIndex := i - AStartIndex;
+    ARun.Clusters[CCount].TextLength := 1;
+    ARun.Clusters[CCount].GlyphIndex := GCount;
+    ARun.Clusters[CCount].GlyphCount := 1;
+    if (NextCh = ' ') then
+      ARun.Clusters[CCount].BreakCategory := TextBreakBreakable
+    else
+      ARun.Clusters[CCount].BreakCategory := TextBreakNoBreak;
+    ARun.Clusters[CCount].IsWhitespace := (NextCh = ' ');
+    ARun.Clusters[CCount].UnsafeToBreak := MarkUnsafe and (NextCh <> ' ');
+    ARun.Clusters[CCount].AdvanceX := ARun.Glyphs[GCount].AdvanceX;
+
+    Inc(GCount);
+    Inc(CCount);
+    Inc(i);
+  end;
+
+  SetLength(ARun.Glyphs, GCount);
+  SetLength(ARun.Clusters, CCount);
+  Result := True;
 end;
 
 { TTestTextLayout }
@@ -644,6 +806,145 @@ begin
   finally
     Bmp.Free;
   end;
+end;
+
+procedure TTestTextLayout.TestSplitParagraphs;
+var
+  Layout: TTextLayout;
+  Slices: TParagraphSlices;
+  SurrogateStr: string;
+begin
+  Layout := DefaultTextLayout;
+  Layout.SingleLine := True;
+  Slices := LayoutEngine.SplitParagraphs('A'#13#10'B'#1'C', Layout);
+  CheckEquals(1, Length(Slices));
+  CheckEquals(UnicodeString('A BC'), Slices[0].Text);
+
+  Layout.SingleLine := False;
+  Layout.LineBreakIsParagraph := False;
+  Layout.DoubleLineBreakIsParagraph := True;
+  Layout.RemoveLeadingSpace := True;
+  SurrogateStr := '  A' + Char($D835) + Char($DC00) + #13#10'  B'#10#10'C';
+  Slices := LayoutEngine.SplitParagraphs(SurrogateStr, Layout);
+  CheckEquals(3, Length(Slices));
+  CheckEquals(3, Length(Slices[0].Text), 'Surrogate pair must remain 2 WideChars');
+  CheckFalse(Slices[0].IsParagraph);
+  CheckEquals(UnicodeString('B'), Slices[1].Text);
+  CheckTrue(Slices[1].IsParagraph);
+  CheckEquals(UnicodeString('C'), Slices[2].Text);
+  CheckTrue(Slices[2].IsParagraph);
+end;
+
+procedure TTestTextLayout.TestShapedLigatureCluster;
+var
+  MockFace: TMockFontFace;
+  FontFace: IFontFace32;
+  Shaper: ITextShaper32;
+  Layout: TTextLayout;
+  Path: TFlattenedPath;
+  R: TFloatRect;
+begin
+  MockFace := TMockFontFace.Create;
+  FontFace := MockFace;
+  Shaper := TComplexMockShaper.Create;
+
+  Layout := DefaultTextLayout;
+  Layout.SingleLine := True;
+  Layout.TrimSideBearings := False;
+
+  Path := TFlattenedPath.Create;
+  try
+    R := FloatRect(0, 0, 100, 50);
+    LayoutEngine.TextToPath(FontFace, Shaper, Path, R, 'fiA', Layout);
+
+    // 'fi' collapses to 1 ligature glyph (500, advance 12), 'A' is glyph 165 (advance 10)
+    CheckEquals(2, MockFace.EmittedCount);
+    CheckEquals(Cardinal(500), MockFace.Emitted[0].GlyphID);
+    CheckEquals(0.0, MockFace.Emitted[0].X, 1E-4);
+    CheckEquals(Cardinal(Ord('A') + 100), MockFace.Emitted[1].GlyphID);
+    CheckEquals(12.0, MockFace.Emitted[1].X, 1E-4);
+    CheckEquals(22.0, R.Right, 1E-4);
+  finally
+    Path.Free;
+  end;
+end;
+
+procedure TTestTextLayout.TestShapedCombiningMarkOffsetsAndJustification;
+var
+  MockFace: TMockFontFace;
+  FontFace: IFontFace32;
+  Shaper: ITextShaper32;
+  Layout: TTextLayout;
+  Path: TFlattenedPath;
+  R: TFloatRect;
+begin
+  MockFace := TMockFontFace.Create;
+  FontFace := MockFace;
+  Shaper := TComplexMockShaper.Create;
+
+  Layout := DefaultTextLayout;
+  Layout.SingleLine := False;
+  Layout.WordWrap := False;
+  Layout.TrimSideBearings := False;
+  Layout.AlignmentHorizontal := TextAlignHorJustify;
+  Layout.AlignmentHorizontalLastLine := TextAlignHorLastJustify;
+  Layout.MaxInterCharSpaceFactor := 1.0; // Allow up to 10px extra inter-cluster space
+
+  // Two clusters, no spaces:
+  // Cluster 0: 'e' + U+0301 -> base glyph (AdvanceX 10) + acute glyph (AdvanceX 0, Offset (-6, +4 up))
+  // Cluster 1: 'A'          -> glyph (AdvanceX 10)
+  // Total unadjusted width = 20. Justifying into width 24 adds 4px between Cluster 0 and Cluster 1 ONLY.
+  Path := TFlattenedPath.Create;
+  try
+    R := FloatRect(0, 0, 24, 50);
+    LayoutEngine.TextToPath(FontFace, Shaper, Path, R, 'e' + Char($0301) + 'A', Layout);
+
+    CheckEquals(3, MockFace.EmittedCount);
+
+    // Base 'e' at (0, Baseline=10)
+    CheckEquals(Cardinal(Ord('e') + 100), MockFace.Emitted[0].GlyphID);
+    CheckEquals(0.0, MockFace.Emitted[0].X, 1E-4);
+    CheckEquals(10.0, MockFace.Emitted[0].Y, 1E-4);
+
+    // Combining acute MUST stay attached to 'e': X = 10 + (-6) = 4, Y = 10 - 4 = 6 (positive AscenderOffset moves UP)
+    CheckEquals(Cardinal(600), MockFace.Emitted[1].GlyphID);
+    CheckEquals(4.0, MockFace.Emitted[1].X, 1E-4);
+    CheckEquals(6.0, MockFace.Emitted[1].Y, 1E-4);
+
+    // Next cluster 'A' receives the +4px inter-cluster justification space: X = 10 + 4 = 14
+    CheckEquals(Cardinal(Ord('A') + 100), MockFace.Emitted[2].GlyphID);
+    CheckEquals(14.0, MockFace.Emitted[2].X, 1E-4);
+    CheckEquals(10.0, MockFace.Emitted[2].Y, 1E-4);
+  finally
+    Path.Free;
+  end;
+end;
+
+procedure TTestTextLayout.TestUnsafeToBreakReshaping;
+var
+  MockFace: TMockFontFace;
+  FontFace: IFontFace32;
+  MockShaper: TComplexMockShaper;
+  Shaper: ITextShaper32;
+  Layout: TTextLayout;
+  R: TFloatRect;
+begin
+  MockFace := TMockFontFace.Create;
+  FontFace := MockFace;
+  MockShaper := TComplexMockShaper.Create;
+  MockShaper.MarkUnsafe := True;
+  Shaper := MockShaper;
+
+  Layout := DefaultTextLayout;
+  Layout.SingleLine := False;
+  Layout.WordWrap := True;
+  Layout.TrimSideBearings := False;
+
+  // "AA BB" wraps at width 25 into 2 lines; because clusters are marked UnsafeToBreak,
+  // both wrapped lines should be re-shaped (1 initial paragraph shape + 2 line re-shapes = 3 calls).
+  R := FloatRect(0, 0, 25, 100);
+  LayoutEngine.TextToPath(FontFace, Shaper, nil, R, 'AA BB', Layout);
+  CheckEquals(3, MockShaper.ShapeCalls, 'UnsafeToBreak boundary must trigger line re-shaping');
 end;
 
 initialization
