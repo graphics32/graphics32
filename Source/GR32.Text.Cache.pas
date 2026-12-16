@@ -454,7 +454,8 @@ begin
 
   FLRUlink.Value := Self;
 
-  FFontCacheItem.ReserveCacheSpace(SizeOf(FGlyphMetrics));
+  FSizeInBytes := SizeOf(FGlyphMetrics);
+  FFontCacheItem.ReserveCacheSpace(FSizeInBytes);
 end;
 
 destructor TGlyphCacheData.Destroy;
@@ -505,15 +506,13 @@ var
   Path: TArrayOfArrayOfFloatPoint;
 begin
   if (FSizeInBytes > 0) then
-  begin
-    FFontCacheItem.UnreserveCacheSpace(FSizeInBytes - SizeOf(FGlyphMetrics));
-    Dec(FSizeInBytes, SizeOf(FGlyphMetrics));
-  end;
+    FFontCacheItem.UnreserveCacheSpace(FSizeInBytes);
 
   Path := APath.Path; // Avoid going through the getter repeatedly
 
+  FSizeInBytes := SizeOf(FGlyphMetrics);
   for i := AFirst to High(Path) do
-    Inc(FSizeInBytes, Length(Path[i]) * (SizeOf(TFloatPoint) + SizeOf(Boolean)));
+    Inc(FSizeInBytes, Length(Path[i]) * SizeOf(TFloatPoint) + SizeOf(Boolean));
 
   FFontCacheItem.ReserveCacheSpace(FSizeInBytes);
 
