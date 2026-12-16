@@ -323,29 +323,6 @@ class function LayoutEngine.TextToParagraphs(const AText: string; var AParagraph
     LineBreakCategory: array[boolean] of TTextBreakCategory =
       (TextBreakLine, TextBreakParagraph);
   begin
-
-    // Preallocate storage
-    SetLength(Result, Length(AText));
-    SetLength(AParagraphs, 1);
-
-    AParagraphs[0].ParagraphIndex := 0;
-    AParagraphs[0].StartIndex := 0;
-    AParagraphs[0].Count := 0;
-    AParagraphs[0].IsParagraph := True;
-
-    (*
-    ** Short-circuit for single-line; No need to handle breaking
-    *)
-    if (TextLayout.SingleLine) then
-    begin
-      TextToSingleLine;
-      exit;
-    end;
-
-
-    (*
-    ** Multi-line
-    *)
     Count := 0;
     TextIndex := 1;
     CodePoint := 0;
@@ -1189,6 +1166,9 @@ var
   First, Second: Cardinal;
   Kerning: Single;
 begin
+  if (Length(TextCharacterString) < 2) then
+    Exit;
+
   Second := TextCharacterString[0].CodePoint;
 
   for i := 1 to High(TextCharacterString) do
