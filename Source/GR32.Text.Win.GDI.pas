@@ -161,6 +161,9 @@ uses
 //
 //------------------------------------------------------------------------------
 type
+  TScriptCache = Pointer;
+  PScriptCache = ^TScriptCache;
+
   TFontData = record
     FontDC: HDC;
     Font: HFONT;
@@ -180,10 +183,24 @@ type
     procedure GetFontData(var AFontData: TFontData);
     // Maps a supplementary-plane UCS-4 codepoint (> $FFFF) via OpenType cmap format 12.
     function GetNonBmpGlyphID(ACodePoint: Cardinal): Cardinal;
+    // Returns pointer to the cached Uniscribe SCRIPT_CACHE handle for this font face.
+    function GetScriptCache: PScriptCache;
+    // Returns True if the font contains an OpenType GPOS table.
+    function HasGPOSTable: Boolean;
+  end;
+
+  // Internal bridge allowing TUniscribeTextShaper32 to access GDI resources
+  // on a TGDIFontFace32 instance without breaking IFontFace32 abstraction.
+  IGDIFontFaceAccess = interface
+    ['{9B4E2A17-6C3D-48E1-B5A2-7F1D8C3E4A60}']
+    function GetFontDC: HDC;
+    function GetFontScale: Double;
+    function GetScriptCache: PScriptCache;
+    function HasGPOSTable: Boolean;
   end;
 
 type
-  TGDIFontFace32 = class(TInterfacedObject, IFontFace32)
+  TGDIFontFace32 = class(TInterfacedObject, IFontFace32, IGDIFontFaceAccess)
   private class var
     // Font metadata cache
     FFontCache: TDictionary<TFontKey, IFontItem>;
@@ -244,6 +261,13 @@ type
     function GetGlyphOutline(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32; APath: TCustomPath; AOffsetX: Single = 0; AOffsetY: Single = 0): boolean;
     function GetKerning(AFirstGlyph, ASecondGlyph: Cardinal): Single;
 
+  private
+    // IGDIFontFaceAccess
+    function GetFontDC: HDC;
+    function GetFontScale: Double;
+    function GetScriptCache: PScriptCache;
+    function HasGPOSTable: Boolean;
+
   public
     constructor Create(AFont: HFont);
 
@@ -280,10 +304,204 @@ const
 {$if not declared(GGI_MARK_NONEXISTING_GLYPHS)}
   GGI_MARK_NONEXISTING_GLYPHS = $0001;
 {$ifend}
-  CMAP_TABLE_TAG = $70616D63; // 'cmap' in little-endian DWORD order
+  CMAP_TABLE_TAG: TOpenTypeTag = (AsTableName: 'cmap');// = $70616D63; // 'cmap' in little-endian DWORD order
+  GPOS_TABLE_TAG: TOpenTypeTag = (AsTableName: 'GPOS');// = $534F5047; // 'GPOS' in little-endian DWORD order
 
 const
   TT_PRIM_CSPLINE = 3;
+
+//------------------------------------------------------------------------------
+//
+//      Uniscribe (usp10.dll) bindings
+//
+//------------------------------------------------------------------------------
+const
+  USP_E_SCRIPT_NOT_IN_FONT = HRESULT($80040200);
+  E_OUTOFMEMORY            = HRESULT($8007000E);
+  E_PENDING                = HRESULT($8000000A);
+
+  SCRIPT_UNDEFINED = 0;
+
+  // SCRIPT_ANALYSIS bit masks (Flags: Word)
+  SCRIPT_ANALYSIS_SCRIPT_MASK = $03FF; // eScript : 10
+  SCRIPT_ANALYSIS_RTL         = $0400; // fRTL : 1
+  SCRIPT_ANALYSIS_LAYOUT_RTL  = $0800; // fLayoutRTL : 1
+  SCRIPT_ANALYSIS_LINK_BEFORE = $1000; // fLinkBefore : 1
+  SCRIPT_ANALYSIS_LINK_AFTER  = $2000; // fLinkAfter : 1
+  SCRIPT_ANALYSIS_LOGICAL     = $4000; // fLogicalOrder : 1
+  SCRIPT_ANALYSIS_NO_GLYPHIDX = $8000; // fNoGlyphIndex : 1
+
+  // SCRIPT_LOGATTR bit masks (Byte)
+  SCRIPT_LOGATTR_SOFTBREAK  = $01; // fSoftBreak : 1
+  SCRIPT_LOGATTR_WHITESPACE = $02; // fWhiteSpace : 1
+  SCRIPT_LOGATTR_CHARSTOP   = $04; // fCharStop : 1
+  SCRIPT_LOGATTR_WORDSTOP   = $08; // fWordStop : 1
+  SCRIPT_LOGATTR_INVALID    = $10; // fInvalid : 1
+
+  // SCRIPT_CHARPROP bit masks (Word)
+  SCRIPT_CHARPROP_CAN_GLYPH_ALONE = $0001; // fCanGlyphAlone : 1
+
+  // SCRIPT_VISATTR bit masks (Word)
+  SCRIPT_VISATTR_JUSTIFICATION_MASK = $000F; // uJustification : 4
+  SCRIPT_VISATTR_CLUSTER_START      = $0010; // fClusterStart : 1
+  SCRIPT_VISATTR_DIACRITIC          = $0020; // fDiacritic : 1
+  SCRIPT_VISATTR_ZERO_WIDTH         = $0040; // fZeroWidth : 1
+
+type
+  TScriptState = Word;
+  PScriptState = ^TScriptState;
+
+  TScriptControl = DWORD;
+  PScriptControl = ^TScriptControl;
+
+  TScriptAnalysis = record
+    Flags: Word;
+    s: TScriptState;
+  end;
+  PScriptAnalysis = ^TScriptAnalysis;
+
+  TScriptItem = record
+    iCharPos: Integer;
+    a: TScriptAnalysis;
+  end;
+  PScriptItem = ^TScriptItem;
+
+  TScriptLogAttr = Byte;
+  PScriptLogAttr = ^TScriptLogAttr;
+
+  TScriptCharProp = Word;
+  PScriptCharProp = ^TScriptCharProp;
+
+  TScriptVisAttr = Word;
+  PScriptVisAttr = ^TScriptVisAttr;
+
+  TScriptGlyphProp = record
+    sva: TScriptVisAttr;
+    reserved: Word;
+  end;
+  PScriptGlyphProp = ^TScriptGlyphProp;
+
+  TOpenTypeFeatureRecord = record
+    tagFeature: Cardinal;
+    lParameter: LongInt;
+  end;
+  POpenTypeFeatureRecord = ^TOpenTypeFeatureRecord;
+
+  TTextRangeProperties = record
+    potfRecords: POpenTypeFeatureRecord;
+    cotfRecords: Integer;
+  end;
+  PTextRangeProperties = ^TTextRangeProperties;
+  PPTextRangeProperties = ^PTextRangeProperties;
+
+  TGOffset = record
+    du: LongInt;
+    dv: LongInt;
+  end;
+  PGOffset = ^TGOffset;
+
+  TScriptFreeCacheProc = function(psc: PScriptCache): HRESULT; stdcall;
+
+  TScriptItemizeOpenTypeProc = function(pwcInChars: PWideChar; cInChars: Integer;
+    cMaxItems: Integer; psControl: PScriptControl; psState: PScriptState;
+    pItems: PScriptItem; pScriptTags: PCardinal; pcItems: PInteger): HRESULT; stdcall;
+
+  TScriptItemizeProc = function(pwcInChars: PWideChar; cInChars: Integer;
+    cMaxItems: Integer; psControl: PScriptControl; psState: PScriptState;
+    pItems: PScriptItem; pcItems: PInteger): HRESULT; stdcall;
+
+  TScriptBreakProc = function(pwcChars: PWideChar; cChars: Integer;
+    psa: PScriptAnalysis; psla: PScriptLogAttr): HRESULT; stdcall;
+
+  TScriptShapeOpenTypeProc = function(hdc: HDC; psc: PScriptCache;
+    psa: PScriptAnalysis; tagScript: Cardinal; tagLangSys: Cardinal;
+    rcRangeChars: PInteger; rpRangeProperties: PPTextRangeProperties;
+    cRanges: Integer; pwcChars: PWideChar; cChars: Integer; cMaxGlyphs: Integer;
+    pwLogClust: PWord; pCharProps: PScriptCharProp; pwOutGlyphs: PWord;
+    pOutGlyphProps: PScriptGlyphProp; pcGlyphs: PInteger): HRESULT; stdcall;
+
+  TScriptPlaceOpenTypeProc = function(hdc: HDC; psc: PScriptCache;
+    psa: PScriptAnalysis; tagScript: Cardinal; tagLangSys: Cardinal;
+    rcRangeChars: PInteger; rpRangeProperties: PPTextRangeProperties;
+    cRanges: Integer; pwcChars: PWideChar; pwLogClust: PWord;
+    pCharProps: PScriptCharProp; cChars: Integer; pwGlyphs: PWord;
+    pGlyphProps: PScriptGlyphProp; cGlyphs: Integer; piAdvance: PInteger;
+    pGoffset: PGOffset; pABC: PABC): HRESULT; stdcall;
+
+  TScriptShapeProc = function(hdc: HDC; psc: PScriptCache; pwcChars: PWideChar;
+    cChars: Integer; cMaxGlyphs: Integer; psa: PScriptAnalysis;
+    pwOutGlyphs: PWord; pwLogClust: PWord; psva: PScriptVisAttr;
+    pcGlyphs: PInteger): HRESULT; stdcall;
+
+  TScriptPlaceProc = function(hdc: HDC; psc: PScriptCache; pwGlyphs: PWord;
+    cGlyphs: Integer; psva: PScriptVisAttr; psa: PScriptAnalysis;
+    piAdvance: PInteger; pGoffset: PGOffset; pABC: PABC): HRESULT; stdcall;
+
+var
+  GUniscribeLoaded: Boolean = False;
+  GUniscribeLib: HMODULE = 0;
+  GScriptFreeCache: TScriptFreeCacheProc = nil;
+  GScriptItemizeOpenType: TScriptItemizeOpenTypeProc = nil;
+  GScriptItemize: TScriptItemizeProc = nil;
+  GScriptBreak: TScriptBreakProc = nil;
+  GScriptShapeOpenType: TScriptShapeOpenTypeProc = nil;
+  GScriptPlaceOpenType: TScriptPlaceOpenTypeProc = nil;
+  GScriptShape: TScriptShapeProc = nil;
+  GScriptPlace: TScriptPlaceProc = nil;
+
+function EnsureUniscribeLoaded: Boolean;
+begin
+  if (not GUniscribeLoaded) then
+  begin
+    GUniscribeLoaded := True;
+    GUniscribeLib := LoadLibrary('usp10.dll');
+    if (GUniscribeLib <> 0) then
+    begin
+      @GScriptFreeCache := GetProcAddress(GUniscribeLib, 'ScriptFreeCache');
+      @GScriptItemizeOpenType := GetProcAddress(GUniscribeLib, 'ScriptItemizeOpenType');
+      @GScriptItemize := GetProcAddress(GUniscribeLib, 'ScriptItemize');
+      @GScriptBreak := GetProcAddress(GUniscribeLib, 'ScriptBreak');
+      @GScriptShapeOpenType := GetProcAddress(GUniscribeLib, 'ScriptShapeOpenType');
+      @GScriptPlaceOpenType := GetProcAddress(GUniscribeLib, 'ScriptPlaceOpenType');
+      @GScriptShape := GetProcAddress(GUniscribeLib, 'ScriptShape');
+      @GScriptPlace := GetProcAddress(GUniscribeLib, 'ScriptPlace');
+    end;
+  end;
+
+  Result := (GUniscribeLib <> 0) and
+    Assigned(GScriptFreeCache) and
+    Assigned(GScriptBreak) and
+    ((Assigned(GScriptItemizeOpenType) and
+      Assigned(GScriptShapeOpenType) and
+      Assigned(GScriptPlaceOpenType)) or
+     (Assigned(GScriptItemize) and
+      Assigned(GScriptShape) and
+      Assigned(GScriptPlace)));
+end;
+
+procedure UnloadUniscribe;
+begin
+  GScriptFreeCache := nil;
+  GScriptItemizeOpenType := nil;
+  GScriptItemize := nil;
+  GScriptBreak := nil;
+  GScriptShapeOpenType := nil;
+  GScriptPlaceOpenType := nil;
+  GScriptShape := nil;
+  GScriptPlace := nil;
+  if (GUniscribeLib <> 0) then
+  begin
+    FreeLibrary(GUniscribeLib);
+    GUniscribeLib := 0;
+  end;
+  GUniscribeLoaded := False;
+end;
+
+procedure UniscribeScriptFreeCache(psc: PScriptCache);
+begin
+  if (psc <> nil) and (psc^ <> nil) and (GUniscribeLib <> 0) and Assigned(GScriptFreeCache) then
+    GScriptFreeCache(psc);
+end;
 
 //------------------------------------------------------------------------------
 
@@ -335,6 +553,9 @@ type
     FFontData: TFontData;
     FCmap12Loaded: Boolean;
     FCmap12Groups: TArray<TCmapFormat12Group>;
+    FScriptCache: TScriptCache;
+    FGPOSChecked: Boolean;
+    FHasGPOS: Boolean;
 
     procedure LoadCmapFormat12;
 
@@ -342,6 +563,8 @@ type
     // IFontItem
     procedure GetFontData(var AFontData: TFontData);
     function GetNonBmpGlyphID(ACodePoint: Cardinal): Cardinal;
+    function GetScriptCache: PScriptCache;
+    function HasGPOSTable: Boolean;
 
   public
     constructor Create(AFont: HFONT; var AFontData: TFontData);
@@ -430,6 +653,8 @@ end;
 
 destructor TFontItem.Destroy;
 begin
+  UniscribeScriptFreeCache(@FScriptCache);
+
   DeleteDC(FFontData.FontDC);
   DeleteObject(FFontData.Font);
 
@@ -472,14 +697,14 @@ begin
   FCmap12Loaded := True;
   SetLength(FCmap12Groups, 0);
 
-  TableSize := Windows.GetFontData(FFontData.FontDC, CMAP_TABLE_TAG, 0, nil, 0);
+  TableSize := Windows.GetFontData(FFontData.FontDC, CMAP_TABLE_TAG.AsCardinal, 0, nil, 0);
   if (TableSize = GDI_ERROR) or (TableSize < 4) then
     Exit;
 
   Stream := TMemoryStream.Create;
   try
     Stream.SetSize(TableSize);
-    if (Windows.GetFontData(FFontData.FontDC, CMAP_TABLE_TAG, 0, Stream.Memory, TableSize) = GDI_ERROR) then
+    if (Windows.GetFontData(FFontData.FontDC, CMAP_TABLE_TAG.AsCardinal, 0, Stream.Memory, TableSize) = GDI_ERROR) then
       Exit;
 
     // cmap header: version (UInt16), numTables (UInt16)
@@ -561,6 +786,21 @@ begin
       Exit;
     end;
   end;
+end;
+
+function TFontItem.GetScriptCache: PScriptCache;
+begin
+  Result := @FScriptCache;
+end;
+
+function TFontItem.HasGPOSTable: Boolean;
+begin
+  if (not FGPOSChecked) then
+  begin
+    FGPOSChecked := True;
+    FHasGPOS := (Windows.GetFontData(FFontData.FontDC, GPOS_TABLE_TAG.AsCardinal, 0, nil, 0) <> GDI_ERROR);
+  end;
+  Result := FHasGPOS;
 end;
 
 
@@ -651,7 +891,8 @@ end;
 
 class procedure TGDIFontFace32.ClearCache;
 begin
-  FFontCache.Clear;
+  if (FFontCache <> nil) then
+    FFontCache.Clear;
 end;
 
 //------------------------------------------------------------------------------
@@ -1369,6 +1610,34 @@ end;
 
 //------------------------------------------------------------------------------
 
+function TGDIFontFace32.GetFontDC: HDC;
+begin
+  Result := FFontData.FontDC;
+end;
+
+function TGDIFontFace32.GetFontScale: Double;
+begin
+  Result := FFontData.Scale;
+end;
+
+function TGDIFontFace32.GetScriptCache: PScriptCache;
+begin
+  if (FFontItem <> nil) then
+    Result := FFontItem.GetScriptCache
+  else
+    Result := nil;
+end;
+
+function TGDIFontFace32.HasGPOSTable: Boolean;
+begin
+  if (FFontItem <> nil) then
+    Result := FFontItem.HasGPOSTable
+  else
+    Result := False;
+end;
+
+//------------------------------------------------------------------------------
+
 function TGDIFontFace32.GetFontFaceMetrics(const ATextLayout: TTextLayout; var AFontFaceMetrics: TFontFaceMetrics32): boolean;
 var
   GlyphID: Cardinal;
@@ -1428,5 +1697,12 @@ begin
 
   Result := True;
 end;
+
+initialization
+
+finalization
+  // Free cached SCRIPT_CACHE handles before unloading usp10.dll
+  TGDIFontFace32.ClearCache;
+  UnloadUniscribe;
 
 end.
