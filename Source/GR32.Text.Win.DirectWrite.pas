@@ -1512,11 +1512,21 @@ begin
     Exit;
   end;
 
-  // Build effective OpenType feature list starting with deterministic 'kern'
-  // (DirectWrite enables 'kern', 'liga', 'clig', 'calt' by default unless explicitly set to 0).
-  SetLength(Features, 1);
+  // Build effective OpenType feature list starting with deterministic defaults
+  // matching OpenType / CSS / IDWriteTextLayout defaults:
+  // - 'kern' explicitly set from ATextLayout.Kerning
+  // - 'liga', 'clig', 'calt' enabled by default (low-level IDWriteTextAnalyzer.GetGlyphs
+  //   does not enable 'liga' automatically for Latin unless requested)
+  // Any matching tag in ATextLayout.Features overrides these defaults.
+  SetLength(Features, 4);
   Features[0].nameTag := OT_TAG_KERN.AsCardinal;
   Features[0].parameter := Ord(ATextLayout.Kerning);
+  Features[1].nameTag := OT_TAG_LIGA.AsCardinal;
+  Features[1].parameter := 1;
+  Features[2].nameTag := OT_TAG_CLIG.AsCardinal;
+  Features[2].parameter := 1;
+  Features[3].nameTag := OT_TAG_CALT.AsCardinal;
+  Features[3].parameter := 1;
 
   for i := 0 to High(ATextLayout.Features) do
   begin
