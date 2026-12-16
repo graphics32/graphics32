@@ -104,6 +104,40 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TParagraphSlice / TShapedLine
+//
+//------------------------------------------------------------------------------
+// Represents a logical UTF-16 paragraph slice and a shaped, wrapped display line
+// operating on clusters and positioned glyphs.
+//------------------------------------------------------------------------------
+type
+  TParagraphSlice = record
+    Text: UnicodeString;        // Normalized UTF-16 paragraph text
+    IsParagraph: Boolean;       // True if terminated by a paragraph break
+  end;
+
+  TParagraphSlices = TArray<TParagraphSlice>;
+
+  TShapedLine = record
+  private
+    function GetLastCluster: Integer; {$ifdef UseInlining}inline;{$endif}
+  public
+    ParagraphIndex: Integer;    // Index in paragraph list before word wrap
+    StartCluster: Integer;      // First cluster index in Run.Clusters
+    ClusterCount: Integer;      // Number of clusters on this line
+    Run: TShapedGlyphRun32;     // Shaped glyph run for this line
+    Width: Single;              // Measured width of line in pixels
+    IsParagraph: Boolean;       // Specifies if line terminates a paragraph
+
+    property LastCluster: Integer read GetLastCluster;
+  end;
+
+  PShapedLine = ^TShapedLine;
+  TShapedLines = TArray<TShapedLine>;
+
+
+//------------------------------------------------------------------------------
+//
 //      LayoutEngine
 //
 //------------------------------------------------------------------------------
@@ -168,12 +202,23 @@ type
 
     //------------------------------------------------------------------------------
     //
+    //      SplitParagraphs
+    //
+    //------------------------------------------------------------------------------
+    // Normalizes AText to UTF-16 and splits it into logical paragraph slices.
+    //------------------------------------------------------------------------------
+    class function SplitParagraphs(const AText: string; const ATextLayout: TTextLayout): TParagraphSlices; static;
+
+
+    //------------------------------------------------------------------------------
+    //
     //      TextToPath
     //
     //------------------------------------------------------------------------------
     // Layout text and return as a polygon path.
     //------------------------------------------------------------------------------
-    class procedure TextToPath(const AFontFace: IFontFace32; APath: TCustomPath; var ARect: TFloatRect; const AText: string; ATextLayout: TTextLayout); static;
+    class procedure TextToPath(const AFontFace: IFontFace32; APath: TCustomPath; var ARect: TFloatRect; const AText: string; ATextLayout: TTextLayout); overload; static;
+    class procedure TextToPath(const AFontFace: IFontFace32; const AShaper: ITextShaper32; APath: TCustomPath; var ARect: TFloatRect; const AText: string; ATextLayout: TTextLayout); overload; static;
 
   end;
 
@@ -697,20 +742,511 @@ end;
 
 //------------------------------------------------------------------------------
 //
+//      Shaped cluster helpers
+//
+//------------------------------------------------------------------------------
+function GetClusterLSB(const AFontFace: IFontFace32; const ARun: TShapedGlyphRun32; AClusterIndex: Integer): Single;
+var
+  Cluster: TTextClusterInfo32;
+  g: Integer;
+  Glyph: TShapedGlyph32;
+  Metrics: TGlyphMetrics32;
+  PenX: Single;
+  MinInkLeft: Single;
+  InkLeft: Single;
+  HasInk: Boolean;
+begin
+  Cluster := ARun.Clusters[AClusterIndex];
+  PenX := 0.0;
+  MinInkLeft := 0.0;
+  HasInk := False;
+
+  for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
+  begin
+    Glyph := ARun.Glyphs[g];
+    if AFontFace.GetGlyphMetrics(Glyph.GlyphID, Metrics) and Metrics.Valid and (Metrics.Width > 0.0) then
+    begin
+      InkLeft := PenX + Glyph.AdvanceOffset + Metrics.OffsetX;
+      if (not HasInk) or (InkLeft < MinInkLeft) then
+      begin
+        MinInkLeft := InkLeft;
+        HasInk := True;
+      end;
+    end;
+    PenX := PenX + Glyph.AdvanceX;
+  end;
+
+  if HasInk then
+    Result := MinInkLeft
+  else
+    Result := 0.0;
+end;
+
+function GetClusterRSB(const AFontFace: IFontFace32; const ARun: TShapedGlyphRun32; AClusterIndex: Integer): Single;
+var
+  Cluster: TTextClusterInfo32;
+  g: Integer;
+  Glyph: TShapedGlyph32;
+  Metrics: TGlyphMetrics32;
+  PenX: Single;
+  MaxInkRight: Single;
+  InkRight: Single;
+  HasInk: Boolean;
+begin
+  Cluster := ARun.Clusters[AClusterIndex];
+  PenX := 0.0;
+  MaxInkRight := 0.0;
+  HasInk := False;
+
+  for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
+  begin
+    Glyph := ARun.Glyphs[g];
+    if AFontFace.GetGlyphMetrics(Glyph.GlyphID, Metrics) and Metrics.Valid and (Metrics.Width > 0.0) then
+    begin
+      InkRight := PenX + Glyph.AdvanceOffset + Metrics.OffsetX + Metrics.Width;
+      if (not HasInk) or (InkRight > MaxInkRight) then
+      begin
+        MaxInkRight := InkRight;
+        HasInk := True;
+      end;
+    end;
+    PenX := PenX + Glyph.AdvanceX;
+  end;
+
+  if HasInk then
+    Result := PenX - MaxInkRight
+  else
+    Result := PenX;
+end;
+
+procedure FinalizeShapedLineRun(const AFontFace: IFontFace32; const AShaper: ITextShaper32; const AParagraphText: UnicodeString;
+  const ATextLayout: TTextLayout; var ALine: TShapedLine; ANeedsReshape: Boolean);
+var
+  StartUTF16, EndUTF16, SliceLen: Integer;
+  LastClusterRec: TTextClusterInfo32;
+  ReshapedRun: TShapedGlyphRun32;
+begin
+  if (not ANeedsReshape) or (ALine.ClusterCount <= 0) then
+    Exit;
+
+  // Map cluster range back to 1-based UTF-16 slice in AParagraphText
+  StartUTF16 := ALine.Run.Clusters[ALine.StartCluster].TextIndex + 1;
+  LastClusterRec := ALine.Run.Clusters[ALine.LastCluster];
+  EndUTF16 := LastClusterRec.TextIndex + LastClusterRec.TextLength;
+  SliceLen := EndUTF16 - StartUTF16 + 1;
+
+  if (SliceLen > 0) and AShaper.ShapeText(AFontFace, AParagraphText, StartUTF16, SliceLen, ATextLayout, ReshapedRun) then
+  begin
+    ALine.Run := ReshapedRun;
+    ALine.StartCluster := 0;
+    ALine.ClusterCount := Length(ReshapedRun.Clusters);
+  end;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      SplitParagraphs
+//
+//------------------------------------------------------------------------------
+class function LayoutEngine.SplitParagraphs(const AText: string; const ATextLayout: TTextLayout): TParagraphSlices;
+var
+  TextUTF16: UnicodeString;
+  Buffer: UnicodeString;
+  BufLen: Integer;
+
+  procedure AppendCodePoint(ACodePoint: TCodePoint);
+  var
+    Surrogate: Cardinal;
+  begin
+    if (ACodePoint <= Graphics32Unicode.MaximumUCS2) then
+    begin
+      Inc(BufLen);
+      if (BufLen > Length(Buffer)) then
+        SetLength(Buffer, BufLen * 2);
+      Buffer[BufLen] := WideChar(ACodePoint);
+    end else
+    if (ACodePoint <= Graphics32Unicode.MaximumUTF16) then
+    begin
+      Surrogate := ACodePoint - $10000;
+      Inc(BufLen, 2);
+      if (BufLen > Length(Buffer)) then
+        SetLength(Buffer, BufLen * 2);
+      Buffer[BufLen - 1] := WideChar((Surrogate shr 10) or Graphics32Unicode.MinHighSurrogate);
+      Buffer[BufLen] := WideChar((Surrogate and $03FF) or Graphics32Unicode.MinLowSurrogate);
+    end;
+  end;
+
+  procedure SplitSingleLine;
+  var
+    TextIndex: Integer;
+    RawCodePoint: TCodePoint;
+    CodePoint: TCodePoint;
+    PrevCodePoint: TCodePoint;
+    Category: TUnicodeCategory;
+  begin
+    SetLength(Result, 1);
+    SetLength(Buffer, Length(TextUTF16));
+    BufLen := 0;
+    TextIndex := 1;
+    PrevCodePoint := 0;
+
+    while (TextIndex <= Length(TextUTF16)) do
+    begin
+      RawCodePoint := Graphics32Unicode.UTF16ToUTF32(TextUTF16, TextIndex);
+      CodePoint := RawCodePoint;
+      Category := DoGetUnicodeCategory(CodePoint);
+
+      case RawCodePoint of
+        $000A: // LF
+          if (PrevCodePoint <> $000D) then
+          begin
+            PrevCodePoint := RawCodePoint;
+            CodePoint := 32;
+          end else
+          begin
+            PrevCodePoint := 0;
+            continue;
+          end;
+
+        $000D: // CR
+          if (PrevCodePoint <> $000A) then
+          begin
+            PrevCodePoint := RawCodePoint;
+            CodePoint := 32;
+          end else
+          begin
+            PrevCodePoint := 0;
+            continue;
+          end;
+      else
+        PrevCodePoint := RawCodePoint;
+        case Category of
+          TUnicodeCategory.ucControl:
+            continue;
+
+          TUnicodeCategory.ucLineSeparator,
+          TUnicodeCategory.ucParagraphSeparator:
+            CodePoint := 32;
+        end;
+      end;
+
+      AppendCodePoint(CodePoint);
+    end;
+
+    SetLength(Buffer, BufLen);
+    Result[0].Text := Buffer;
+    Result[0].IsParagraph := True;
+  end;
+
+  procedure SplitMultiLine;
+  var
+    TextIndex: Integer;
+    ParagraphCount: Integer;
+    CodePoint: TCodePoint;
+    PrevCodePoint: TCodePoint;
+    LastBreak: TTextBreakCategory;
+    Category: TUnicodeCategory;
+    BreakCat: TTextBreakCategory;
+    TrimWhitespace: Boolean;
+    SquashedLast: Boolean;
+
+    procedure FlushParagraph(AIsParagraph: Boolean);
+    begin
+      if (ParagraphCount >= Length(Result)) then
+      begin
+        if (Length(Result) = 0) then
+          SetLength(Result, 4)
+        else
+          SetLength(Result, Length(Result) * 2);
+      end;
+      SetLength(Buffer, BufLen);
+      Result[ParagraphCount].Text := Buffer;
+      Result[ParagraphCount].IsParagraph := AIsParagraph;
+      Inc(ParagraphCount);
+
+      Buffer := '';
+      BufLen := 0;
+    end;
+
+  const
+    LineBreakCategory: array[Boolean] of TTextBreakCategory = (TextBreakLine, TextBreakParagraph);
+  begin
+    SetLength(Result, 0);
+    ParagraphCount := 0;
+    Buffer := '';
+    BufLen := 0;
+    TextIndex := 1;
+    CodePoint := 0;
+    LastBreak := TextBreakUnknown;
+    TrimWhitespace := ATextLayout.RemoveLeadingSpace;
+    SquashedLast := False;
+
+    while (TextIndex <= Length(TextUTF16)) do
+    begin
+      PrevCodePoint := CodePoint;
+      CodePoint := Graphics32Unicode.UTF16ToUTF32(TextUTF16, TextIndex);
+      Category := DoGetUnicodeCategory(CodePoint);
+
+      case CodePoint of
+        $000A: // LF
+          if (PrevCodePoint = $000D) and (not SquashedLast) then
+          begin
+            SquashedLast := True;
+            continue;
+          end else
+          if (ATextLayout.DoubleLineBreakIsParagraph) and (LastBreak = TextBreakLine) and
+             ((PrevCodePoint = $000A) or (PrevCodePoint = $000D)) then
+          begin
+            LastBreak := TextBreakParagraph;
+            if (ParagraphCount > 0) then
+              Result[ParagraphCount - 1].IsParagraph := True;
+            SquashedLast := False;
+            continue;
+          end else
+            BreakCat := LineBreakCategory[ATextLayout.LineBreakIsParagraph];
+
+        $000D: // CR
+          if (PrevCodePoint = $000A) and (not SquashedLast) then
+          begin
+            SquashedLast := True;
+            continue;
+          end else
+          if (ATextLayout.DoubleLineBreakIsParagraph) and (LastBreak = TextBreakLine) and
+             ((PrevCodePoint = $000A) or (PrevCodePoint = $000D)) then
+          begin
+            LastBreak := TextBreakParagraph;
+            if (ParagraphCount > 0) then
+              Result[ParagraphCount - 1].IsParagraph := True;
+            SquashedLast := False;
+            continue;
+          end else
+            BreakCat := LineBreakCategory[ATextLayout.LineBreakIsParagraph];
+
+        $00A0, // No-break space
+        $2007, // Figure space
+        $202F, // Narrow no-break space
+        $2060, // Word joiner
+        $FEFF: // Zero width no-break space
+          BreakCat := TextBreakNoBreak;
+      else
+        case Category of
+          TUnicodeCategory.ucControl:
+            continue;
+
+          TUnicodeCategory.ucLineSeparator:
+            BreakCat := TextBreakLine;
+
+          TUnicodeCategory.ucParagraphSeparator:
+            BreakCat := TextBreakParagraph;
+
+          TUnicodeCategory.ucSpaceSeparator:
+            BreakCat := TextBreakBreakable;
+        else
+          BreakCat := TextBreakNoBreak;
+        end;
+      end;
+
+      SquashedLast := False;
+      LastBreak := BreakCat;
+
+      case BreakCat of
+        TextBreakNoBreak:
+          begin
+            TrimWhitespace := False;
+            AppendCodePoint(CodePoint);
+          end;
+
+        TextBreakBreakable:
+          begin
+            if (not TrimWhitespace) then
+              AppendCodePoint(CodePoint);
+          end;
+
+        TextBreakLine,
+        TextBreakParagraph:
+          begin
+            FlushParagraph(BreakCat = TextBreakParagraph);
+            TrimWhitespace := ATextLayout.RemoveLeadingSpace;
+          end;
+      end;
+    end;
+
+    // Emit final paragraph if we collected characters or had an explicit trailing break
+    if (BufLen > 0) or (ParagraphCount > 0) then
+      FlushParagraph(True);
+
+    SetLength(Result, ParagraphCount);
+  end;
+
+begin
+  TextUTF16 := Graphics32Unicode.ToUTF16(AText);
+
+  if (ATextLayout.SingleLine) then
+    SplitSingleLine
+  else
+    SplitMultiLine;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      BreakShapedParagraph
+//
+//------------------------------------------------------------------------------
+procedure BreakShapedParagraph(const AFontFace: IFontFace32; const AShaper: ITextShaper32; const AParagraphText: UnicodeString;
+  const ARun: TShapedGlyphRun32; AParagraphIndex: Integer; AIsParagraph: Boolean; AMaxWidth: Single; var ALines: TShapedLines;
+  var ALineCount: Integer; const ATextLayout: TTextLayout);
+var
+  ClusterIdx: Integer;
+  Remaining: Integer;
+  Width: Single;
+  Line: PShapedLine;
+  BacktrackedCount: Integer;
+  n: Integer;
+  LeftSideBearing, RightSideBearing: Single;
+  LineNeedsReshape: Boolean;
+  BreakUnsafe: Boolean;
+
+  procedure EnsureLineCapacity;
+  begin
+    if (ALineCount > High(ALines)) then
+    begin
+      if (ALineCount = 0) then
+        SetLength(ALines, 1)
+      else
+        SetLength(ALines, Length(ALines) * 2);
+    end;
+  end;
+
+begin
+  EnsureLineCapacity;
+
+  Line := @ALines[ALineCount];
+  Line.ParagraphIndex := AParagraphIndex;
+  Line.StartCluster := 0;
+  Line.ClusterCount := 0;
+  Line.Run := ARun;
+  Line.Width := 0.0;
+  Line.IsParagraph := False;
+
+  ClusterIdx := 0;
+  Remaining := Length(ARun.Clusters);
+  Width := 0.0;
+  LineNeedsReshape := False;
+
+  while (Remaining > 0) do
+  begin
+    Width := Width + ARun.Clusters[ClusterIdx].AdvanceX;
+
+    if (ATextLayout.TrimSideBearings) then
+    begin
+      if (Line.ClusterCount = 0) then
+      begin
+        LeftSideBearing := GetClusterLSB(AFontFace, ARun, ClusterIdx);
+        Width := Width - LeftSideBearing;
+      end;
+      RightSideBearing := GetClusterRSB(AFontFace, ARun, ClusterIdx);
+    end else
+      RightSideBearing := 0.0;
+
+    // First cluster on a line is mandatory to prevent infinite loops
+    if (Line.ClusterCount > 0) and (Width - RightSideBearing > AMaxWidth) then
+    begin
+      // Search backward for a breakable cluster
+      BacktrackedCount := 0;
+      n := 1;
+      while (n < Line.ClusterCount) do
+      begin
+        if (ARun.Clusters[ClusterIdx - n].BreakCategory = TextBreakBreakable) then
+        begin
+          BacktrackedCount := n;
+          Break;
+        end;
+        Inc(n);
+      end;
+
+      // Return backtracked clusters to remaining stream
+      Dec(Line.ClusterCount, BacktrackedCount);
+      Dec(ClusterIdx, BacktrackedCount);
+      Inc(Remaining, BacktrackedCount);
+
+      // Check whether the break occurred at an unsafe-to-break boundary
+      BreakUnsafe := False;
+      if (ClusterIdx <= High(ARun.Clusters)) and ARun.Clusters[ClusterIdx].UnsafeToBreak then
+        BreakUnsafe := True;
+      if (Line.ClusterCount > 0) and ARun.Clusters[Line.LastCluster].UnsafeToBreak then
+        BreakUnsafe := True;
+
+      // Trim trailing whitespace clusters on current line
+      n := Line.LastCluster;
+      while (Line.ClusterCount > 0) and ARun.Clusters[n].IsWhitespace do
+      begin
+        Dec(Line.ClusterCount);
+        Dec(n);
+      end;
+
+      // Re-shape finalized line if either start or end boundary was unsafe to break
+      FinalizeShapedLineRun(AFontFace, AShaper, AParagraphText, ATextLayout, Line^, LineNeedsReshape or BreakUnsafe);
+
+      // Trim leading whitespace clusters on next line
+      while (Remaining > 0) and ARun.Clusters[ClusterIdx].IsWhitespace do
+      begin
+        Inc(ClusterIdx);
+        Dec(Remaining);
+      end;
+
+      // Move to next line
+      Inc(ALineCount);
+      EnsureLineCapacity;
+      Line := @ALines[ALineCount];
+      Line.ParagraphIndex := AParagraphIndex;
+      Line.StartCluster := ClusterIdx;
+      Line.ClusterCount := 0;
+      Line.Run := ARun;
+      Line.Width := 0.0;
+      Line.IsParagraph := False;
+      Width := 0.0;
+      LineNeedsReshape := BreakUnsafe or ((Remaining > 0) and ARun.Clusters[ClusterIdx].UnsafeToBreak);
+    end else
+    begin
+      Inc(Line.ClusterCount);
+      Inc(ClusterIdx);
+      Dec(Remaining);
+    end;
+  end;
+
+  FinalizeShapedLineRun(AFontFace, AShaper, AParagraphText, ATextLayout, Line^, LineNeedsReshape);
+  ALines[ALineCount].IsParagraph := AIsParagraph;
+  Inc(ALineCount);
+end;
+
+
+//------------------------------------------------------------------------------
+//
 //      TextToPath
 //
 //------------------------------------------------------------------------------
 class procedure LayoutEngine.TextToPath(const AFontFace: IFontFace32; APath: TCustomPath; var ARect: TFloatRect; const AText: string; ATextLayout: TTextLayout);
 var
+  Shaper: ITextShaper32;
+begin
+  Shaper := TNominalTextShaper32.Create;
+  TextToPath(AFontFace, Shaper, APath, ARect, AText, ATextLayout);
+end;
+
+class procedure LayoutEngine.TextToPath(const AFontFace: IFontFace32; const AShaper: ITextShaper32; APath: TCustomPath; var ARect: TFloatRect; const AText: string; ATextLayout: TTextLayout);
+var
   FontFaceMetrics: TFontFaceMetrics32;
   TextPath: TFlattenedPath;
-  Paragraphs: TTextParagraphs;
-  Lines: TTextParagraphs;
-  TextCharacterString: TTextCharacterString;
-  i: Integer;
-  Skip: boolean;
+  Paragraphs: TParagraphSlices;
+  Lines: TShapedLines;
+  LineCount: Integer;
+  ShapedRun: TShapedGlyphRun32;
+  i, c, g: Integer;
+  Skip: Boolean;
   X, Y, XMin, XMax, Height: Single;
-  ClipRect: TFLoatRect;
+  ClipRect: TFloatRect;
   OwnedPath: TFlattenedPath;
   GlyphMetrics: TGlyphMetrics32;
   SpaceWidth: Single;
@@ -719,13 +1255,17 @@ var
   InterCharSpace: Single;
   LineAdvanceY: Single;
   ParagraphAdvanceY: Single;
-  LineIndex: integer;
-  Line: PTextParagraph;
-  AdvanceX: Single;
+  LineIndex: Integer;
+  Line: PShapedLine;
+  Cluster: TTextClusterInfo32;
+  Glyph: TShapedGlyph32;
+  ClusterAdvanceX: Single;
+  ClusterLSB: Single;
   LastWidth: Single;
   AlignmentHorizontal: TTextAlignmentHorizontal;
-  InterCharCount: integer;
-  ParagraphCount: integer;
+  InterCharCount: Integer;
+  ParagraphCount: Integer;
+  Shaper: ITextShaper32;
 const
   OneHalf: Single = 0.5; // Typed constant to avoid Double/Extended
 begin
@@ -750,35 +1290,58 @@ begin
     ATextLayout.WordWrap := False;
   end;
 
+  if (AShaper <> nil) then
+    Shaper := AShaper
+  else
+    Shaper := TNominalTextShaper32.Create;
+
 
   (*
-  ** Convert from AText to Unicode codepoints and separate codepoints into paragraphs
+  ** Normalize to UTF-16 and split into paragraphs
   *)
-  TextCharacterString := LayoutEngine.TextToParagraphs(AText, Paragraphs, ATextLayout);
+  Paragraphs := LayoutEngine.SplitParagraphs(AText, ATextLayout);
 
 
   (*
-  ** Get font and character metrics
+  ** Get font metrics
   *)
   AFontFace.GetFontFaceMetrics(ATextLayout, FontFaceMetrics);
 
-  LayoutEngine.GetGlyphMetrics(TextCharacterString, AFontFace);
-
 
   (*
-  ** Apply kerning
+  ** Shape each paragraph and apply word wrapping
   *)
-  if (ATextLayout.Kerning) then
-    LayoutEngine.ApplyKerning(AFontFace, TextCharacterString);
+  SetLength(Lines, Length(Paragraphs));
+  LineCount := 0;
 
-  (*
-  ** Word wrap lines
-  *)
-  if (ATextLayout.WordWrap) then
-    Lines := LayoutEngine.BreakParagraphs(TextCharacterString, Paragraphs, ARect.Width, ATextLayout)
-  else
-    Lines := Paragraphs;
+  for i := 0 to High(Paragraphs) do
+  begin
+    if (Length(Paragraphs[i].Text) > 0) then
+      Shaper.ShapeText(AFontFace, Paragraphs[i].Text, 1, Length(Paragraphs[i].Text), ATextLayout, ShapedRun)
+    else
+    begin
+      ShapedRun := Default(TShapedGlyphRun32);
+      ShapedRun.FontFace := AFontFace;
+    end;
 
+    if (ATextLayout.WordWrap) then
+      BreakShapedParagraph(AFontFace, Shaper, Paragraphs[i].Text, ShapedRun, i,
+        Paragraphs[i].IsParagraph, ARect.Width, Lines, LineCount, ATextLayout)
+    else
+    begin
+      if (LineCount > High(Lines)) then
+        SetLength(Lines, Max(1, Length(Lines) * 2));
+      Lines[LineCount].ParagraphIndex := i;
+      Lines[LineCount].StartCluster := 0;
+      Lines[LineCount].ClusterCount := Length(ShapedRun.Clusters);
+      Lines[LineCount].Run := ShapedRun;
+      Lines[LineCount].Width := 0.0;
+      Lines[LineCount].IsParagraph := Paragraphs[i].IsParagraph;
+      Inc(LineCount);
+    end;
+  end;
+
+  SetLength(Lines, LineCount);
   Paragraphs := nil;
 
 
@@ -910,7 +1473,7 @@ begin
            (Y - FontFaceMetrics.Ascent < ClipRect.Top-0.01) then // -0.01 to handle rounding errors
           continue;
 
-        // Clip bottom (remember Descent is negative
+        // Clip bottom (remember Descent is negative)
         if (ATextLayout.AlignmentVertical in [TextAlignVerTop, TextAlignVerCenter]) and
            (Y - FontFaceMetrics.Descent > ClipRect.Bottom+0.01) then // +0.01 to handle rounding errors
           break;
@@ -919,18 +1482,17 @@ begin
       Line := @Lines[LineIndex];
 
       // Calculate line width if we need it
-      Line.Width := 0;
-      if (ATextLayout.AlignmentHorizontal <> TextAlignHorLeft) and (Line.Count > 0) then
+      Line.Width := 0.0;
+      if (ATextLayout.AlignmentHorizontal <> TextAlignHorLeft) and (Line.ClusterCount > 0) then
       begin
-
-        for i := Line.StartIndex to Line.LastIndex do
-          Line.Width := Line.Width + TextCharacterString[i].Metrics.AdvanceX;
+        for c := Line.StartCluster to Line.LastCluster do
+          Line.Width := Line.Width + Line.Run.Clusters[c].AdvanceX;
 
         // Remove leftmost LSB and rightmost RSB
         if (ATextLayout.TrimSideBearings) then
         begin
-          Line.Width := Line.Width - TextCharacterString[Line.StartIndex].Metrics.LeftSideBearing;
-          Line.Width := Line.Width - TextCharacterString[Line.LastIndex].Metrics.RightSideBearing;
+          Line.Width := Line.Width - GetClusterLSB(AFontFace, Line.Run, Line.StartCluster);
+          Line.Width := Line.Width - GetClusterRSB(AFontFace, Line.Run, Line.LastCluster);
         end;
       end;
 
@@ -974,37 +1536,36 @@ begin
         TextAlignHorJustify:
           X := ARect.Left;
       else
-        X := 0; // Kills compiler warning
+        X := 0.0; // Kills compiler warning
       end;
 
 
       (*
-      ** Calculate horizontal justification factors
+      ** Calculate horizontal justification factors (cluster-aware)
       *)
       InterWordSpaceFactor := 1.0;
       InterCharSpace := 0.0;
 
-      if (AlignmentHorizontal = TextAlignHorJustify) then
+      if (AlignmentHorizontal = TextAlignHorJustify) and (Line.ClusterCount > 0) then
       begin
-
         // Count white-space, interchar spaces, and total white-space width
         SpaceWidth := 0.0;
         InterCharCount := 0;
-        for i := Line.StartIndex to Line.LastIndex do
-          if (TextCharacterString[i].UnicodeCategory = TUnicodeCategory.ucSpaceSeparator) then
-            SpaceWidth := SpaceWidth + TextCharacterString[i].Metrics.AdvanceX
+        for c := Line.StartCluster to Line.LastCluster do
+        begin
+          if Line.Run.Clusters[c].IsWhitespace then
+            SpaceWidth := SpaceWidth + Line.Run.Clusters[c].AdvanceX
           else
-          if (i > Line.StartIndex) and (TextCharacterString[i-1].UnicodeCategory <> TUnicodeCategory.ucSpaceSeparator) then
+          if (c > Line.StartCluster) and (not Line.Run.Clusters[c - 1].IsWhitespace) then
             Inc(InterCharCount);
-
+        end;
 
         JustificationSpace := ARect.Width - Line.Width + SpaceWidth;
 
         // Interword spacing
-        if (SpaceWidth > 0) then
+        if (SpaceWidth > 0.0) then
         begin
-
-           // Ratio between desired space width and current space width
+          // Ratio between desired space width and current space width
           InterWordSpaceFactor := JustificationSpace / SpaceWidth;
 
           // Limit interword spacing
@@ -1017,28 +1578,27 @@ begin
           JustificationSpace := JustificationSpace - SpaceWidth * InterWordSpaceFactor;
         end;
 
-        // Interchar spacing
+        // Interchar spacing (between non-whitespace clusters only)
         if (InterCharCount > 0) and (ATextLayout.MaxInterCharSpaceFactor > 0.0) then
         begin
 
           // Remaining width not handled by interword spacing
-          if (JustificationSpace  > 0) and (ATextLayout.MaxInterCharSpaceFactor > 0) then
+          if (JustificationSpace > 0.0) then
           begin
-
-            // How much extra space per character pair?
+            // How much extra space per cluster pair?
             InterCharSpace := JustificationSpace / InterCharCount;
 
             // Limit interchar spacing
             if (InterCharSpace > FontFaceMetrics.EMSpaceWidth * ATextLayout.MaxInterCharSpaceFactor) then
               InterCharSpace := FontFaceMetrics.EMSpaceWidth * ATextLayout.MaxInterCharSpaceFactor
             else
-            if (InterCharSpace < 0) then
+            if (InterCharSpace < 0.0) then
               InterCharSpace := 0.0;
 
             JustificationSpace := JustificationSpace - InterCharCount * InterCharSpace;
-
           end else
             InterCharSpace := 0.0;
+
         end;
 
         // If we can't justify then we might as well not try as it just makes the line
@@ -1055,28 +1615,41 @@ begin
       if (TextPath <> nil) then
         TextPath.BeginUpdate;
 
-        // Remove LSB from first character so it aligns against the margin
-      if (Line.StartIndex <= Line.LastIndex) then
+      // Remove LSB from first cluster so it aligns against the margin
+      if (Line.ClusterCount > 0) then
       begin
         if (X < XMin) then
           XMin := X;
 
         if (ATextLayout.TrimSideBearings) then
-          X := X - TextCharacterString[Line.StartIndex].Metrics.LeftSideBearing;
+          X := X - GetClusterLSB(AFontFace, Line.Run, Line.StartCluster);
       end;
 
-      for i := Line.StartIndex to Line.LastIndex do
+      for c := Line.StartCluster to Line.LastCluster do
       begin
+        Cluster := Line.Run.Clusters[c];
+        ClusterAdvanceX := Cluster.AdvanceX;
+
+        // Apply horizontal justification
+        if (AlignmentHorizontal = TextAlignHorJustify) then
+        begin
+          if Cluster.IsWhitespace then
+            ClusterAdvanceX := ClusterAdvanceX * InterWordSpaceFactor
+          else
+          if (c < Line.LastCluster) and (not Line.Run.Clusters[c + 1].IsWhitespace) then
+            ClusterAdvanceX := ClusterAdvanceX + InterCharSpace;
+        end;
 
         if (ATextLayout.ClipLayout) then
         begin
           // Clip to left side
-          Skip := (X + TextCharacterString[i].Metrics.AdvanceX < ClipRect.Left);
+          Skip := (X + ClusterAdvanceX < ClipRect.Left);
 
           // Clip to right side
           if (ATextLayout.TrimSideBearings) then
           begin
-            if (X - TextCharacterString[i].Metrics.LeftSideBearing > ClipRect.Right) then
+            ClusterLSB := GetClusterLSB(AFontFace, Line.Run, c);
+            if (X - ClusterLSB > ClipRect.Right) then
               break;
           end else
           if (X > ClipRect.Right) then
@@ -1084,35 +1657,36 @@ begin
         end else
           Skip := False;
 
-        AdvanceX := TextCharacterString[i].Metrics.AdvanceX;
-
-        // Apply horizontal justification
-        if (AlignmentHorizontal = TextAlignHorJustify) then
+        (*
+        ** Output all shaped glyphs in this cluster
+        *)
+        for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
         begin
+          Glyph := Line.Run.Glyphs[g];
 
-          if (TextCharacterString[i].UnicodeCategory = TUnicodeCategory.ucSpaceSeparator) then
-            AdvanceX := AdvanceX * InterWordSpaceFactor
+          if (not Skip) and (TextPath <> nil) then
+            AFontFace.GetGlyphOutline(Glyph.GlyphID, GlyphMetrics, TextPath, X + Glyph.AdvanceOffset, Y - Glyph.AscenderOffset);
+
+          // Advance horizontally to next glyph
+          if (AlignmentHorizontal = TextAlignHorJustify) and Cluster.IsWhitespace then
+            X := X + Glyph.AdvanceX * InterWordSpaceFactor
           else
-          if (i < Line.LastIndex) and (TextCharacterString[i+1].UnicodeCategory <> TUnicodeCategory.ucSpaceSeparator) then
-            AdvanceX := AdvanceX + InterCharSpace;
-
+            X := X + Glyph.AdvanceX;
         end;
 
-
-        (*
-        ** Output character glyph
-        *)
-        if (not Skip) then
-          AFontFace.GetGlyphOutline(TextCharacterString[i].GlyphID, GlyphMetrics, TextPath, X, Y);
-
-        // Advance horizontally to next char
-        X := X + AdvanceX;
+        // Add inter-cluster justification space after the cluster's last glyph
+        if (AlignmentHorizontal = TextAlignHorJustify) and
+           (not Cluster.IsWhitespace) and
+           (c < Line.LastCluster) and
+           (not Line.Run.Clusters[c + 1].IsWhitespace) then
+          X := X + InterCharSpace;
 
         // Calculate max X excluding RSB
         if (ATextLayout.TrimSideBearings) then
-          LastWidth := X - TextCharacterString[i].Metrics.RightSideBearing
+          LastWidth := X - GetClusterRSB(AFontFace, Line.Run, c)
         else
           LastWidth := X;
+
         if (LastWidth > XMax) then
           XMax := LastWidth;
       end;
@@ -1162,7 +1736,7 @@ end;
 
 //------------------------------------------------------------------------------
 //
-//      TextToPath
+//      ApplyKerning
 //
 //------------------------------------------------------------------------------
 class procedure LayoutEngine.ApplyKerning(const FontFace: IFontFace32; var TextCharacterString: TTextCharacterString);
@@ -1192,12 +1766,22 @@ end;
 
 //------------------------------------------------------------------------------
 //
-//      Text to paragraph
+//      TTextParagraph
 //
 //------------------------------------------------------------------------------
 function TTextParagraph.GetLastIndex: integer;
 begin
   Result := StartIndex + Count - 1;
+end;
+
+//------------------------------------------------------------------------------
+//
+//      TShapedLine
+//
+//------------------------------------------------------------------------------
+function TShapedLine.GetLastCluster: Integer;
+begin
+  Result := StartCluster + ClusterCount - 1;
 end;
 
 //------------------------------------------------------------------------------
