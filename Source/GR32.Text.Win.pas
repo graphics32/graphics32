@@ -57,12 +57,29 @@ uses
   GR32.Text.Layout,
   GR32.Text.FontFace,
   GR32.Text.Cache,
-  GR32.Text.Win.GDI;
+  GR32.Text.Win.GDI,
+  GR32.Text.Win.DirectWrite;
 
 type
   TFontData = GR32.Text.Win.GDI.TFontData;
   IFontItem = GR32.Text.Win.GDI.IFontItem;
   TFontFace32 = GR32.Text.Win.GDI.TGDIFontFace32;
+
+
+//------------------------------------------------------------------------------
+//
+//      Windows Text Provider Selection
+//
+//------------------------------------------------------------------------------
+type
+  TWindowsTextProvider = (
+    wtpAuto,            // Default: DirectWrite primary, automatic fallback to Uniscribe + GDI
+    wtpDirectWrite,     // Force DirectWrite (raises if unavailable)
+    wtpUniscribeGDI     // Force Uniscribe + GDI
+  );
+
+function GetWindowsTextProvider: TWindowsTextProvider;
+procedure SetWindowsTextProvider(AProvider: TWindowsTextProvider);
 
 
 //------------------------------------------------------------------------------
@@ -87,7 +104,9 @@ type
 //------------------------------------------------------------------------------
 type
   TextToolsWin = record
-    class function CreateShaper: ITextShaper32; static;
+    class function CreateFontFace(AFont: HFont): IFontFace32; static;
+    class function CreateShaper(const AFontFace: IFontFace32 = nil): ITextShaper32; static;
+    class procedure CreateFontFaceAndShaper(AFont: HFont; out AFontFace: IFontFace32; out AShaper: ITextShaper32); static;
 
     class procedure TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; AFlags: Cardinal = 0); overload; static;
     class procedure TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; const ALayout: TTextLayout); overload; static;
@@ -126,15 +145,79 @@ implementation
 uses
   GR32.Text.Unicode;
 
+var
+  GWindowsTextProvider: TWindowsTextProvider = wtpAuto;
+
+function GetWindowsTextProvider: TWindowsTextProvider;
+begin
+  Result := GWindowsTextProvider;
+end;
+
+procedure SetWindowsTextProvider(AProvider: TWindowsTextProvider);
+begin
+  GWindowsTextProvider := AProvider;
+end;
+
 
 //------------------------------------------------------------------------------
 //
 //      TextToolsWin
 //
 //------------------------------------------------------------------------------
-class function TextToolsWin.CreateShaper: ITextShaper32;
+class procedure TextToolsWin.CreateFontFaceAndShaper(AFont: HFont; out AFontFace: IFontFace32; out AShaper: ITextShaper32);
 begin
-  Result := TUniscribeTextShaper32.Create;
+  case GWindowsTextProvider of
+    wtpDirectWrite:
+      begin
+        AFontFace := TDWriteFontFace32.Create(AFont);
+        AShaper := TDWriteTextShaper32.Create;
+      end;
+
+    wtpUniscribeGDI:
+      begin
+        AFontFace := TGDIFontFace32.Create(AFont);
+        AShaper := TUniscribeTextShaper32.Create;
+      end;
+  else
+    // wtpAuto: DirectWrite primary with transparent per-font fallback to Uniscribe + GDI
+    if TDWriteFontFace32.TryCreate(AFont, AFontFace) then
+      AShaper := TDWriteTextShaper32.Create
+    else
+    begin
+      AFontFace := TGDIFontFace32.Create(AFont);
+      AShaper := TUniscribeTextShaper32.Create;
+    end;
+  end;
+end;
+
+class function TextToolsWin.CreateFontFace(AFont: HFont): IFontFace32;
+var
+  Shaper: ITextShaper32;
+begin
+  CreateFontFaceAndShaper(AFont, Result, Shaper);
+end;
+
+class function TextToolsWin.CreateShaper(const AFontFace: IFontFace32): ITextShaper32;
+begin
+  if (AFontFace <> nil) then
+  begin
+    if (AFontFace is TDWriteFontFace32) then
+      Exit(TDWriteTextShaper32.Create);
+    if (AFontFace is TGDIFontFace32) then
+      Exit(TUniscribeTextShaper32.Create);
+  end;
+
+  case GWindowsTextProvider of
+    wtpDirectWrite:
+      Result := TDWriteTextShaper32.Create;
+    wtpUniscribeGDI:
+      Result := TUniscribeTextShaper32.Create;
+  else
+    if IsDirectWriteAvailable then
+      Result := TDWriteTextShaper32.Create
+    else
+      Result := TUniscribeTextShaper32.Create;
+  end;
 end;
 
 class procedure TextToolsWin.TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; const ALayout: TTextLayout);
@@ -143,8 +226,7 @@ var
   FontFace: IFontFace32;
   Shaper: ITextShaper32;
 begin
-  FontFace := TFontFace32.Create(AFont);
-  Shaper := CreateShaper;
+  CreateFontFaceAndShaper(AFont, FontFace, Shaper);
 
   FontFace.BeginSession;
 
@@ -211,7 +293,7 @@ class function TextToolsWin.GetFontFaceMetrics(AFont: HFont; const ATextLayout: 
 var
   FontFace: IFontFace32;
 begin
-  FontFace := TFontFace32.Create(AFont);
+  FontFace := CreateFontFace(AFont);
 
   Result := FontFace.GetFontFaceMetrics(ATextLayout, AFontFaceMetrics);
 end;
@@ -234,7 +316,7 @@ begin
     Exit;
   end;
 
-  FontFace := TFontFace32.Create(AFont);
+  FontFace := CreateFontFace(AFont);
   FontFace.GetGlyphIDs(CodePoints, Glyphs);
 
   SetLength(GlyphMetrics, Length(Glyphs));
@@ -256,8 +338,7 @@ var
 begin
   Result := ARect;
 
-  FontFace := TFontFace32.Create(AFont);
-  Shaper := CreateShaper;
+  CreateFontFaceAndShaper(AFont, FontFace, Shaper);
 
   LayoutEngine.TextToPath(FontFace, Shaper, nil, Result, AText, ALayout);
 end;
@@ -297,7 +378,7 @@ end;
 //------------------------------------------------------------------------------
 function TFontFaceProvider.CreateFontFace(AFont: TFont): IFontFace32;
 begin
-  Result := TFontFace32.Create(AFont.Handle);
+  Result := TextToolsWin.CreateFontFace(AFont.Handle);
 end;
 
 
