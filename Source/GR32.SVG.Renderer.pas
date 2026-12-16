@@ -474,6 +474,11 @@ var
     *)
     ClipLayout:                 True;
     ClipRaster:                 True;
+
+    (*
+    ** OpenType features
+    *)
+    Features:                   nil;
   );
 
 //------------------------------------------------------------------------------

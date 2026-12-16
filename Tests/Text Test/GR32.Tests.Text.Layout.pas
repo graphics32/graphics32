@@ -66,6 +66,7 @@ type
     procedure TestJustification;
     procedure TestTextToPathEmptyWithKerning;
     procedure TestCanvas32MeasureAndRenderText;
+    procedure TestOpenTypeFeatureHelpers;
   end;
 
 implementation
@@ -476,6 +477,43 @@ begin
   finally
     Bmp.Free;
   end;
+end;
+
+procedure TTestTextLayout.TestOpenTypeFeatureHelpers;
+var
+  Tag: TOpenTypeTag;
+  Feature: TTextFontFeature;
+begin
+  Tag := 'kern';
+  CheckTrue(Tag = OT_TAG_KERN);
+  CheckEquals('kern', Tag.AsString);
+  CheckEquals(Cardinal($6E72656B), Tag.AsCardinal, 'Little-endian 4CC layout must match DirectWrite/Uniscribe');
+
+  Tag := TOpenTypeTag.Create('liga');
+  CheckTrue(Tag = OT_TAG_LIGA);
+  CheckTrue(Tag <> OT_TAG_KERN);
+
+  // Short tags are right-padded with spaces per OpenType spec
+  Tag := 'ab';
+  CheckEquals('ab  ', Tag.AsString);
+
+  CheckTrue(TryParseOpenTypeTag('smcp', Tag));
+  CheckTrue(Tag = OT_TAG_SMCP);
+
+  CheckFalse(TryParseOpenTypeTag('ker', Tag));
+  CheckFalse(TryParseOpenTypeTag('kerns', Tag));
+  CheckFalse(TryParseOpenTypeTag('k'#0'rn', Tag));
+  CheckFalse(TryParseOpenTypeTag('k'#$00E9'rn', Tag));
+
+  Feature := MakeFontFeature('liga', 0);
+  CheckTrue(Feature.Tag = OT_TAG_LIGA);
+  CheckEquals(Cardinal(0), Feature.Value);
+
+  Feature := MakeFontFeature(OT_TAG_TNUM, 1);
+  CheckTrue(Feature.Tag = OT_TAG_TNUM);
+  CheckEquals(Cardinal(1), Feature.Value);
+
+  CheckEquals(0, Length(DefaultTextLayout.Features));
 end;
 
 initialization

@@ -46,20 +46,11 @@ uses
 
 //------------------------------------------------------------------------------
 //
-//      TTextBreakCategory
+//      TTextBreakCategory (re-exported from GR32.Text.Types)
 //
 //------------------------------------------------------------------------------
-// Specifies the breakability of a character.
-// Used by the word-break/word-wrap algorithm in BreakParagraph.
-//------------------------------------------------------------------------------
 type
-  TTextBreakCategory = (
-    TextBreakUnknown,           // The breakability hasn't been determined yet
-    TextBreakNoBreak,           // The line can not be broken before the character
-    TextBreakBreakable,         // The line can be broken before the character
-    TextBreakLine,              // Line break; The line must be broken before the character
-    TextBreakParagraph          // Paragraph break; The line must be broken before the character
-  );
+  TTextBreakCategory = GR32.Text.Types.TTextBreakCategory;
 
 
 //------------------------------------------------------------------------------

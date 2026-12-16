@@ -108,6 +108,145 @@ type
   TGlyphStringKerning = TArray<Single>;
 
 
+//------------------------------------------------------------------------------
+//
+//      TTableName & TOpenTypeTag
+//
+//------------------------------------------------------------------------------
+// 4-byte OpenType tag (adapted from TPascalTypeTag in PascalType2).
+// Stored in little-endian memory order matching DirectWrite
+// (DWRITE_MAKE_OPENTYPE_TAG) and Uniscribe (OPENTYPE_TAG).
+//------------------------------------------------------------------------------
+type
+  TTableName = array[0..3] of AnsiChar;
+
+  TTableNames = TArray<TTableName>;
+
+type
+  TOpenTypeTag = record
+  private
+    function GetAsString: string;
+  public
+    constructor Create(const Value: Integer); overload;
+    constructor Create(const Value: string); overload;
+    constructor Create(const Value: AnsiString); overload;
+
+    class operator Equal(const Lhs, Rhs: TOpenTypeTag): Boolean; {$ifdef UseInlining} inline; {$endif}
+    class operator NotEqual(const Lhs, Rhs: TOpenTypeTag): Boolean; {$ifdef UseInlining} inline; {$endif}
+
+    class operator Implicit(const Value: AnsiString): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
+    class operator Implicit(const Value: string): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
+    class operator Implicit(const Value: TTableName): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
+    class operator Implicit(const Value: Integer): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
+    class operator Explicit(const Value: TOpenTypeTag): string; {$ifdef UseInlining} inline; {$endif}
+    class operator Explicit(const Value: TOpenTypeTag): AnsiString; {$ifdef UseInlining} inline; {$endif}
+    class operator Explicit(const Value: TOpenTypeTag): Integer; {$ifdef UseInlining} inline; {$endif}
+    class operator Explicit(const Value: TOpenTypeTag): Cardinal; {$ifdef UseInlining} inline; {$endif}
+    class operator Explicit(const Value: TOpenTypeTag): TTableName; {$ifdef UseInlining} inline; {$endif}
+
+    property AsString: string read GetAsString;
+  case Integer of
+    0: (AsCardinal : Cardinal);
+    1: (AsInteger  : Integer);
+    2: (AsTableName: TTableName);
+  end;
+
+  TOpenTypeTags = TArray<TOpenTypeTag>;
+
+  TTextFontFeature = record
+    Tag: TOpenTypeTag;          // 4-byte OpenType tag, e.g. 'kern', 'liga', OT_TAG_KERN
+    Value: Cardinal;            // Feature parameter: 0 = disabled, 1 = enabled (or alternate index 1..N)
+  end;
+
+  TTextFontFeatures = TArray<TTextFontFeature>;
+
+const
+  // Common OpenType feature tags
+  OT_TAG_KERN: TOpenTypeTag = (AsTableName: 'kern');
+  OT_TAG_LIGA: TOpenTypeTag = (AsTableName: 'liga');
+  OT_TAG_CLIG: TOpenTypeTag = (AsTableName: 'clig');
+  OT_TAG_DLIG: TOpenTypeTag = (AsTableName: 'dlig');
+  OT_TAG_CALT: TOpenTypeTag = (AsTableName: 'calt');
+  OT_TAG_SMCP: TOpenTypeTag = (AsTableName: 'smcp');
+  OT_TAG_TNUM: TOpenTypeTag = (AsTableName: 'tnum');
+  OT_TAG_ONUM: TOpenTypeTag = (AsTableName: 'onum');
+
+function TryParseOpenTypeTag(const ATagStr: string; out ATag: TOpenTypeTag): Boolean;
+function MakeFontFeature(const ATag: TOpenTypeTag; AValue: Cardinal = 1): TTextFontFeature; {$ifdef UseInlining}inline;{$endif}
+
+
+//------------------------------------------------------------------------------
+//
+//      TTextBreakCategory
+//
+//------------------------------------------------------------------------------
+// Specifies the breakability of a character/cluster.
+// Used by the word-break/word-wrap algorithm in LayoutEngine.
+//------------------------------------------------------------------------------
+type
+  TTextBreakCategory = (
+    TextBreakUnknown,           // The breakability hasn't been determined yet
+    TextBreakNoBreak,           // The line can not be broken before the character/cluster
+    TextBreakBreakable,         // The line can be broken before/at the character/cluster
+    TextBreakLine,              // Line break; The line must be broken before the character/cluster
+    TextBreakParagraph          // Paragraph break; The line must be broken before the character/cluster
+  );
+
+
+//------------------------------------------------------------------------------
+//
+//      Shaped glyph and cluster types
+//
+//------------------------------------------------------------------------------
+// Represents the output of OpenType text shaping (GSUB/GPOS):
+// - TShapedGlyph32 holds a positioned font glyph ID with contextual advance
+//   and 2D GPOS placement offsets (distinct from intrinsic TGlyphMetrics32).
+// - TTextClusterInfo32 maps a character cluster in UTF-16 source text to its
+//   corresponding range of shaped glyphs.
+// - TShapedGlyphRun32 bundles the shaped glyphs, clusters, and font face.
+//------------------------------------------------------------------------------
+type
+  TShapedGlyphFlag = (
+    sgfClusterStart,            // First glyph of a character cluster
+    sgfUnsafeToBreak,           // Breaking at this cluster requires re-shaping adjacent sub-runs
+    sgfWhitespace,              // Cluster represents breakable/stretchable whitespace
+    sgfZeroWidth                // Zero-width format/mark glyph
+  );
+  TShapedGlyphFlags = set of TShapedGlyphFlag;
+
+  TShapedGlyph32 = record
+    GlyphID: Cardinal;          // Font glyph index (0 = .notdef)
+    Cluster: Integer;           // 0-based UTF-16 WideChar index within the shaped run/paragraph
+    AdvanceX: Single;           // Contextual horizontal advance (includes GPOS kerning)
+    AdvanceY: Single;           // Contextual vertical advance (0 for horizontal scripts)
+    AdvanceOffset: Single;      // GPOS horizontal placement offset (du)
+    AscenderOffset: Single;     // GPOS vertical placement offset (dv, positive = up)
+    Flags: TShapedGlyphFlags;
+  end;
+
+  TShapedGlyphs32 = TArray<TShapedGlyph32>;
+
+  TTextClusterInfo32 = record
+    TextIndex: Integer;         // 0-based UTF-16 index of cluster start
+    TextLength: Integer;        // Number of UTF-16 WideChars in this cluster (>= 1)
+    GlyphIndex: Integer;        // Index into TShapedGlyphs32 of first glyph in cluster
+    GlyphCount: Integer;        // Number of glyphs produced by this cluster (>= 1)
+    BreakCategory: TTextBreakCategory;
+    IsWhitespace: Boolean;
+    UnsafeToBreak: Boolean;
+    AdvanceX: Single;           // Sum of AdvanceX across glyphs in this cluster
+  end;
+
+  TTextClusters32 = TArray<TTextClusterInfo32>;
+
+  TShapedGlyphRun32 = record
+    FontFace: IUnknown;         // IFontFace32 reference (allows future multi-font fallback runs)
+    Glyphs: TShapedGlyphs32;
+    Clusters: TTextClusters32;
+    IsRightToLeft: Boolean;     // Reserved for future BiDi support (False for LTR)
+  end;
+
+
 
 //------------------------------------------------------------------------------
 //
@@ -344,6 +483,11 @@ type
     ClipLayout: boolean;                // Clip lines/glyphs during layout
     ClipRaster: boolean;                // Clip during path rasterization
 
+    (*
+    ** OpenType features
+    *)
+    Features: TTextFontFeatures;        // Optional explicit OpenType feature overrides
+
     // Not implemented
     // CharacterTracking: Single;
     // SpaceTracking: Single;
@@ -394,6 +538,11 @@ var
     *)
     ClipLayout:                 True;
     ClipRaster:                 False;
+
+    (*
+    ** OpenType features
+    *)
+    Features:                   nil;
   );
 
 
@@ -415,6 +564,131 @@ function LayoutToTextFlags(const ALayout: TTextLayout): Cardinal;
 //------------------------------------------------------------------------------
 
 implementation
+
+
+//------------------------------------------------------------------------------
+//
+//      TOpenTypeTag
+//
+//------------------------------------------------------------------------------
+constructor TOpenTypeTag.Create(const Value: Integer);
+begin
+  Self.AsInteger := Value;
+end;
+
+constructor TOpenTypeTag.Create(const Value: AnsiString);
+begin
+  Self.AsTableName := '    ';
+  case Length(Value) of
+    0    : ;
+    1..4 : Move(Value[1], Self.AsTableName[0], Length(Value));
+  else
+    Move(Value[1], Self.AsTableName[0], 4);
+  end;
+end;
+
+constructor TOpenTypeTag.Create(const Value: string);
+begin
+  Create(AnsiString(Value));
+end;
+
+function TOpenTypeTag.GetAsString: string;
+begin
+  Result := string(AsTableName);
+end;
+
+class operator TOpenTypeTag.Equal(const Lhs, Rhs: TOpenTypeTag): Boolean;
+begin
+  Result := Lhs.AsInteger = Rhs.AsInteger;
+end;
+
+class operator TOpenTypeTag.NotEqual(const Lhs, Rhs: TOpenTypeTag): Boolean;
+begin
+  Result := Lhs.AsInteger <> Rhs.AsInteger;
+end;
+
+class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): string;
+begin
+  Result := string(Value.AsTableName);
+end;
+
+class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): AnsiString;
+begin
+  Result := Value.AsTableName;
+end;
+
+class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): Integer;
+begin
+  Result := Value.AsInteger;
+end;
+
+class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): Cardinal;
+begin
+  Result := Value.AsCardinal;
+end;
+
+class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): TTableName;
+begin
+  Result := Value.AsTableName;
+end;
+
+class operator TOpenTypeTag.Implicit(const Value: AnsiString): TOpenTypeTag;
+begin
+  Result.AsTableName := '    ';
+  case Length(Value) of
+    0    : ;
+    1..4 : Move(Value[1], Result.AsTableName[0], Length(Value));
+  else
+    Move(Value[1], Result.AsTableName[0], 4);
+  end;
+end;
+
+class operator TOpenTypeTag.Implicit(const Value: string): TOpenTypeTag;
+begin
+  Result := AnsiString(Value);
+end;
+
+class operator TOpenTypeTag.Implicit(const Value: TTableName): TOpenTypeTag;
+begin
+  Move(Value[0], Result.AsTableName[0], 4);
+end;
+
+class operator TOpenTypeTag.Implicit(const Value: Integer): TOpenTypeTag;
+begin
+  Result.AsInteger := Value;
+end;
+
+//------------------------------------------------------------------------------
+//
+//      OpenType feature tag helpers
+//
+//------------------------------------------------------------------------------
+function TryParseOpenTypeTag(const ATagStr: string; out ATag: TOpenTypeTag): Boolean;
+var
+  i: Integer;
+  Ch: Word;
+begin
+  ATag.AsCardinal := 0;
+  if (Length(ATagStr) <> 4) then
+    Exit(False);
+
+  for i := 1 to 4 do
+  begin
+    Ch := Ord(ATagStr[i]);
+    // OpenType tags consist of 4 printable ASCII characters ($20..$7E)
+    if (Ch < $20) or (Ch > $7E) then
+      Exit(False);
+    ATag.AsTableName[i - 1] := AnsiChar(Ch);
+  end;
+
+  Result := True;
+end;
+
+function MakeFontFeature(const ATag: TOpenTypeTag; AValue: Cardinal): TTextFontFeature;
+begin
+  Result.Tag := ATag;
+  Result.Value := AValue;
+end;
 
 
 //------------------------------------------------------------------------------
