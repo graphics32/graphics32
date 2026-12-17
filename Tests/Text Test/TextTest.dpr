@@ -14,7 +14,8 @@ uses
   GR32.Tests.Text.Unicode in 'GR32.Tests.Text.Unicode.pas',
   GR32.Tests.Text.Cache in 'GR32.Tests.Text.Cache.pas',
   GR32.Tests.Text.Layout in 'GR32.Tests.Text.Layout.pas',
-  GR32.Tests.Text.Shaping in 'GR32.Tests.Text.Shaping.pas';
+  GR32.Tests.Text.Shaping in 'GR32.Tests.Text.Shaping.pas',
+  GR32.Tests.Text.Render in 'GR32.Tests.Text.Render.pas';
 
 procedure SetAllEnabled(const ATest: ITest; AEnabled: Boolean);
 var

@@ -96,6 +96,7 @@
         <DCCReference Include="GR32.Tests.Text.Cache.pas"/>
         <DCCReference Include="GR32.Tests.Text.Layout.pas"/>
         <DCCReference Include="GR32.Tests.Text.Shaping.pas"/>
+        <DCCReference Include="GR32.Tests.Text.Render.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>
