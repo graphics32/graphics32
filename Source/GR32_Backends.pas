@@ -60,6 +60,7 @@ uses
 
   GR32,
   GR32.Text.Types,
+  GR32.Text.FontFace,
   GR32_Containers,
   GR32_Paths;
 
@@ -102,13 +103,23 @@ type
     function GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
   end;
 
+  ITextShapingSupport = interface(IUnknown)
+    ['{A41E7B29-6C50-48D3-9A18-2E7F0C4D91B6}']
+    function GetFontFace: IFontFace32;
+    function GetTextShaper: ITextShaper32;
+    function ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): Boolean;
+    procedure ShapedGlyphsToPath(Path: TCustomPath; const X, Y: TFloat; const ShapedRun: TShapedGlyphRun32);
+    function GetGlyphOutline(GlyphID: Cardinal; Path: TCustomPath; const OffsetX: TFloat = 0; const OffsetY: TFloat = 0): Boolean;
+    function GetSingleGlyphMetrics(GlyphID: Cardinal; out Metrics: TGlyphMetrics32): Boolean;
+  end;
+
   IFontKerningSupport = interface(IUnknown)
     ['{8FB32566-DF88-4897-AAC1-7E49BF20D3B3}']
     function GetCodepointKerningPair(FirstCodepoint, SecondCodepoint: Cardinal): Single;
     function GetCodepointKerningPairs(const Codepoints: TCodepointString): TGlyphStringKerning;
     function GetGlyphKerningPair(FirstGlyph, SecondGlyph: Cardinal): Single;
     function GetGlyphKerningPairs(const Glyphs: TGlyphString): TGlyphStringKerning;
-  end;
+  end deprecated 'Use ITextShapingSupport / shaped glyph runs instead';
 
   ICanvasSupport = interface(IUnknown)
     ['{5ACFEEC7-0123-4AD8-8AE6-145718438E01}']
