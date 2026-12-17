@@ -5504,12 +5504,18 @@ var
   BlendMemEx: TBlendMemEx;
   WrapProc: TWrapProc;
 begin
-  if (FRadius.X <= 0) or (FRadius.Y <= 0) then
-    Exit;
-
-  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   ColorLUT := FGradientLUT.Color32Ptr;
   Mask := Integer(FGradientLUT.Mask);
+
+  if (FRadius.X <= 0) or (FRadius.Y <= 0) then
+  begin
+    // Per SVG specification, a zero-radius radial gradient fills the area
+    // with the color and opacity of the last gradient stop.
+    FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
+    Exit;
+  end;
+
+  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   MaskF := Mask;
 
   case FWrapMode of
