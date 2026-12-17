@@ -54,6 +54,9 @@ uses
 type
   TPaintServerRenderer = class abstract
   public
+    // TryGetSolidColor returns True if the node can be painted using a solid
+    // color (returned in AColor), as opposed to for example, a gradient.
+    class function TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean; virtual;
     class function CreateFiller(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; const ABounds: TFloatRect; AOpacity: Single = 1.0): TCustomPolygonFiller; virtual;
   end;
 
@@ -93,6 +96,7 @@ type
     class function ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AStop: TSvgGradientStop; AOpacity: Single): TColor32; overload;
     class function ResolveStopColor(ARenderer: TSvgRenderer; AColorContext: TSvgNode; const AColor: TSvgColor; AOpacity: Single): TColor32; overload;
   public
+    class function TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean; override;
     class function CreateFiller(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; const ABounds: TFloatRect; AOpacity: Single = 1.0): TCustomPolygonFiller; override;
   end;
 
@@ -110,6 +114,8 @@ type
   TPaintServerRendererLinearGradient = class abstract(TPaintServerRendererGradient)
   protected
     class function DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller; override;
+  public
+    class function TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean; override;
   end;
 
 
@@ -124,6 +130,8 @@ type
   TPaintServerRendererRadialGradient = class abstract(TPaintServerRendererGradient)
   protected
     class function DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller; override;
+  public
+    class function TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean; override;
   end;
 
 
@@ -173,6 +181,12 @@ uses
 //      TPaintServerRenderer
 //
 //------------------------------------------------------------------------------
+class function TPaintServerRenderer.TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean;
+begin
+  AColor := 0;
+  Result := False;
+end;
+
 class function TPaintServerRenderer.CreateFiller(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller;
 begin
   Result := nil;
@@ -184,6 +198,23 @@ end;
 //      TPaintServerRendererGradient
 //
 //------------------------------------------------------------------------------
+
+class function TPaintServerRendererGradient.TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean;
+var
+  GradNode: TSvgGradientNode;
+begin
+  AColor := 0;
+  Result := False;
+  if (ANode = nil) or (not TSvgGradientNode(ANode).CanFill) then
+    Exit;
+
+  GradNode := TSvgGradientNode(ANode);
+  if (GradNode.Stops.Count = 1) then
+  begin
+    AColor := ResolveStopColor(ARenderer, GradNode, GradNode.Stops[0], AOpacity);
+    Result := True;
+  end;
+end;
 
 class function TPaintServerRendererGradient.CreateFiller(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller;
 begin
@@ -277,6 +308,39 @@ end;
 //
 //------------------------------------------------------------------------------
 
+class function TPaintServerRendererLinearGradient.TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean;
+var
+  LinearNode: TSvgLinearGradientNode;
+  x1, y1, x2, y2: Single;
+begin
+  Result := inherited TryGetSolidColor(ARenderer, ANode, AOpacity, AColor);
+  if Result or (ANode = nil) or (not TSvgGradientNode(ANode).CanFill) then
+    Exit;
+
+  LinearNode := TSvgLinearGradientNode(ANode);
+  if (LinearNode.GradientUnits = guObjectBoundingBox) then
+  begin
+    x1 := LinearNode.GetSizePx(LinearNode.X1, 1.0);
+    y1 := LinearNode.GetSizePx(LinearNode.Y1, 1.0);
+    x2 := LinearNode.GetSizePx(LinearNode.X2, 1.0);
+    y2 := LinearNode.GetSizePx(LinearNode.Y2, 1.0);
+  end else
+  begin
+    x1 := LinearNode.GetSizePx(LinearNode.X1, ARenderer.ViewportRect.Width);
+    y1 := LinearNode.GetSizePx(LinearNode.Y1, ARenderer.ViewportRect.Height);
+    x2 := LinearNode.GetSizePx(LinearNode.X2, ARenderer.ViewportRect.Width);
+    y2 := LinearNode.GetSizePx(LinearNode.Y2, ARenderer.ViewportRect.Height);
+  end;
+
+  // Per SVG specification, if x1 = x2 and y1 = y2, the area is painted
+  // as a single color using the color and opacity of the last gradient stop.
+  if (x1 = x2) and (y1 = y2) then
+  begin
+    AColor := ResolveStopColor(ARenderer, LinearNode, LinearNode.Stops[LinearNode.Stops.Count - 1], AOpacity);
+    Result := True;
+  end;
+end;
+
 class function TPaintServerRendererLinearGradient.DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller;
 var
   BoundsWidth, BoundsHeight: Single;
@@ -288,16 +352,16 @@ var
 begin
   BoundsWidth := ABounds.Width;
   BoundsHeight := ABounds.Height;
-  if BoundsWidth <= 0 then
+  if (BoundsWidth <= 0) then
     BoundsWidth := 1.0;
-  if BoundsHeight <= 0 then
+  if (BoundsHeight <= 0) then
     BoundsHeight := 1.0;
 
   Transform.Matrix := AGradNode.Transform;
 
   LinearNode := TSvgLinearGradientNode(AGradNode);
 
-  if LinearNode.GradientUnits = guObjectBoundingBox then
+  if (LinearNode.GradientUnits = guObjectBoundingBox) then
   begin
     PointStart.X := LinearNode.GetSizePx(LinearNode.X1, 1.0);
     PointStart.Y := LinearNode.GetSizePx(LinearNode.Y1, 1.0);
@@ -344,6 +408,35 @@ end;
 //      TPaintServerRendererRadialGradient
 //
 //------------------------------------------------------------------------------
+class function TPaintServerRendererRadialGradient.TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean;
+var
+  RadialNode: TSvgRadialGradientNode;
+  r: Single;
+begin
+  AColor := 0;
+  Result := False;
+  if (ANode = nil) or (not TSvgGradientNode(ANode).CanFill) then
+    Exit;
+
+  RadialNode := TSvgRadialGradientNode(ANode);
+  if (RadialNode.GradientUnits = guObjectBoundingBox) then
+    r := RadialNode.GetSizePx(RadialNode.R, 1.0)
+  else
+    r := RadialNode.GetSizePx(RadialNode.R, ARenderer.ViewportRect);
+
+  // Per SVG specification, a negative radius is an error (invalid gradient).
+  if (r < 0) then
+    Exit;
+
+  // Per SVG specification, a zero radius (or a single stop) paints the area
+  // as a single color using the color and opacity of the last gradient stop.
+  if (r = 0) or (RadialNode.Stops.Count = 1) then
+  begin
+    AColor := ResolveStopColor(ARenderer, RadialNode, RadialNode.Stops[RadialNode.Stops.Count - 1], AOpacity);
+    Result := True;
+  end;
+end;
+
 class function TPaintServerRendererRadialGradient.DoCreateFiller(ARenderer: TSvgRenderer; AGradNode: TSvgGradientNode; const ABounds: TFloatRect; AOpacity: Single): TCustomPolygonFiller;
 var
   BoundsWidth, BoundsHeight: Single;
@@ -356,16 +449,16 @@ var
 begin
   BoundsWidth := ABounds.Width;
   BoundsHeight := ABounds.Height;
-  if BoundsWidth <= 0 then
+  if (BoundsWidth <= 0) then
     BoundsWidth := 1.0;
-  if BoundsHeight <= 0 then
+  if (BoundsHeight <= 0) then
     BoundsHeight := 1.0;
 
   Transform.Matrix := AGradNode.Transform;
 
   RadialNode := TSvgRadialGradientNode(AGradNode);
 
-  if RadialNode.GradientUnits = guObjectBoundingBox then
+  if (RadialNode.GradientUnits = guObjectBoundingBox) then
   begin
     cx := RadialNode.GetSizePx(RadialNode.Cx, 1.0);
     cy := RadialNode.GetSizePx(RadialNode.Cy, 1.0);
@@ -388,6 +481,13 @@ begin
     TotalTransform := Transform * ARenderer.Transformation.Matrix;
   end;
 
+  if (r < 0) then
+  begin
+    // Per SVG specification, a negative radius is an error (invalid gradient).
+    Result := nil;
+    Exit;
+  end;
+
   PointC := FloatPoint(cx, cy);
   PointF := FloatPoint(fx, fy);
 
@@ -401,9 +501,9 @@ begin
 
     ScaleX := GR32_Math.Hypot(TotalTransform.Matrix[0, 0], TotalTransform.Matrix[0, 1]);
     ScaleY := GR32_Math.Hypot(TotalTransform.Matrix[1, 0], TotalTransform.Matrix[1, 1]);
-    if ScaleX > 0 then
+    if (ScaleX > 0) then
       rx := rx * ScaleX;
-    if ScaleY > 0 then
+    if (ScaleY > 0) then
       ry := ry * ScaleY;
   end;
 
@@ -594,16 +694,16 @@ begin
 
   BoundsWidth := ABounds.Width;
   BoundsHeight := ABounds.Height;
-  if BoundsWidth <= 0 then
+  if (BoundsWidth <= 0) then
     BoundsWidth := 1.0;
-  if BoundsHeight <= 0 then
+  if (BoundsHeight <= 0) then
     BoundsHeight := 1.0;
 
   ViewportWidth := ARenderer.ViewportRect.Width;
   ViewportHeight := ARenderer.ViewportRect.Height;
-  if ViewportWidth <= 0 then
+  if (ViewportWidth <= 0) then
     ViewportWidth := 1.0;
-  if ViewportHeight <= 0 then
+  if (ViewportHeight <= 0) then
     ViewportHeight := 1.0;
 
   PatternTransform.Matrix := PatternNode.PatternTransform;
@@ -614,8 +714,8 @@ begin
   // scale yields the user-space bounding box dimensions.
   MatrixScaleX := GR32_Math.Hypot(ARenderer.Transformation.Matrix[0, 0], ARenderer.Transformation.Matrix[0, 1]);
   MatrixScaleY := GR32_Math.Hypot(ARenderer.Transformation.Matrix[1, 0], ARenderer.Transformation.Matrix[1, 1]);
-  if MatrixScaleX <= 0 then MatrixScaleX := 1.0;
-  if MatrixScaleY <= 0 then MatrixScaleY := 1.0;
+  if (MatrixScaleX <= 0) then MatrixScaleX := 1.0;
+  if (MatrixScaleY <= 0) then MatrixScaleY := 1.0;
 
   TileRatioX := BoundsWidth / MatrixScaleX;
   TileRatioY := BoundsHeight / MatrixScaleY;
@@ -625,7 +725,7 @@ begin
   // are defined in normalized bounding box units [0..1] (or percentages) relative to target bounds in user space.
   // Using PatternNode.<Attr>.ToPixels(1.0) correctly evaluates both percentages (50% -> 0.5)
   // and fractions/numbers (0.5 -> 0.5) against the 1.0 normalized reference size.
-  if PatternNode.PatternUnits = guObjectBoundingBox then
+  if (PatternNode.PatternUnits = guObjectBoundingBox) then
   begin
     InvMat := ARenderer.Transformation.Matrix;
     GR32_Transforms.Invert(InvMat);
@@ -649,9 +749,9 @@ begin
 
   MatrixScaleX := GR32_Math.Hypot(TotalTransform.Matrix[0, 0], TotalTransform.Matrix[0, 1]);
   MatrixScaleY := GR32_Math.Hypot(TotalTransform.Matrix[1, 0], TotalTransform.Matrix[1, 1]);
-  if MatrixScaleX <= 0 then
+  if (MatrixScaleX <= 0) then
     MatrixScaleX := 1.0;
-  if MatrixScaleY <= 0 then
+  if (MatrixScaleY <= 0) then
     MatrixScaleY := 1.0;
 
   // When zoomed in, clamp tile bitmap dimensions proportionally so the aspect ratio

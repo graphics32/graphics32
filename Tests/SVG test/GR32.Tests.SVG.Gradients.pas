@@ -56,6 +56,8 @@ type
     procedure TestConicalGradientParsing;
     procedure TestConicalGradientInheritance;
     procedure TestZeroDimensionsObjectBoundingBoxGradientFallback;
+    procedure TestRadialGradientZeroRadius;
+    procedure TestLinearGradientZeroLength;
     procedure TestStopColorInherit;
   end;
 
@@ -385,6 +387,143 @@ begin
 
         // Line 3 (diagonal, x1=10 y1=10 x2=90 y2=90, 2D object bounding box): gradient is valid -> renders painted pixels
         Check(bmp.Pixel[50, 50] <> clWhite32, 'Diagonal line with valid 2D objectBoundingBox gradient should render gradient stroke');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgGradients.TestRadialGradientZeroRadius;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+begin
+  // Per SVG 1.1 / 2 spec, r="0" paints the area as a single color using the
+  // color and opacity of the last gradient stop (regardless of spreadMethod).
+  xml := '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">' +
+         '  <radialGradient id="Gr" cx="50%" cy="50%" r="0">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="red"/>' +
+         '  </radialGradient>' +
+         '  <radialGradient id="GrRepeat" cx="50%" cy="50%" r="0" spreadMethod="repeat">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="blue"/>' +
+         '  </radialGradient>' +
+         '  <radialGradient id="GrNeg" cx="50%" cy="50%" r="-10">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="red"/>' +
+         '  </radialGradient>' +
+         '  <radialGradient id="GrTrans" cx="50%" cy="50%" r="0">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="red" stop-opacity="0"/>' +
+         '  </radialGradient>' +
+         '  <rect x="10" y="10" width="40" height="40" stroke="black" stroke-width="2" fill="url(#Gr)"/>' +
+         '  <rect x="60" y="10" width="40" height="40" fill="url(#GrRepeat)"/>' +
+         '  <rect x="10" y="60" width="40" height="40" fill="url(#GrNeg) lime"/>' +
+         '  <rect x="60" y="60" width="40" height="40" fill="url(#GrTrans) lime"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(120, 120);
+      bmp.Clear(clWhite32);
+
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Rect 1: r="0" with yellow -> red stops must fill solid red
+        CheckEquals(clRed32, bmp.Pixel[30, 30], 'r="0" radialGradient center should be filled with last stop color (red)');
+        CheckEquals(clRed32, bmp.Pixel[15, 15], 'r="0" radialGradient corner should be filled with last stop color (red)');
+
+        // Rect 2: r="0" with spreadMethod="repeat" must still fill solid blue
+        CheckEquals(clBlue32, bmp.Pixel[80, 30], 'r="0" radialGradient with spreadMethod="repeat" should be filled with last stop color (blue)');
+
+        // Rect 3: negative r is invalid -> should fall back to lime
+        CheckEquals(clLime32, bmp.Pixel[30, 80], 'Negative r radialGradient should fall back to fallback color (lime)');
+
+        // Rect 4: r="0" with transparent last stop is valid -> must remain white background, not fallback lime
+        CheckEquals(clWhite32, bmp.Pixel[80, 80], 'r="0" radialGradient with stop-opacity="0" must paint transparent, not fallback');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgGradients.TestLinearGradientZeroLength;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+begin
+  // Per SVG spec, x1=x2 and y1=y2 paints the area with the last stop's color and opacity.
+  xml := '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">' +
+         '  <linearGradient id="LgZero" x1="50%" y1="50%" x2="50%" y2="50%">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="red"/>' +
+         '  </linearGradient>' +
+         '  <linearGradient id="LgZeroRepeat" x1="50%" y1="50%" x2="50%" y2="50%" spreadMethod="repeat">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="blue"/>' +
+         '  </linearGradient>' +
+         '  <linearGradient id="LgSingleStop" x1="0%" y1="0%" x2="100%" y2="0%">' +
+         '    <stop offset="50%" stop-color="green"/>' +
+         '  </linearGradient>' +
+         '  <linearGradient id="LgCollapsedTransform" x1="0%" y1="0%" x2="100%" y2="100%" gradientTransform="scale(0)">' +
+         '    <stop offset="0%" stop-color="yellow"/>' +
+         '    <stop offset="100%" stop-color="purple"/>' +
+         '  </linearGradient>' +
+         '  <rect x="10" y="10" width="40" height="40" fill="url(#LgZero)"/>' +
+         '  <rect x="60" y="10" width="40" height="40" fill="url(#LgZeroRepeat)"/>' +
+         '  <rect x="10" y="60" width="40" height="40" fill="url(#LgSingleStop)"/>' +
+         '  <rect x="60" y="60" width="40" height="40" fill="url(#LgCollapsedTransform)"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(120, 120);
+      bmp.Clear(clWhite32);
+
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Rect 1: zero-length linearGradient must fill solid red both above and below y=50%
+        CheckEquals(clRed32, bmp.Pixel[30, 15], 'Zero-length linearGradient above y1 should be last stop color (red)');
+        CheckEquals(clRed32, bmp.Pixel[30, 45], 'Zero-length linearGradient below y1 should be last stop color (red)');
+
+        // Rect 2: zero-length linearGradient with spreadMethod="repeat" must still fill solid blue
+        CheckEquals(clBlue32, bmp.Pixel[80, 30], 'Zero-length linearGradient with spreadMethod="repeat" should be last stop color (blue)');
+
+        // Rect 3: single-stop linearGradient fills solid green
+        CheckEquals(clGreen32, bmp.Pixel[30, 80], 'Single-stop linearGradient should fill solid green');
+
+        // Rect 4: linearGradient collapsed to zero length by gradientTransform="scale(0)" fills solid purple
+        CheckEquals(clPurple32, bmp.Pixel[80, 65], 'Collapsed-transform linearGradient should fill with last stop color (purple)');
+        CheckEquals(clPurple32, bmp.Pixel[80, 95], 'Collapsed-transform linearGradient bottom should also be last stop color (purple)');
       finally
         renderer.Free;
       end;

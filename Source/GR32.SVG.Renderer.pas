@@ -1882,10 +1882,13 @@ var
   Bounds: TFloatRect;
   Filler: TCustomPolygonFiller;
   Color: TColor32;
+  HasSolidColor: Boolean;
   PaintServerRenderer: TPaintServerRendererClass;
   EffectiveMatrix: TFloatMatrixHelper;
   OffscreenOffset: TFloatPoint;
 begin
+  HasSolidColor := False;
+
   (*
   ** Fill using paint server
   *)
@@ -1894,9 +1897,15 @@ begin
     Filler := nil;
 
     // Get a paint server renderer...
-    PaintServerRenderer := TPaintServerRendererGradientClass(APaintServer.GetRenderClass);
+    PaintServerRenderer := TPaintServerRendererClass(APaintServer.GetRenderClass);
     if (PaintServerRenderer <> nil) then
     begin
+      if PaintServerRenderer.TryGetSolidColor(Self, APaintServer, AOpacity, Color) then
+      begin
+        if (AlphaComponent(Color) = 0) then
+          Exit;
+        HasSolidColor := True;
+      end else
       if AUseContextPaint and FPaintContext.Active then
       begin
         // 1. Compute context element's world bounds adjusted for any nested offscreen ROI shift
@@ -1960,30 +1969,33 @@ begin
   (*
   ** Fill using solid color
   *)
-  if (AColor.IsVisible) then
+  if (not HasSolidColor) then
   begin
+    if (not AColor.IsVisible) then
+      exit;
+
     Color := AColor.Color;
     if (AOpacity < 1.0) then
       ScaleAlpha(Color, AOpacity);
 
     if (AlphaComponent(Color) = 0) then
       exit;
-
-    if (APoints <> nil) then
-    begin
-      // Fill target using solid polygon filler
-      if (FPolyRenderer = nil) then
-        FPolyRenderer := DefaultPolygonRendererClass.Create(ATarget);
-
-      FPolyRenderer.Bitmap := ATarget;
-      FPolyRenderer.Color := Color;
-      FPolyRenderer.FillMode := AFillMode;
-
-      FPolyRenderer.PolyPolygonFS(APoints);
-    end else
-      // Clear target to color
-      ATarget.Clear(Color);
   end;
+
+  if (APoints <> nil) then
+  begin
+    // Fill target using solid polygon filler
+    if (FPolyRenderer = nil) then
+      FPolyRenderer := DefaultPolygonRendererClass.Create(ATarget);
+
+    FPolyRenderer.Bitmap := ATarget;
+    FPolyRenderer.Color := Color;
+    FPolyRenderer.FillMode := AFillMode;
+
+    FPolyRenderer.PolyPolygonFS(APoints);
+  end else
+    // Clear target to color
+    ATarget.Clear(Color);
 end;
 
 procedure TSvgRenderer.RenderPathNode(ATarget: TCustomBitmap32; APathNode: TSvgPathNode);
