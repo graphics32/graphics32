@@ -1772,7 +1772,7 @@ var
   c, cEnd, g: Integer;
   GlyphStart, GlyphEnd, PrevGlyphEnd: Integer;
   WCh: Word;
-  IsSpace, UnsafeToBreak: Boolean;
+  IsSpace, UnsafeToBreak, NeedBreakpoints: Boolean;
   BreakCat: TTextBreakCategory;
   ClusterFirstGlyph: Integer;
   ClusterAdvanceX: Single;
@@ -1829,11 +1829,22 @@ var
           BreakCat := TextBreakNoBreak;
         end;
     else
-      IsSpace := ((LogAttr[ACharStart] and SCRIPT_LOGATTR_WHITESPACE) <> 0);
-      if (IsSpace) or ((LogAttr[ACharStart] and SCRIPT_LOGATTR_SOFTBREAK) <> 0) then
-        BreakCat := TextBreakBreakable
-      else
-        BreakCat := TextBreakNoBreak;
+      if (not NeedBreakpoints) then
+      begin
+        IsSpace := (WCh = $0020) or (WCh = $0009) or (WCh = $1680) or
+                   ((WCh >= $2000) and (WCh <= $200A)) or (WCh = $205F) or (WCh = $3000);
+        if (IsSpace) then
+          BreakCat := TextBreakBreakable
+        else
+          BreakCat := TextBreakNoBreak;
+      end else
+      begin
+        IsSpace := ((LogAttr[ACharStart] and SCRIPT_LOGATTR_WHITESPACE) <> 0);
+        if (IsSpace) or ((LogAttr[ACharStart] and SCRIPT_LOGATTR_SOFTBREAK) <> 0) then
+          BreakCat := TextBreakBreakable
+        else
+          BreakCat := TextBreakNoBreak;
+      end;
     end;
 
     UnsafeToBreak := ((CharProps[ACharStart] and SCRIPT_CHARPROP_CAN_GLYPH_ALONE) = 0);
@@ -1997,6 +2008,7 @@ begin
   OutClusterCount := 0;
 
   AFontFace.BeginSession;
+  NeedBreakpoints := not ATextLayout.SingleLine;
   try
     for ItemIdx := 0 to ItemCount - 1 do
     begin
@@ -2008,9 +2020,12 @@ begin
       RunChars := PText + RunStart;
       ItemAnalysis := Items[ItemIdx].a;
 
-      SetLength(LogAttr, RunLen);
-      FillChar(LogAttr[0], RunLen * SizeOf(TScriptLogAttr), 0);
-      GScriptBreak(RunChars, RunLen, @ItemAnalysis, @LogAttr[0]);
+      if NeedBreakpoints then
+      begin
+        SetLength(LogAttr, RunLen);
+        FillChar(LogAttr[0], RunLen * SizeOf(TScriptLogAttr), 0);
+        GScriptBreak(RunChars, RunLen, @ItemAnalysis, @LogAttr[0]);
+      end;
 
       SetLength(LogClust, RunLen);
       SetLength(CharProps, RunLen);

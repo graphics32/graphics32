@@ -81,7 +81,14 @@ function IsDirectWriteAvailable: Boolean;
 // glyph outlines in the shared TGlyphCache.
 //------------------------------------------------------------------------------
 type
-  TDWriteFontFace32 = class(TInterfacedObject, IFontFace32)
+  IDWriteFontFaceAccess = interface
+    ['{C82F4E91-1B74-4D63-8A55-9E3C2F71A04D}']
+    function GetDWriteFontFace: IUnknown;
+    function GetEmSizePx: Single;
+    function GetFontScale: Double;
+  end;
+
+  TDWriteFontFace32 = class(TInterfacedObject, IFontFace32, IDWriteFontFaceAccess)
   private class var
     // Size-independent font metadata cache
     FFontCache: TDictionary<TFontKey, IUnknown>;
@@ -92,6 +99,7 @@ type
 
   private
     FFontItem: IUnknown; // IDWriteFontItem (internal)
+    FDWriteFontFace: IUnknown; // IDWriteFontFace (cached for zero-overhead access)
     FFontKey: TFontKey;
     FEmSizePx: Single;
     FScale: Double;
@@ -118,9 +126,13 @@ type
     function GetGlyphOutline(AGlyph: Cardinal; var AGlyphMetrics: TGlyphMetrics32; APath: TCustomPath; AOffsetX: Single = 0; AOffsetY: Single = 0): Boolean;
     function GetKerning(AFirstGlyph, ASecondGlyph: Cardinal): Single;
 
+    // IDWriteFontFaceAccess
+    function GetDWriteFontFace: IUnknown;
+    function GetEmSizePx: Single;
+    function GetFontScale: Double;
+
   public
     constructor Create(AFont: HFONT);
-    function QueryInterface(const IID: TGUID; out Obj): HResult; stdcall;
 
     class function TryCreate(AFont: HFONT; out AFontFace: IFontFace32): Boolean;
     class procedure ClearCache;
@@ -487,13 +499,6 @@ type
     function GetWinMetrics(out AWinMetrics: TOutlineTextMetricW): Boolean;
   end;
 
-  IDWriteFontFaceAccess = interface
-    ['{C82F4E91-1B74-4D63-8A55-9E3C2F71A04D}']
-    function GetDWriteFontFace: IDWriteFontFace;
-    function GetEmSizePx: Single;
-    function GetFontScale: Double;
-  end;
-
 var
   GDWriteLoaded: Boolean = False;
   GDWriteLib: HMODULE = 0;
@@ -734,48 +739,6 @@ end;
 
 //------------------------------------------------------------------------------
 //
-//      TDWriteFontFaceAccessImpl (lightweight interface adapter)
-//
-//------------------------------------------------------------------------------
-type
-  TDWriteFontFace32Helper = class(TInterfacedObject, IDWriteFontFaceAccess)
-  private
-    FFontFace: IDWriteFontFace;
-    FEmSizePx: Single;
-    FScale: Double;
-    function GetDWriteFontFace: IDWriteFontFace;
-    function GetEmSizePx: Single;
-    function GetFontScale: Double;
-  public
-    constructor Create(const AFontFace: IDWriteFontFace; AEmSizePx: Single; AScale: Double);
-  end;
-
-constructor TDWriteFontFace32Helper.Create(const AFontFace: IDWriteFontFace; AEmSizePx: Single; AScale: Double);
-begin
-  inherited Create;
-  FFontFace := AFontFace;
-  FEmSizePx := AEmSizePx;
-  FScale := AScale;
-end;
-
-function TDWriteFontFace32Helper.GetDWriteFontFace: IDWriteFontFace;
-begin
-  Result := FFontFace;
-end;
-
-function TDWriteFontFace32Helper.GetEmSizePx: Single;
-begin
-  Result := FEmSizePx;
-end;
-
-function TDWriteFontFace32Helper.GetFontScale: Double;
-begin
-  Result := FScale;
-end;
-
-
-//------------------------------------------------------------------------------
-//
 //      TDWriteFontFace32
 //
 //------------------------------------------------------------------------------
@@ -876,6 +839,7 @@ begin
     Item := ItemUnk as IDWriteFontItem;
 
   FFontItem := ItemUnk;
+  FDWriteFontFace := Item.GetFontFace;
   Metrics := Item.GetMetrics;
 
   // Map GDI LOGFONT.lfHeight to DirectWrite EM size in pixels
@@ -922,20 +886,19 @@ begin
   CopyMemory(@Result[2], PByte(@ALogFont) + Offset, PayloadLen);
 end;
 
-function TDWriteFontFace32.QueryInterface(const IID: TGUID; out Obj): HResult;
-var
-  Item: IDWriteFontItem;
-  Helper: IDWriteFontFaceAccess;
+function TDWriteFontFace32.GetDWriteFontFace: IUnknown;
 begin
-  if IsEqualGUID(IID, IDWriteFontFaceAccess) then
-  begin
-    Item := FFontItem as IDWriteFontItem;
-    Helper := TDWriteFontFace32Helper.Create(Item.GetFontFace, FEmSizePx, FScale);
-    Pointer(Obj) := nil;
-    IDWriteFontFaceAccess(Obj) := Helper;
-    Result := S_OK;
-  end else
-    Result := inherited QueryInterface(IID, Obj);
+  Result := FDWriteFontFace;
+end;
+
+function TDWriteFontFace32.GetEmSizePx: Single;
+begin
+  Result := FEmSizePx;
+end;
+
+function TDWriteFontFace32.GetFontScale: Double;
+begin
+  Result := FScale;
 end;
 
 function TDWriteFontFace32.GetIsCaching: Boolean;
@@ -1288,7 +1251,7 @@ type
     FScriptRunCount: Integer;
     FBreakpoints: TArray<TDWriteLineBreakpoint>;
   public
-    constructor Create(AText: PWideChar; ATextLength: Cardinal);
+    constructor Create(AText: PWideChar; ATextLength: Cardinal; ANeedBreakpoints: Boolean);
 
     // IDWriteTextAnalysisSource
     function GetTextAtPosition(textPosition: Cardinal; out textString: PWideChar;
@@ -1314,7 +1277,7 @@ type
 
 //------------------------------------------------------------------------------
 
-constructor TDWriteTextAnalysisContext.Create(AText: PWideChar; ATextLength: Cardinal);
+constructor TDWriteTextAnalysisContext.Create(AText: PWideChar; ATextLength: Cardinal; ANeedBreakpoints: Boolean);
 begin
   inherited Create;
   FText := AText;
@@ -1322,9 +1285,11 @@ begin
   FLocaleName := '';
   SetLength(FScriptRuns, 4);
   FScriptRunCount := 0;
-  SetLength(FBreakpoints, ATextLength);
-  if (ATextLength > 0) then
+  if ANeedBreakpoints and (ATextLength > 0) then
+  begin
+    SetLength(FBreakpoints, ATextLength);
     FillChar(FBreakpoints[0], ATextLength * SizeOf(TDWriteLineBreakpoint), 0);
+  end;
 end;
 
 function TDWriteTextAnalysisContext.GetTextAtPosition(textPosition: Cardinal;
@@ -1459,7 +1424,7 @@ var
   c, cEnd, k: Integer;
   GlyphStart, GlyphEnd: Integer;
   WCh: Word;
-  IsSpace, UnsafeToBreak: Boolean;
+  IsSpace, UnsafeToBreak, NeedBreakpoints: Boolean;
   BreakCat: TTextBreakCategory;
   BP, PrevBP: Byte;
   CondBefore, PrevCondAfter: Byte;
@@ -1549,8 +1514,9 @@ begin
     end;
   end;
 
+  NeedBreakpoints := not ATextLayout.SingleLine;
   PText := @AText[AStartIndex];
-  ContextObj := TDWriteTextAnalysisContext.Create(PText, Cardinal(ALength));
+  ContextObj := TDWriteTextAnalysisContext.Create(PText, Cardinal(ALength), NeedBreakpoints);
   SourceIntf := ContextObj;
   SinkIntf := ContextObj;
 
@@ -1562,9 +1528,10 @@ begin
     Exit;
   end;
 
-  GDWriteTextAnalyzer.AnalyzeLineBreakpoints(SourceIntf, 0, Cardinal(ALength), SinkIntf);
+  if NeedBreakpoints then
+    GDWriteTextAnalyzer.AnalyzeLineBreakpoints(SourceIntf, 0, Cardinal(ALength), SinkIntf);
 
-  DWFontFace := DWAccess.GetDWriteFontFace;
+  DWFontFace := IDWriteFontFace(DWAccess.GetDWriteFontFace);
   EmSizePx := DWAccess.GetEmSizePx;
   EmptyLocale := '';
 
@@ -1671,26 +1638,37 @@ begin
               BreakCat := TextBreakNoBreak;
             end;
         else
-          BP := ContextObj.FBreakpoints[RunStart + c];
-          IsSpace := ((BP and DWRITE_LINE_BREAKPOINT_WHITESPACE) <> 0);
-          if (IsSpace) then
-            BreakCat := TextBreakBreakable
-          else
-          if (RunStart + c > 0) then
+          if (not NeedBreakpoints) then
           begin
-            CondBefore := BP and DWRITE_LINE_BREAKPOINT_BEFORE_MASK;
-            PrevBP := ContextObj.FBreakpoints[RunStart + c - 1];
-            PrevCondAfter := (PrevBP and DWRITE_LINE_BREAKPOINT_AFTER_MASK) shr 2;
-            if (CondBefore = DWRITE_BREAK_CONDITION_MUST_BREAK) or
-               (PrevCondAfter = DWRITE_BREAK_CONDITION_MUST_BREAK) or
-               (((CondBefore = DWRITE_BREAK_CONDITION_CAN_BREAK) or (PrevCondAfter = DWRITE_BREAK_CONDITION_CAN_BREAK)) and
-                (CondBefore <> DWRITE_BREAK_CONDITION_MAY_NOT_BREAK) and
-                (PrevCondAfter <> DWRITE_BREAK_CONDITION_MAY_NOT_BREAK)) then
+            IsSpace := (WCh = $0020) or (WCh = $0009) or (WCh = $1680) or
+                       ((WCh >= $2000) and (WCh <= $200A)) or (WCh = $205F) or (WCh = $3000);
+            if (IsSpace) then
               BreakCat := TextBreakBreakable
             else
               BreakCat := TextBreakNoBreak;
           end else
-            BreakCat := TextBreakNoBreak;
+          begin
+            BP := ContextObj.FBreakpoints[RunStart + c];
+            IsSpace := ((BP and DWRITE_LINE_BREAKPOINT_WHITESPACE) <> 0);
+            if (IsSpace) then
+              BreakCat := TextBreakBreakable
+            else
+            if (RunStart + c > 0) then
+            begin
+              CondBefore := BP and DWRITE_LINE_BREAKPOINT_BEFORE_MASK;
+              PrevBP := ContextObj.FBreakpoints[RunStart + c - 1];
+              PrevCondAfter := (PrevBP and DWRITE_LINE_BREAKPOINT_AFTER_MASK) shr 2;
+              if (CondBefore = DWRITE_BREAK_CONDITION_MUST_BREAK) or
+                 (PrevCondAfter = DWRITE_BREAK_CONDITION_MUST_BREAK) or
+                 (((CondBefore = DWRITE_BREAK_CONDITION_CAN_BREAK) or (PrevCondAfter = DWRITE_BREAK_CONDITION_CAN_BREAK)) and
+                  (CondBefore <> DWRITE_BREAK_CONDITION_MAY_NOT_BREAK) and
+                  (PrevCondAfter <> DWRITE_BREAK_CONDITION_MAY_NOT_BREAK)) then
+                BreakCat := TextBreakBreakable
+              else
+                BreakCat := TextBreakNoBreak;
+            end else
+              BreakCat := TextBreakNoBreak;
+          end;
         end;
 
         UnsafeToBreak := ((TextProps[c] and DWRITE_SHAPING_TEXT_SHAPED_ALONE) = 0);

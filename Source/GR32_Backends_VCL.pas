@@ -80,6 +80,8 @@ type
     FFont: TFont;
     FCanvas: TCanvas;
     FFontHandle: HFont;
+    FFontFace: IFontFace32;
+    FFontFaceProvider: Integer;
     FMapHandle: THandle;
 
     FOnFontChange: TNotifyEvent;
@@ -248,6 +250,7 @@ end;
 
 destructor TGDIBackend.Destroy;
 begin
+  FFontFace := nil;
   DeleteCanvas;
   FFont.Free;
 
@@ -291,7 +294,7 @@ end;
 
 function TGDIBackend.MeasureText(const DstRect: TFloatRect; const Text: string; Flags: Cardinal): TFloatRect;
 begin
-  Result := TextToolsWin.MeasureText(FFont.Handle, DstRect, Text, Flags);
+  Result := TextToolsWin.MeasureText(GetFontFace, DstRect, Text, Flags);
 end;
 
 procedure TGDIBackend.FinalizeSurface;
@@ -338,13 +341,14 @@ end;
 
 procedure TGDIBackend.FontChanged;
 begin
+  FFontFace := nil;
   if Assigned(FOnFontChange) then
     FOnFontChange(Self);
 end;
 
 function TGDIBackend.GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
 begin
-  Result := TextToolsWin.GetGlyphMetrics(FFont.Handle, Text, GlyphMetrics);
+  Result := TextToolsWin.GetGlyphMetrics(GetFontFace, Text, GlyphMetrics);
 end;
 
 function TGDIBackend.TextExtent(const Text: string): TSize;
@@ -410,12 +414,12 @@ var
   R: TFloatRect;
 begin
   R := FloatRect(X, Y, MaxInt, MaxInt);
-  TextToolsWin.TextToPath(FFont.Handle, Path, R, Text, Flags);
+  TextToolsWin.TextToPath(GetFontFace, Path, R, Text, Flags);
 end;
 
 procedure TGDIBackend.TextToPath(Path: TCustomPath; const DstRect: TFloatRect; const Text: string; Flags: Cardinal);
 begin
-  TextToolsWin.TextToPath(FFont.Handle, Path, DstRect, Text, Flags);
+  TextToolsWin.TextToPath(GetFontFace, Path, DstRect, Text, Flags);
 end;
 
 procedure TGDIBackend.TextToPath(Path: TCustomPath; const X, Y: TFloat; const Text: string; const Layout: TTextLayout);
@@ -423,56 +427,59 @@ var
   R: TFloatRect;
 begin
   R := FloatRect(X, Y, MaxInt, MaxInt);
-  TextToolsWin.TextToPath(FFont.Handle, Path, R, Text, Layout);
+  TextToolsWin.TextToPath(GetFontFace, Path, R, Text, Layout);
 end;
 
 procedure TGDIBackend.TextToPath(Path: TCustomPath; const DstRect: TFloatRect; const Text: string; const Layout: TTextLayout);
 begin
-  TextToolsWin.TextToPath(FFont.Handle, Path, DstRect, Text, Layout);
+  TextToolsWin.TextToPath(GetFontFace, Path, DstRect, Text, Layout);
 end;
 
 function TGDIBackend.MeasureText(const DstRect: TFloatRect; const Text: string; const Layout: TTextLayout): TFloatRect;
 begin
-  Result := TextToolsWin.MeasureText(FFont.Handle, DstRect, Text, Layout);
+  Result := TextToolsWin.MeasureText(GetFontFace, DstRect, Text, Layout);
 end;
 
 { ITextShapingSupport }
 
 function TGDIBackend.GetFontFace: IFontFace32;
+var
+  Provider: Integer;
 begin
-  Result := TextToolsWin.CreateFontFace(FFont.Handle);
+  Provider := Ord(GetWindowsTextProvider);
+  if (FFontFace = nil) or (FFontFaceProvider <> Provider) then
+  begin
+    FFontFace := TextToolsWin.CreateFontFace(FFont.Handle);
+    FFontFaceProvider := Provider;
+  end;
+  Result := FFontFace;
 end;
 
 function TGDIBackend.GetTextShaper: ITextShaper32;
 begin
-  Result := TextToolsWin.CreateShaper;
+  Result := TextToolsWin.CreateShaper(GetFontFace);
 end;
 
 function TGDIBackend.ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): Boolean;
 begin
-  Result := TextToolsWin.ShapeText(FFont.Handle, Text, Layout, ShapedRun);
+  Result := TextToolsWin.ShapeText(GetFontFace, Text, Layout, ShapedRun);
 end;
 
 procedure TGDIBackend.ShapedGlyphsToPath(Path: TCustomPath; const X, Y: TFloat; const ShapedRun: TShapedGlyphRun32);
 begin
-  TextToolsWin.ShapedGlyphsToPath(FFont.Handle, Path, X, Y, ShapedRun);
+  TextToolsWin.ShapedGlyphsToPath(GetFontFace, Path, X, Y, ShapedRun);
 end;
 
 function TGDIBackend.GetGlyphOutline(GlyphID: Cardinal; Path: TCustomPath; const OffsetX, OffsetY: TFloat): Boolean;
 var
-  FontFace: IFontFace32;
   Metrics: TGlyphMetrics32;
 begin
-  FontFace := TextToolsWin.CreateFontFace(FFont.Handle);
-  Result := FontFace.GetGlyphOutline(GlyphID, Metrics, Path, OffsetX, OffsetY);
+  Result := GetFontFace.GetGlyphOutline(GlyphID, Metrics, Path, OffsetX, OffsetY);
 end;
 
 function TGDIBackend.GetSingleGlyphMetrics(GlyphID: Cardinal; out Metrics: TGlyphMetrics32): Boolean;
-var
-  FontFace: IFontFace32;
 begin
-  FontFace := TextToolsWin.CreateFontFace(FFont.Handle);
-  Result := FontFace.GetGlyphMetrics(GlyphID, Metrics);
+  Result := GetFontFace.GetGlyphMetrics(GlyphID, Metrics);
 end;
 
 
@@ -551,7 +558,7 @@ end;
 
 function TGDIBackend.GetFontFaceMetrics(const Layout: TTextLayout; var FontFaceMetrics: TFontFaceMetrics32): boolean;
 begin
-  Result := TextToolsWin.GetFontFaceMetrics(FFont.Handle, Layout, FontFaceMetrics);
+  Result := GetFontFace.GetFontFaceMetrics(Layout, FontFaceMetrics);
 end;
 
 function TGDIBackend.GetHandle: HDC;
