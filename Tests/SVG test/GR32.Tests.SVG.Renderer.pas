@@ -162,6 +162,7 @@ type
     procedure TestFillAndStrokeInherit;
     procedure TestMarkerDefaultClipAndOverflow;
     procedure TestTextDecorationRendering;
+    procedure TestGroupNoFillZeroStrokeWidthNotCulled;
   end;
 
 implementation
@@ -7212,6 +7213,73 @@ begin
     CheckEquals(0, CountColorInRect(bmp, 40, 102, 160, 118, clBlack32), 'Comma-separated text-decoration must not render underline');
   finally
     bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestGroupNoFillZeroStrokeWidthNotCulled;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+begin
+  // Issue 434: A parent <g> with fill="none" and stroke-width="0" (or near zero)
+  // must not be culled, because child elements may override fill and stroke-width.
+  xml := '<svg xmlns="http://www.w3.org/2000/svg" width="270" height="160" viewBox="0 0 270 160">' +
+         '  <g fill="none" stroke-width="0">' +
+         '    <rect x="10" y="20" width="50" height="50" fill="red" stroke-width="4" stroke="black"/>' +
+         '    <rect x="10" y="80" width="50" height="50" fill="lime"/>' +
+         '  </g>' +
+         '  <g fill="none" stroke-width="0.05">' +
+         '    <rect x="70" y="20" width="50" height="50" fill="yellow" stroke-width="4" stroke="black"/>' +
+         '    <rect x="70" y="80" width="50" height="50" fill="cyan"/>' +
+         '  </g>' +
+         '  <g fill="none" stroke-width="0.1">' +
+         '    <rect x="130" y="20" width="50" height="50" fill="fuchsia" stroke-width="4" stroke="black"/>' +
+         '    <rect x="130" y="80" width="50" height="50" fill="green"/>' +
+         '  </g>' +
+         '  <g fill="blue" stroke-width="0">' +
+         '    <rect x="190" y="20" width="50" height="50" fill="blue" stroke-width="4" stroke="black"/>' +
+         '    <rect x="190" y="80" width="50" height="50" fill="gold"/>' +
+         '  </g>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(270, 160);
+      bmp.Clear(clWhite32);
+
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Column 1 (parent fill="none" stroke-width="0")
+        CheckEquals(clRed32, bmp.Pixel[35, 45], 'Column 1 top rect should render red');
+        CheckEquals(clLime32, bmp.Pixel[35, 105], 'Column 1 bottom rect should render lime');
+
+        // Column 2 (parent fill="none" stroke-width="0.05")
+        CheckEquals(clYellow32, bmp.Pixel[95, 45], 'Column 2 top rect should render yellow');
+        CheckEquals(clAqua32, bmp.Pixel[95, 105], 'Column 2 bottom rect should render cyan');
+
+        // Column 3 (parent fill="none" stroke-width="0.1")
+        CheckEquals(clFuchsia32, bmp.Pixel[155, 45], 'Column 3 top rect should render fuchsia');
+        CheckEquals(clGreen32, bmp.Pixel[155, 105], 'Column 3 bottom rect should render green');
+
+        // Column 4 (parent fill="blue" stroke-width="0")
+        CheckEquals(clBlue32, bmp.Pixel[215, 45], 'Column 4 top rect should render blue');
+        CheckEquals(Color32($FF, $D7, $00), bmp.Pixel[215, 105], 'Column 4 bottom rect should render gold');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
   end;
 end;
 

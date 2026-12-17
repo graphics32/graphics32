@@ -1027,19 +1027,24 @@ begin
     if not IsIdentityMatrix(ANode.Transform) then
       ApplyMatrix(ANode.Transform);
 
-    // Cull invisible hairline strokes
-    HasMarkers := (ANode.ResolvedMarkerStart <> nil) or (ANode.ResolvedMarkerMid <> nil) or (ANode.ResolvedMarkerEnd <> nil);
-    HasFill := ResolveFillPaint(ANode, ANode.Fill.Opacity);
-
-    if (not HasMarkers) and (not HasFill) then
+    // Cull invisible hairline strokes on leaf path/shape nodes only;
+    // container nodes (e.g. <g>) may have descendants that override fill/stroke/markers,
+    // and non-path nodes (e.g. <image>) do not paint with fill/stroke.
+    if (ANode is TSvgPathNode) then
     begin
-      WorldStrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect);
-      if (ANode.VectorEffect = veNonScalingStroke) then
-        WorldStrokeWidth := WorldStrokeWidth * WorldStrokeWidth
-      else
-        WorldStrokeWidth := (WorldStrokeWidth * WorldStrokeWidth) * TFloatMatrixHelper(FTransformation.Matrix).GetScaleSqr;
-      if (WorldStrokeWidth < MinStrokeWidthSqr) then
-        Exit(True);
+      HasMarkers := (ANode.ResolvedMarkerStart <> nil) or (ANode.ResolvedMarkerMid <> nil) or (ANode.ResolvedMarkerEnd <> nil);
+      HasFill := ResolveFillPaint(ANode, ANode.Fill.Opacity);
+
+      if (not HasMarkers) and (not HasFill) then
+      begin
+        WorldStrokeWidth := ANode.GetSizePx(ANode.Stroke.Width, FViewportRect);
+        if (ANode.VectorEffect = veNonScalingStroke) then
+          WorldStrokeWidth := WorldStrokeWidth * WorldStrokeWidth
+        else
+          WorldStrokeWidth := (WorldStrokeWidth * WorldStrokeWidth) * TFloatMatrixHelper(FTransformation.Matrix).GetScaleSqr;
+        if (WorldStrokeWidth < MinStrokeWidthSqr) then
+          Exit(True);
+      end;
     end;
 
     // Transform local visual bounds into target screen space
