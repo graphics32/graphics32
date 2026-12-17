@@ -162,6 +162,7 @@ type
     procedure TestFillAndStrokeInherit;
     procedure TestMarkerDefaultClipAndOverflow;
     procedure TestTextDecorationRendering;
+    procedure TestShapedGlyphTextRendering;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
   end;
@@ -7215,6 +7216,118 @@ begin
   finally
     bmp.Free;
   end;
+end;
+
+procedure TTestSvgRenderer.TestShapedGlyphTextRendering;
+
+  procedure MeasureInkBounds(const AXml: UTF8String; out MinX, MinY, MaxX, MaxY, InkCount: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    bmp: TBitmap32;
+    renderer: TSvgRenderer;
+    x, y: Integer;
+  begin
+    MinX := MaxInt;
+    MinY := MaxInt;
+    MaxX := -1;
+    MaxY := -1;
+    InkCount := 0;
+
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      bmp := TBitmap32.Create;
+      try
+        bmp.SetSize(300, 160);
+        bmp.Clear(clWhite32);
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+
+        for y := 0 to bmp.Height - 1 do
+          for x := 0 to bmp.Width - 1 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+            begin
+              Inc(InkCount);
+              if x < MinX then MinX := x;
+              if y < MinY then MinY := y;
+              if x > MaxX then MaxX := x;
+              if y > MaxY then MaxY := y;
+            end;
+      finally
+        bmp.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+var
+  MinX1, MinY1, MaxX1, MaxY1, Count1: Integer;
+  MinX2, MinY2, MaxX2, MaxY2, Count2: Integer;
+  WidthKernOn, WidthKernOff: Integer;
+  BaseWidth, MarkWidth: Integer;
+  CombUTF8: UTF8String;
+begin
+  // 1. GPOS-only kerning in Segoe UI ("AVA"): auto kerning must be tighter than font-kerning:none
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="64">' +
+    '  <text x="20" y="110" fill="#000000">AVA</text>' +
+    '</svg>', MinX1, MinY1, MaxX1, MaxY1, Count1);
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="64">' +
+    '  <text x="20" y="110" fill="#000000" style="font-kerning:none">AVA</text>' +
+    '</svg>', MinX2, MinY2, MaxX2, MaxY2, Count2);
+  WidthKernOn := MaxX1 - MinX1 + 1;
+  WidthKernOff := MaxX2 - MinX2 + 1;
+  CheckTrue(Count1 > 100, 'Segoe UI AVA should render visible ink');
+  CheckTrue(WidthKernOn < WidthKernOff,
+    Format('Segoe UI GPOS kerning should tighten AVA (kernOn=%d, kernOff=%d)', [WidthKernOn, WidthKernOff]));
+
+  // 2. Cross-tspan GPOS boundary kerning in Segoe UI ("A" + "V")
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="64">' +
+    '  <text x="20" y="110" fill="#000000"><tspan>A</tspan><tspan>V</tspan></text>' +
+    '</svg>', MinX1, MinY1, MaxX1, MaxY1, Count1);
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="64">' +
+    '  <text x="20" y="110" fill="#000000" style="font-kerning:none"><tspan>A</tspan><tspan>V</tspan></text>' +
+    '</svg>', MinX2, MinY2, MaxX2, MaxY2, Count2);
+  WidthKernOn := MaxX1 - MinX1 + 1;
+  WidthKernOff := MaxX2 - MinX2 + 1;
+  CheckTrue(WidthKernOn < WidthKernOff,
+    Format('Cross-tspan GPOS boundary kerning should tighten <tspan>A</tspan><tspan>V</tspan> (kernOn=%d, kernOff=%d)', [WidthKernOn, WidthKernOff]));
+
+  // 3. Combining diacritics ('q' + U+0308 + U+0304 in Segoe UI): marks stack vertically above 'q'
+  //    without advancing horizontally as separate spacing characters.
+  CombUTF8 := UTF8Encode('q' + #$0308 + #$0304);
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="64">' +
+    '  <text x="20" y="120" fill="#000000">q</text>' +
+    '</svg>', MinX1, MinY1, MaxX1, MaxY1, Count1);
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="64">' +
+    '  <text x="20" y="120" fill="#000000">' + CombUTF8 + '</text>' +
+    '</svg>', MinX2, MinY2, MaxX2, MaxY2, Count2);
+  BaseWidth := MaxX1 - MinX1 + 1;
+  MarkWidth := MaxX2 - MinX2 + 1;
+  CheckTrue(Count2 > Count1, 'Combining marks should add ink above base glyph');
+  CheckTrue(MinY2 < MinY1 - 4,
+    Format('Stacked combining marks should extend above base glyph (baseTop=%d, markTop=%d)', [MinY1, MinY2]));
+  CheckTrue(MarkWidth <= BaseWidth + 8,
+    Format('Combining marks should attach over base glyph rather than advancing horizontally (baseW=%d, markW=%d)', [BaseWidth, MarkWidth]));
+
+  // 4. Combining diacritics on <textPath> render cleanly as a single cluster
+  MeasureInkBounds(
+    '<svg viewBox="0 0 300 160" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI" font-size="48">' +
+    '  <defs><path id="tp" d="M 20 110 L 280 110"/></defs>' +
+    '  <text fill="#000000"><textPath href="#tp">' + CombUTF8 + '</textPath></text>' +
+    '</svg>', MinX1, MinY1, MaxX1, MaxY1, Count1);
+  CheckTrue(Count1 > 80, Format('Combining marks on <textPath> should render visible ink (found %d)', [Count1]));
 end;
 
 procedure TTestSvgRenderer.TestGroupNoFillZeroStrokeWidthNotCulled;

@@ -1070,7 +1070,10 @@ end;
 
 function TSvgRenderer.CanRasterizeText(ABitmap: TCustomBitmap32): boolean;
 begin
-  Result := FCanRasterizeText and Supports(ABitmap.Backend, IFontSupport) and Supports(ABitmap.Backend, ITextToPathSupport2);
+  Result := FCanRasterizeText and
+    Supports(ABitmap.Backend, IFontSupport) and
+    Supports(ABitmap.Backend, ITextToPathSupport2) and
+    Supports(ABitmap.Backend, ITextShapingSupport);
 end;
 
 procedure TSvgRenderer.ClearThemeColors;
@@ -5763,7 +5766,7 @@ procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgT
 type
   TLastGlyphState = record
     Valid: Boolean;
-    LastChar: Char;
+    LastText: string;
     FontFamily: UTF8String;
     FontSize: Integer;
     FontStyle: TFontStyles;
@@ -5985,57 +5988,64 @@ var
       ExtraSpacing := (TargetLength - NaturalWidth) / (CharCount - 1);
   end;
 
-  function GetTextKerning(
+  function ShapeNodeText(
     Canvas: TCustomCanvas32;
     ANode: TSvgTextPositioningNode;
     const Text: string;
     RefLen: Single;
-    out GlyphKerning: TGlyphStringKerning;
+    LetterSpacing: Single;
+    ExtraSpacing: Single;
+    const RotateArray: TArrayOfFloat;
+    out ShapedRun: TShapedGlyphRun32;
     out UseFontKerning: Boolean;
     out ExplicitKerningPx: Single): Boolean;
   var
-    i: Integer;
+    TextLayout: TTextLayout;
+    DisableLigatures: Boolean;
   begin
-    Result := False;
     UseFontKerning := ANode.Kerning.IsAuto and (ANode.FontKerning <> kernNone);
     ExplicitKerningPx := 0.0;
+    if (not ANode.Kerning.IsAuto) then
+      ExplicitKerningPx := ANode.GetKerningPx(RefLen);
 
-    if (Length(Text) < 2) then
+    TextLayout := DefaultSvgTextLayout;
+    TextLayout.AlignmentHorizontal := TextAlignHorLeft;
+    TextLayout.AlignmentVertical := TextAlignVerTop;
+    TextLayout.Kerning := UseFontKerning;
+
+    // Per CSS Text / SVG 2 §11.5: disable optional ligatures when letter-spacing,
+    // explicit kerning, textLength spacing, or per-character dx/dy/rotate arrays
+    // separate individual characters within the run.
+    DisableLigatures :=
+      (LetterSpacing <> 0.0) or
+      (ExplicitKerningPx <> 0.0) or
+      (ExtraSpacing <> 0.0) or
+      (ANode.HasDx and (Length(ANode.DxArray) > 1)) or
+      (ANode.HasDy and (Length(ANode.DyArray) > 1)) or
+      (Length(RotateArray) > 1);
+
+    if DisableLigatures then
     begin
-      SetLength(GlyphKerning, 0);
-      if (not ANode.Kerning.IsAuto) then
-        ExplicitKerningPx := ANode.GetKerningPx(RefLen);
-      exit;
+      SetLength(TextLayout.Features, 2);
+      TextLayout.Features[0] := MakeFontFeature(OT_TAG_LIGA, 0);
+      TextLayout.Features[1] := MakeFontFeature(OT_TAG_CLIG, 0);
     end;
 
-    if UseFontKerning then
-    begin
-      Result := Canvas.GetKerning(Text, GlyphKerning);
-      exit;
-    end;
-
-    if ANode.Kerning.IsAuto then
-    begin
-      SetLength(GlyphKerning, 0);
-      exit;
-    end;
-
-    ExplicitKerningPx := ANode.GetKerningPx(RefLen);
-    if (ExplicitKerningPx <> 0.0) then
-    begin
-      SetLength(GlyphKerning, Length(Text) - 1);
-      for i := 0 to High(GlyphKerning) do
-        GlyphKerning[i] := ExplicitKerningPx;
-      Result := True;
-    end;
+    Result := Canvas.ShapeText(Text, TextLayout, ShapedRun);
   end;
 
   function GetBoundaryKerning(
     Canvas: TCustomCanvas32;
     const LastGlyph: TLastGlyphState;
     const FontInfo: TFontInfo;
-    FirstChar: Char;
+    const FirstClusterText: string;
     UseFontKerning: Boolean): Single;
+  var
+    PairText: string;
+    LayoutOn, LayoutOff: TTextLayout;
+    RunOn, RunOff: TShapedGlyphRun32;
+    AdvOn, AdvOff: Single;
+    i: Integer;
   begin
     Result := 0.0;
     if (not LastGlyph.Valid) then
@@ -6048,8 +6058,34 @@ var
       Exit;
 
     if LastGlyph.UseFontKerning and UseFontKerning then
-      Result := Canvas.GetKerningPair(LastGlyph.LastChar, FirstChar)
-    else
+    begin
+      if (LastGlyph.LastText = '') or (FirstClusterText = '') then
+        Exit;
+
+      PairText := LastGlyph.LastText + FirstClusterText;
+      LayoutOn := DefaultSvgTextLayout;
+      LayoutOn.Kerning := True;
+      // Disable ligatures/contextual alternates so only pure kerning delta is measured
+      SetLength(LayoutOn.Features, 3);
+      LayoutOn.Features[0] := MakeFontFeature(OT_TAG_LIGA, 0);
+      LayoutOn.Features[1] := MakeFontFeature(OT_TAG_CLIG, 0);
+      LayoutOn.Features[2] := MakeFontFeature(OT_TAG_CALT, 0);
+
+      LayoutOff := LayoutOn;
+      LayoutOff.Kerning := False;
+
+      if Canvas.ShapeText(PairText, LayoutOn, RunOn) and
+         Canvas.ShapeText(PairText, LayoutOff, RunOff) then
+      begin
+        AdvOn := 0.0;
+        for i := 0 to High(RunOn.Clusters) do
+          AdvOn := AdvOn + RunOn.Clusters[i].AdvanceX;
+        AdvOff := 0.0;
+        for i := 0 to High(RunOff.Clusters) do
+          AdvOff := AdvOff + RunOff.Clusters[i].AdvanceX;
+        Result := AdvOn - AdvOff;
+      end;
+    end else
     if (not LastGlyph.UseFontKerning) and (LastGlyph.ExplicitKerningPx <> 0.0) then
       Result := LastGlyph.ExplicitKerningPx;
   end;
@@ -6063,18 +6099,16 @@ var
     var LastGlyph: TLastGlyphState);
   var
     Child: TSvgNode;
-    Text: string;
-    CharWidth, DefaultAdvance, LetterSpacing, ChildTargetLength: Single;
+    Text, FirstClusterText: string;
+    ClusterWidth, LetterSpacing, ChildTargetLength: Single;
     FontSizePx: Integer;
     FontInfo: TFontInfo;
-    TextLayout: TTextLayout;
-    FontFaceMetrics: TFontFaceMetrics32;
-    GlyphMetrics: TGlyphStringMetrics32;
-    GlyphKerning: TGlyphStringKerning;
-    HasKerning, UseFontKerning: Boolean;
+    ShapedRun: TShapedGlyphRun32;
+    UseFontKerning: Boolean;
     ExplicitKerningPx: Single;
-    i: Integer;
+    c, CharIdx: Integer;
     HasSubtreeTransform: Boolean;
+    LastCluster: TTextClusterInfo32;
   begin
     if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
@@ -6112,47 +6146,42 @@ var
           Canvas.Font.Height := -Max(1, FontInfo.Size);
           Canvas.Font.Style := FontInfo.Style;
 
-          TextLayout := DefaultSvgTextLayout;
-          TextLayout.AlignmentHorizontal := TextAlignHorLeft;
-          TextLayout.AlignmentVertical := TextAlignVerTop;
-
-          if Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics) and (FontFaceMetrics.EMSpaceWidth > 0) then
-            DefaultAdvance := FontFaceMetrics.EMSpaceWidth
-          else
-            DefaultAdvance := FontSizePx * 0.5;
-
-          Canvas.GetGlyphMetrics(Text, GlyphMetrics);
-          HasKerning := GetTextKerning(Canvas, CurrentNode, Text, RefLen, GlyphKerning, UseFontKerning, ExplicitKerningPx);
-
-          if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
-            TotalWidth := TotalWidth + GetBoundaryKerning(Canvas, LastGlyph, FontInfo, Text[1], UseFontKerning);
-
           LetterSpacing := CurrentNode.GetLetterSpacingPx(RefLen);
 
-          for i := 0 to Length(Text)-1 do
+          if ShapeNodeText(Canvas, CurrentNode, Text, RefLen, LetterSpacing, 0.0, CurrentNode.Rotate,
+               ShapedRun, UseFontKerning, ExplicitKerningPx) and
+             (Length(ShapedRun.Clusters) > 0) then
           begin
-            Inc(CharCount);
-            if (CurrentNode.HasDx) and (i <= High(CurrentNode.DxArray)) then
-              TotalWidth := TotalWidth + CurrentNode.GetSizePx(CurrentNode.DxArray[i], RefLen);
+            if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
+            begin
+              FirstClusterText := Copy(Text, ShapedRun.Clusters[0].TextIndex + 1, ShapedRun.Clusters[0].TextLength);
+              TotalWidth := TotalWidth + GetBoundaryKerning(Canvas, LastGlyph, FontInfo, FirstClusterText, UseFontKerning);
+            end;
 
-            if (i <= High(GlyphMetrics)) and GlyphMetrics[i].Valid then
-              CharWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
-            else
-              CharWidth := DefaultAdvance + LetterSpacing;
+            for c := 0 to High(ShapedRun.Clusters) do
+            begin
+              Inc(CharCount);
+              CharIdx := ShapedRun.Clusters[c].TextIndex;
+              if (CurrentNode.HasDx) and (CharIdx <= High(CurrentNode.DxArray)) then
+                TotalWidth := TotalWidth + CurrentNode.GetSizePx(CurrentNode.DxArray[CharIdx], RefLen);
 
-            if HasKerning and (i <= High(GlyphKerning)) then
-              CharWidth := CharWidth + GlyphKerning[i];
+              ClusterWidth := ShapedRun.Clusters[c].AdvanceX + LetterSpacing;
 
-            TotalWidth := TotalWidth + CharWidth;
+              if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
+                ClusterWidth := ClusterWidth + ExplicitKerningPx;
+
+              TotalWidth := TotalWidth + ClusterWidth;
+            end;
+
+            LastCluster := ShapedRun.Clusters[High(ShapedRun.Clusters)];
+            LastGlyph.Valid := True;
+            LastGlyph.LastText := Copy(Text, LastCluster.TextIndex + 1, LastCluster.TextLength);
+            LastGlyph.FontFamily := FontInfo.FontFamily;
+            LastGlyph.FontSize := FontInfo.Size;
+            LastGlyph.FontStyle := FontInfo.Style;
+            LastGlyph.UseFontKerning := UseFontKerning;
+            LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
           end;
-
-          LastGlyph.Valid := True;
-          LastGlyph.LastChar := Text[Length(Text)];
-          LastGlyph.FontFamily := FontInfo.FontFamily;
-          LastGlyph.FontSize := FontInfo.Size;
-          LastGlyph.FontStyle := FontInfo.Style;
-          LastGlyph.UseFontKerning := UseFontKerning;
-          LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
         end;
 
         for Child in CurrentNode.Children do
@@ -6182,18 +6211,19 @@ var
     var LastGlyph: TLastGlyphState);
   var
     Child: TSvgNode;
-    Text: string;
-    NaturalCharWidth, CharWidth, DefaultAdvance, TangAngle, DrawY, RadAngle, NormX, NormY, BaseX, BaseY, DxVal, LetterSpacing: Single;
+    Text, FirstClusterText: string;
+    NaturalClusterWidth, ClusterWidth, TangAngle, RadAngle, NormX, NormY, BaseX, BaseY, DxVal, LetterSpacing, GlyphPenX: Single;
     FontSizePx: Integer;
     FontInfo: TFontInfo;
     TextLayout: TTextLayout;
     Point: TFloatPoint;
     RotationMat: TFloatMatrixHelper;
-    i: Integer;
+    c, g, CharIdx: Integer;
     FontFaceMetrics: TFontFaceMetrics32;
-    GlyphMetrics: TGlyphStringMetrics32;
-    GlyphKerning: TGlyphStringKerning;
-    HasKerning, UseFontKerning: Boolean;
+    ShapedRun: TShapedGlyphRun32;
+    Cluster, LastCluster: TTextClusterInfo32;
+    Glyph: TShapedGlyph32;
+    UseFontKerning: Boolean;
     ExplicitKerningPx, BoundaryKerning: Single;
     RotateArray: TArrayOfFloat;
     CharacterRotationAngle: Single;
@@ -6254,24 +6284,6 @@ var
         Canvas.Font.Height := -Max(1, FontInfo.Size);
         Canvas.Font.Style := FontInfo.Style;
 
-        TextLayout := DefaultSvgTextLayout;
-        TextLayout.AlignmentHorizontal := TextAlignHorLeft;
-        TextLayout.AlignmentVertical := TextAlignVerTop;
-
-        HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
-        if HasFontMetrics then
-        begin
-          DrawY := -FontFaceMetrics.Ascent;
-          if (FontFaceMetrics.EMSpaceWidth > 0) then
-            DefaultAdvance := FontFaceMetrics.EMSpaceWidth
-          else
-            DefaultAdvance := FontSizePx * 0.5;
-        end else
-        begin
-          DrawY := 0;
-          DefaultAdvance := FontSizePx * 0.5;
-        end;
-
         if CurrentNode.Visible and (not IsRenderingClipPath) then
         begin
           UnderlineStyler := CurrentNode.GetTextDecorationStyler(tdUnderline, ATextNode);
@@ -6279,24 +6291,17 @@ var
           LineThroughStyler := CurrentNode.GetTextDecorationStyler(tdLineThrough, ATextNode);
           HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
           if HasDecorations then
+          begin
+            TextLayout := DefaultSvgTextLayout;
+            HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
             DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+          end;
         end else
         begin
           UnderlineStyler := nil;
           OverlineStyler := nil;
           LineThroughStyler := nil;
           HasDecorations := False;
-        end;
-
-        Canvas.GetGlyphMetrics(Text, GlyphMetrics);
-        HasKerning := GetTextKerning(Canvas, CurrentNode, Text, TotalLen, GlyphKerning, UseFontKerning, ExplicitKerningPx);
-
-        if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
-        begin
-          BoundaryKerning := GetBoundaryKerning(Canvas, LastGlyph, FontInfo, Text[1], UseFontKerning);
-          if (NodeLengthAdjust = laSpacingAndGlyphs) then
-            BoundaryKerning := BoundaryKerning * NodeScaleFactor;
-          CurrentDistance := CurrentDistance + BoundaryKerning;
         end;
 
         if (Length(CurrentNode.Rotate) = 0) and (CurrentNode.Parent <> nil) and (CurrentNode.Parent is TSvgTextPositioningNode) then
@@ -6306,115 +6311,141 @@ var
 
         LetterSpacing := CurrentNode.GetLetterSpacingPx(FViewportRect.Width);
 
-        CharacterRotationAngle := 0;
-        for i := 0 to Length(Text)-1 do
+        if ShapeNodeText(Canvas, CurrentNode, Text, TotalLen, LetterSpacing, NodeExtraSpacing, RotateArray,
+             ShapedRun, UseFontKerning, ExplicitKerningPx) and
+           (Length(ShapedRun.Clusters) > 0) then
         begin
-          if (CurrentNode.HasDx) and (i <= High(CurrentNode.DxArray)) then
+          if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
           begin
-            DxVal := CurrentNode.GetSizePx(CurrentNode.DxArray[i], TotalLen);
+            FirstClusterText := Copy(Text, ShapedRun.Clusters[0].TextIndex + 1, ShapedRun.Clusters[0].TextLength);
+            BoundaryKerning := GetBoundaryKerning(Canvas, LastGlyph, FontInfo, FirstClusterText, UseFontKerning);
             if (NodeLengthAdjust = laSpacingAndGlyphs) then
-              DxVal := DxVal * NodeScaleFactor;
-            CurrentDistance := CurrentDistance + DxVal;
+              BoundaryKerning := BoundaryKerning * NodeScaleFactor;
+            CurrentDistance := CurrentDistance + BoundaryKerning;
           end;
 
-          if (CurrentNode.HasDy) and (i <= High(CurrentNode.DyArray)) then
-            ActiveDy := ActiveDy + CurrentNode.GetSizePx(CurrentNode.DyArray[i], FViewportRect.Height);
-
-          if (i <= High(RotateArray)) then
-            CharacterRotationAngle := RotateArray[i];
-
-          if (i <= High(GlyphMetrics)) and GlyphMetrics[i].Valid then
-            NaturalCharWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
-          else
-            NaturalCharWidth := DefaultAdvance + LetterSpacing;
-
-          if HasKerning and (i <= High(GlyphKerning)) then
-            NaturalCharWidth := NaturalCharWidth + GlyphKerning[i];
-
-          if (NodeLengthAdjust = laSpacingAndGlyphs) then
-            CharWidth := NaturalCharWidth * NodeScaleFactor
-          else
-            CharWidth := NaturalCharWidth;
-
-          if ((Text[i+1] <> ' ') or HasDecorations) and CurrentNode.Visible and (GetPointAndTangentAtDistance(PathPts, CurrentDistance + CharWidth * 0.5, Point, TangAngle)) then
+          CharacterRotationAngle := 0;
+          for c := 0 to High(ShapedRun.Clusters) do
           begin
-            BaseX := Point.X;
-            BaseY := Point.Y;
+            Cluster := ShapedRun.Clusters[c];
+            CharIdx := Cluster.TextIndex;
 
-            if (ActiveDy <> 0) then
+            if (CurrentNode.HasDx) and (CharIdx <= High(CurrentNode.DxArray)) then
             begin
-              RadAngle := DegToRad(TangAngle);
-              GR32_Math.SinCos(RadAngle, NormX, NormY);
-              // Normal vector (-sin(Angle), cos(Angle)) perpendicular to path tangent
-              BaseX := BaseX - ActiveDy * NormX;
-              BaseY := BaseY + ActiveDy * NormY;
+              DxVal := CurrentNode.GetSizePx(CurrentNode.DxArray[CharIdx], TotalLen);
+              if (NodeLengthAdjust = laSpacingAndGlyphs) then
+                DxVal := DxVal * NodeScaleFactor;
+              CurrentDistance := CurrentDistance + DxVal;
             end;
 
-            RotationMat.Matrix := IdentityMatrix;
-            if (NodeLengthAdjust = laSpacingAndGlyphs) and (NodeScaleFactor <> 1.0) then
-              RotationMat.Scale(NodeScaleFactor, 1.0);
-            RotationMat.Rotate(TangAngle + CharacterRotationAngle);
-            RotationMat.Translate(BaseX, BaseY);
+            if (CurrentNode.HasDy) and (CharIdx <= High(CurrentNode.DyArray)) then
+              ActiveDy := ActiveDy + CurrentNode.GetSizePx(CurrentNode.DyArray[CharIdx], FViewportRect.Height);
 
-            FTransformation.Push;
-            try
-              ApplyMatrix(RotationMat.Matrix);
+            if (CharIdx <= High(RotateArray)) then
+              CharacterRotationAngle := RotateArray[CharIdx]
+            else
+            if (Length(RotateArray) > 0) then
+              CharacterRotationAngle := RotateArray[High(RotateArray)];
 
-              // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
-              if (UnderlineStyler <> nil) then
+            NaturalClusterWidth := Cluster.AdvanceX + LetterSpacing;
+
+            if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
+              NaturalClusterWidth := NaturalClusterWidth + ExplicitKerningPx;
+
+            if (NodeLengthAdjust = laSpacingAndGlyphs) then
+              ClusterWidth := NaturalClusterWidth * NodeScaleFactor
+            else
+              ClusterWidth := NaturalClusterWidth;
+
+            if ((not Cluster.IsWhitespace) or HasDecorations) and CurrentNode.Visible and
+               (GetPointAndTangentAtDistance(PathPts, CurrentDistance + ClusterWidth * 0.5, Point, TangAngle)) then
+            begin
+              BaseX := Point.X;
+              BaseY := Point.Y;
+
+              if (ActiveDy <> 0) then
               begin
-                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.UnderlineTop,
-                  NaturalCharWidth * 0.5, DecoMetrics.UnderlineBottom);
-                if (Length(DecoRect) > 0) then
-                  EmitTextPathData(DecoRect, UnderlineStyler);
+                RadAngle := DegToRad(TangAngle);
+                GR32_Math.SinCos(RadAngle, NormX, NormY);
+                // Normal vector (-sin(Angle), cos(Angle)) perpendicular to path tangent
+                BaseX := BaseX - ActiveDy * NormX;
+                BaseY := BaseY + ActiveDy * NormY;
               end;
 
-              if (OverlineStyler <> nil) then
-              begin
-                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.OverlineTop,
-                  NaturalCharWidth * 0.5, DecoMetrics.OverlineBottom);
-                if (Length(DecoRect) > 0) then
-                  EmitTextPathData(DecoRect, OverlineStyler);
+              RotationMat.Matrix := IdentityMatrix;
+              if (NodeLengthAdjust = laSpacingAndGlyphs) and (NodeScaleFactor <> 1.0) then
+                RotationMat.Scale(NodeScaleFactor, 1.0);
+              RotationMat.Rotate(TangAngle + CharacterRotationAngle);
+              RotationMat.Translate(BaseX, BaseY);
+
+              FTransformation.Push;
+              try
+                ApplyMatrix(RotationMat.Matrix);
+
+                // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
+                if (UnderlineStyler <> nil) then
+                begin
+                  DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.UnderlineTop,
+                    NaturalClusterWidth * 0.5, DecoMetrics.UnderlineBottom);
+                  if (Length(DecoRect) > 0) then
+                    EmitTextPathData(DecoRect, UnderlineStyler);
+                end;
+
+                if (OverlineStyler <> nil) then
+                begin
+                  DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.OverlineTop,
+                    NaturalClusterWidth * 0.5, DecoMetrics.OverlineBottom);
+                  if (Length(DecoRect) > 0) then
+                    EmitTextPathData(DecoRect, OverlineStyler);
+                end;
+
+                if (not Cluster.IsWhitespace) then
+                begin
+                  Canvas.Clear;
+                  Canvas.BeginUpdate;
+                  try
+                    // Vectorize all shaped glyphs in the cluster (base + combining marks)
+                    GlyphPenX := -NaturalClusterWidth * 0.5;
+                    for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
+                    begin
+                      Glyph := ShapedRun.Glyphs[g];
+                      Canvas.RenderShapedGlyph(Glyph.GlyphID, GlyphPenX + Glyph.AdvanceOffset, -Glyph.AscenderOffset);
+                      GlyphPenX := GlyphPenX + Glyph.AdvanceX;
+                    end;
+
+                    // ...and rasterize them
+                    if (Canvas.Path <> nil) then
+                      EmitTextPathData(Canvas.Path, CurrentNode);
+                  finally
+                    Canvas.Clear;
+                    Canvas.EndUpdate;
+                  end;
+                end;
+
+                if (LineThroughStyler <> nil) then
+                begin
+                  DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.LineThroughTop,
+                    NaturalClusterWidth * 0.5, DecoMetrics.LineThroughBottom);
+                  if (Length(DecoRect) > 0) then
+                    EmitTextPathData(DecoRect, LineThroughStyler);
+                end;
+              finally
+                FTransformation.Pop;
               end;
-
-              if (Text[i+1] <> ' ') then
-              begin
-                Canvas.Clear;
-                Canvas.BeginUpdate;
-
-                // Vectorize a single glyph...
-                Canvas.RenderText(-NaturalCharWidth * 0.5, DrawY, Text[i+1], TextLayout);
-
-                // ...and rasterize it
-                if (Canvas.Path <> nil) then
-                  EmitTextPathData(Canvas.Path, CurrentNode);
-
-                Canvas.Clear;
-                Canvas.EndUpdate;
-              end;
-
-              if (LineThroughStyler <> nil) then
-              begin
-                DecoRect := MakeDecorationRect(-NaturalCharWidth * 0.5, DecoMetrics.LineThroughTop,
-                  NaturalCharWidth * 0.5, DecoMetrics.LineThroughBottom);
-                if (Length(DecoRect) > 0) then
-                  EmitTextPathData(DecoRect, LineThroughStyler);
-              end;
-            finally
-              FTransformation.Pop;
             end;
+
+            CurrentDistance := CurrentDistance + ClusterWidth + NodeExtraSpacing;
           end;
 
-          CurrentDistance := CurrentDistance + CharWidth + NodeExtraSpacing;
+          LastCluster := ShapedRun.Clusters[High(ShapedRun.Clusters)];
+          LastGlyph.Valid := True;
+          LastGlyph.LastText := Copy(Text, LastCluster.TextIndex + 1, LastCluster.TextLength);
+          LastGlyph.FontFamily := FontInfo.FontFamily;
+          LastGlyph.FontSize := FontInfo.Size;
+          LastGlyph.FontStyle := FontInfo.Style;
+          LastGlyph.UseFontKerning := UseFontKerning;
+          LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
         end;
-
-        LastGlyph.Valid := True;
-        LastGlyph.LastChar := Text[Length(Text)];
-        LastGlyph.FontFamily := FontInfo.FontFamily;
-        LastGlyph.FontSize := FontInfo.Size;
-        LastGlyph.FontStyle := FontInfo.Style;
-        LastGlyph.UseFontKerning := UseFontKerning;
-        LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
       end;
 
       for Child in CurrentNode.Children do
@@ -6524,36 +6555,51 @@ var
     InheritedLengthAdjust: TSvgLengthAdjust = laSpacing);
   var
     Child: TSvgNode;
-    Text: string;
-    NaturalCharWidth, CharWidth, DefaultAdvance, LetterSpacing, DxVal, DyVal: Single;
+    Text, FirstClusterText: string;
+    NaturalClusterWidth, ClusterWidth, LetterSpacing, DxVal, DyVal, GlyphPenX: Single;
     FontSizePx: Integer;
     FontInfo: TFontInfo;
     TextLayout: TTextLayout;
     DrawPoint: TFloatPoint;
     TransformMat: TFloatMatrixHelper;
-    HasNodeTransform: Boolean;
-    i, CharCount: Integer;
+    HasNodeTransform, HasGlyphTransform, BatchOpen: Boolean;
+    c, g, CharIdx, CharCount: Integer;
     CharacterRotationAngle: Single;
     FontFaceMetrics: TFontFaceMetrics32;
-    GlyphMetrics: TGlyphStringMetrics32;
-    GlyphKerning: TGlyphStringKerning;
-    HasKerning, UseFontKerning: Boolean;
+    ShapedRun: TShapedGlyphRun32;
+    Cluster, LastCluster: TTextClusterInfo32;
+    Glyph: TShapedGlyph32;
+    UseFontKerning: Boolean;
     ExplicitKerningPx, BoundaryKerning: Single;
     NaturalWidth, TargetLength, EffectiveTextWidth: Single;
     ActiveExtraSpacing, ActiveScaleFactor: Single;
     ActiveLengthAdjust: TSvgLengthAdjust;
     MeasureLastGlyph: TLastGlyphState;
     HasFontMetrics: Boolean;
-    AscentOffset: Single;
     UnderlineStyler, OverlineStyler, LineThroughStyler: TSvgNode;
     HasDecorations: Boolean;
     DecoMetrics: TTextDecorationMetrics;
     DecoRuns: TTextDecorationRunArray;
     DecoRunCount: Integer;
     SimPoint: TFloatPoint;
-    SimRotation, SimDx, SimDy, SimNaturalWidth, SimCharWidth, SimBaselineY: Single;
+    SimRotation, SimDx, SimDy, SimNaturalWidth, SimClusterWidth, SimBaselineY: Single;
     SimMat: TFloatMatrixHelper;
     CanMergeRun: Boolean;
+
+    procedure FlushGlyphBatch;
+    begin
+      if (not BatchOpen) then
+        Exit;
+      try
+        if (Canvas.Path <> nil) then
+          EmitTextPathData(Canvas.Path, ANode);
+      finally
+        Canvas.Clear;
+        Canvas.EndUpdate;
+        BatchOpen := False;
+      end;
+    end;
+
   begin
     if (ANode = nil) or ANode.IsDisplayNone then
       Exit;
@@ -6576,7 +6622,7 @@ var
         Cursor.X := ANode.GetSizePx(ANode.X, FViewportRect.Width);
         LastGlyph.Valid := False;
       end;
-      // When Text is non-empty, DxArray[0] / DyArray[0] are applied per-character
+      // When Text is non-empty, DxArray[0] / DyArray[0] are applied per-cluster
       // in the glyph loop below; only shift Cursor here for container nodes
       // without direct text content (e.g. <text dy="..."><tspan>...</tspan></text>).
       if (Text = '') and ANode.HasDx then
@@ -6622,267 +6668,294 @@ var
         Canvas.Font.Height := -Max(1, FontInfo.Size);
         Canvas.Font.Style := FontInfo.Style;
 
-        TextLayout := DefaultSvgTextLayout;
-        TextLayout.AlignmentHorizontal := TextAlignHorLeft;
-        TextLayout.AlignmentVertical := TextAlignVerTop;
-
-        HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
-        if HasFontMetrics then
-        begin
-          AscentOffset := FontFaceMetrics.Ascent;
-          DrawPoint.Y := Cursor.Y - AscentOffset;
-          if (FontFaceMetrics.EMSpaceWidth > 0) then
-            DefaultAdvance := FontFaceMetrics.EMSpaceWidth
-          else
-            DefaultAdvance := FontSizePx * 0.5;
-        end else
-        begin
-          AscentOffset := 0.0;
-          DrawPoint.Y := Cursor.Y;
-          DefaultAdvance := FontSizePx * 0.5;
-        end;
-
-        Canvas.GetGlyphMetrics(Text, GlyphMetrics);
-        HasKerning := GetTextKerning(Canvas, ANode, Text, FViewportRect.Width, GlyphKerning, UseFontKerning, ExplicitKerningPx);
-
-        // Apply cross-tspan boundary kerning when continuing seamlessly within the same text chunk
-        if (not ANode.HasDx) and (not ANode.HasDy) then
-        begin
-          BoundaryKerning := GetBoundaryKerning(Canvas, LastGlyph, FontInfo, Text[1], UseFontKerning);
-          if (ActiveLengthAdjust = laSpacingAndGlyphs) then
-            BoundaryKerning := BoundaryKerning * ActiveScaleFactor;
-          Cursor.X := Cursor.X + BoundaryKerning;
-        end;
-
         LetterSpacing := ANode.GetLetterSpacingPx(FViewportRect.Width);
 
-        if (not ANode.HasTextLength) then
+        if ShapeNodeText(Canvas, ANode, Text, FViewportRect.Width, LetterSpacing, ActiveExtraSpacing, ANode.Rotate,
+             ShapedRun, UseFontKerning, ExplicitKerningPx) and
+           (Length(ShapedRun.Clusters) > 0) then
         begin
-          NaturalWidth := 0.0;
-          for i := 0 to High(GlyphMetrics) do
+          // Apply cross-tspan boundary kerning when continuing seamlessly within the same text chunk
+          if (not ANode.HasDx) and (not ANode.HasDy) then
           begin
-            if GlyphMetrics[i].Valid then
-              NaturalCharWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
-            else
-              NaturalCharWidth := DefaultAdvance + LetterSpacing;
-
-            // Apply kerning
-            if (HasKerning) and (i <= High(GlyphKerning)) then
-              NaturalCharWidth := NaturalCharWidth + GlyphKerning[i];
-
-            if ActiveLengthAdjust = laSpacingAndGlyphs then
-              CharWidth := NaturalCharWidth * ActiveScaleFactor
-            else
-              CharWidth := NaturalCharWidth;
-
-            NaturalWidth := NaturalWidth + CharWidth + ActiveExtraSpacing;
-          end;
-          EffectiveTextWidth := NaturalWidth;
-        end;
-
-        case ANode.TextAnchor of
-          taMiddle: DrawPoint.X := Cursor.X - EffectiveTextWidth * 0.5;
-          taEnd:    DrawPoint.X := Cursor.X - EffectiveTextWidth;
-        else
-          DrawPoint.X := Cursor.X;
-        end;
-
-        // Resolve text-decoration stylers and build decoration runs (SVG 1.1 §10.10)
-        DecoRuns := nil;
-        DecoRunCount := 0;
-        HasDecorations := False;
-        UnderlineStyler := nil;
-        OverlineStyler := nil;
-        LineThroughStyler := nil;
-        if ANode.Visible and (not IsRenderingClipPath) then
-        begin
-          UnderlineStyler := ANode.GetTextDecorationStyler(tdUnderline, ATextNode);
-          OverlineStyler := ANode.GetTextDecorationStyler(tdOverline, ATextNode);
-          LineThroughStyler := ANode.GetTextDecorationStyler(tdLineThrough, ATextNode);
-          HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
-        end;
-
-        if HasDecorations then
-        begin
-          DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
-          SetLength(DecoRuns, Length(Text));
-          SimPoint := DrawPoint;
-          SimRotation := 0.0;
-
-          for i := 0 to Length(Text) - 1 do
-          begin
-            SimDx := 0.0;
-            if (ANode.HasDx) and (i <= High(ANode.DxArray)) then
-            begin
-              SimDx := ANode.GetSizePx(ANode.DxArray[i], FViewportRect.Width);
-              if (ActiveLengthAdjust = laSpacingAndGlyphs) then
-                SimDx := SimDx * ActiveScaleFactor;
-              SimPoint.X := SimPoint.X + SimDx;
-            end;
-
-            SimDy := 0.0;
-            if (ANode.HasDy) and (i <= High(ANode.DyArray)) then
-            begin
-              SimDy := ANode.GetSizePx(ANode.DyArray[i], FViewportRect.Height);
-              SimPoint.Y := SimPoint.Y + SimDy;
-            end;
-
-            if (i <= High(ANode.Rotate)) then
-              SimRotation := ANode.Rotate[i];
-
-            if (i <= High(GlyphMetrics)) and GlyphMetrics[i].Valid then
-              SimNaturalWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
-            else
-              SimNaturalWidth := DefaultAdvance + LetterSpacing;
-
-            if (HasKerning) and (i <= High(GlyphKerning)) then
-              SimNaturalWidth := SimNaturalWidth + GlyphKerning[i];
-
+            FirstClusterText := Copy(Text, ShapedRun.Clusters[0].TextIndex + 1, ShapedRun.Clusters[0].TextLength);
+            BoundaryKerning := GetBoundaryKerning(Canvas, LastGlyph, FontInfo, FirstClusterText, UseFontKerning);
             if (ActiveLengthAdjust = laSpacingAndGlyphs) then
-              SimCharWidth := SimNaturalWidth * ActiveScaleFactor
-            else
-              SimCharWidth := SimNaturalWidth;
+              BoundaryKerning := BoundaryKerning * ActiveScaleFactor;
+            Cursor.X := Cursor.X + BoundaryKerning;
+          end;
 
-            SimBaselineY := SimPoint.Y + AscentOffset;
-
-            CanMergeRun := (DecoRunCount > 0) and
-                           (SimRotation = 0.0) and
-                           (not DecoRuns[DecoRunCount - 1].HasTransform) and
-                           (SimDy = 0.0) and
-                           ((i = 0) or (SimDx = 0.0)) and
-                           (Abs(DecoRuns[DecoRunCount - 1].BaselineY - SimBaselineY) < 1e-4);
-
-            if CanMergeRun then
-              DecoRuns[DecoRunCount - 1].EndX := SimPoint.X + SimCharWidth
-            else
+          if (not ANode.HasTextLength) then
+          begin
+            NaturalWidth := 0.0;
+            for c := 0 to High(ShapedRun.Clusters) do
             begin
-              DecoRuns[DecoRunCount].StartX := SimPoint.X;
-              DecoRuns[DecoRunCount].BaselineY := SimBaselineY;
-              if SimRotation <> 0.0 then
+              NaturalClusterWidth := ShapedRun.Clusters[c].AdvanceX + LetterSpacing;
+
+              if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
+                NaturalClusterWidth := NaturalClusterWidth + ExplicitKerningPx;
+
+              if ActiveLengthAdjust = laSpacingAndGlyphs then
+                ClusterWidth := NaturalClusterWidth * ActiveScaleFactor
+              else
+                ClusterWidth := NaturalClusterWidth;
+
+              NaturalWidth := NaturalWidth + ClusterWidth + ActiveExtraSpacing;
+            end;
+            EffectiveTextWidth := NaturalWidth;
+          end;
+
+          // DrawPoint.Y is the baseline Y (matching Canvas.RenderShapedGlyph)
+          DrawPoint.Y := Cursor.Y;
+          case ANode.TextAnchor of
+            taMiddle: DrawPoint.X := Cursor.X - EffectiveTextWidth * 0.5;
+            taEnd:    DrawPoint.X := Cursor.X - EffectiveTextWidth;
+          else
+            DrawPoint.X := Cursor.X;
+          end;
+
+          // Resolve text-decoration stylers and build decoration runs (SVG 1.1 §10.10)
+          DecoRuns := nil;
+          DecoRunCount := 0;
+          HasDecorations := False;
+          UnderlineStyler := nil;
+          OverlineStyler := nil;
+          LineThroughStyler := nil;
+          if ANode.Visible and (not IsRenderingClipPath) then
+          begin
+            UnderlineStyler := ANode.GetTextDecorationStyler(tdUnderline, ATextNode);
+            OverlineStyler := ANode.GetTextDecorationStyler(tdOverline, ATextNode);
+            LineThroughStyler := ANode.GetTextDecorationStyler(tdLineThrough, ATextNode);
+            HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
+          end;
+
+          if HasDecorations then
+          begin
+            TextLayout := DefaultSvgTextLayout;
+            HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+            DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+            SetLength(DecoRuns, Length(ShapedRun.Clusters));
+            SimPoint := DrawPoint;
+            SimRotation := 0.0;
+
+            for c := 0 to High(ShapedRun.Clusters) do
+            begin
+              Cluster := ShapedRun.Clusters[c];
+              CharIdx := Cluster.TextIndex;
+
+              SimDx := 0.0;
+              if (ANode.HasDx) and (CharIdx <= High(ANode.DxArray)) then
               begin
-                SimMat.Matrix := IdentityMatrix;
-                if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
+                SimDx := ANode.GetSizePx(ANode.DxArray[CharIdx], FViewportRect.Width);
+                if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+                  SimDx := SimDx * ActiveScaleFactor;
+                SimPoint.X := SimPoint.X + SimDx;
+              end;
+
+              SimDy := 0.0;
+              if (ANode.HasDy) and (CharIdx <= High(ANode.DyArray)) then
+              begin
+                SimDy := ANode.GetSizePx(ANode.DyArray[CharIdx], FViewportRect.Height);
+                SimPoint.Y := SimPoint.Y + SimDy;
+              end;
+
+              if (CharIdx <= High(ANode.Rotate)) then
+                SimRotation := ANode.Rotate[CharIdx]
+              else
+              if (Length(ANode.Rotate) > 0) then
+                SimRotation := ANode.Rotate[High(ANode.Rotate)];
+
+              SimNaturalWidth := Cluster.AdvanceX + LetterSpacing;
+
+              if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
+                SimNaturalWidth := SimNaturalWidth + ExplicitKerningPx;
+
+              if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+                SimClusterWidth := SimNaturalWidth * ActiveScaleFactor
+              else
+                SimClusterWidth := SimNaturalWidth;
+
+              SimBaselineY := SimPoint.Y;
+
+              CanMergeRun := (DecoRunCount > 0) and
+                             (SimRotation = 0.0) and
+                             (not DecoRuns[DecoRunCount - 1].HasTransform) and
+                             (SimDy = 0.0) and
+                             ((c = 0) or (SimDx = 0.0)) and
+                             (Abs(DecoRuns[DecoRunCount - 1].BaselineY - SimBaselineY) < 1e-4);
+
+              if CanMergeRun then
+                DecoRuns[DecoRunCount - 1].EndX := SimPoint.X + SimClusterWidth
+              else
+              begin
+                DecoRuns[DecoRunCount].StartX := SimPoint.X;
+                DecoRuns[DecoRunCount].BaselineY := SimBaselineY;
+                if SimRotation <> 0.0 then
                 begin
-                  SimMat.Translate(-SimPoint.X, -SimBaselineY);
-                  SimMat.Scale(ActiveScaleFactor, 1.0);
-                  SimMat.Rotate(SimRotation);
-                  SimMat.Translate(SimPoint.X, SimBaselineY);
-                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimNaturalWidth;
+                  SimMat.Matrix := IdentityMatrix;
+                  if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
+                  begin
+                    SimMat.Translate(-SimPoint.X, -SimBaselineY);
+                    SimMat.Scale(ActiveScaleFactor, 1.0);
+                    SimMat.Rotate(SimRotation);
+                    SimMat.Translate(SimPoint.X, SimBaselineY);
+                    DecoRuns[DecoRunCount].EndX := SimPoint.X + SimNaturalWidth;
+                  end else
+                  begin
+                    SimMat.Rotate(SimPoint.X, SimBaselineY, SimRotation);
+                    DecoRuns[DecoRunCount].EndX := SimPoint.X + SimClusterWidth;
+                  end;
+                  DecoRuns[DecoRunCount].HasTransform := True;
+                  DecoRuns[DecoRunCount].Transform := SimMat.Matrix;
                 end else
                 begin
-                  SimMat.Rotate(SimPoint.X, SimBaselineY, SimRotation);
-                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
+                  DecoRuns[DecoRunCount].EndX := SimPoint.X + SimClusterWidth;
+                  DecoRuns[DecoRunCount].HasTransform := False;
                 end;
-                DecoRuns[DecoRunCount].HasTransform := True;
-                DecoRuns[DecoRunCount].Transform := SimMat.Matrix;
-              end else
-              begin
-                DecoRuns[DecoRunCount].EndX := SimPoint.X + SimCharWidth;
-                DecoRuns[DecoRunCount].HasTransform := False;
+                Inc(DecoRunCount);
               end;
-              Inc(DecoRunCount);
+
+              SimPoint.X := SimPoint.X + SimClusterWidth + ActiveExtraSpacing;
             end;
 
-            SimPoint.X := SimPoint.X + SimCharWidth + ActiveExtraSpacing;
+            // Paint order (SVG 1.1 §10.10): underline, overline, then glyphs
+            EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.UnderlineTop, DecoMetrics.UnderlineBottom, UnderlineStyler);
+            EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.OverlineTop, DecoMetrics.OverlineBottom, OverlineStyler);
           end;
 
-          // Paint order (SVG 1.1 §10.10): underline, overline, then glyphs
-          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.UnderlineTop, DecoMetrics.UnderlineBottom, UnderlineStyler);
-          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.OverlineTop, DecoMetrics.OverlineBottom, OverlineStyler);
-        end;
-
-        CharacterRotationAngle := 0.0;
-
-        for i := 0 to Length(Text)-1 do
-        begin
-          if (ANode.HasDx) and (i <= High(ANode.DxArray)) then
-          begin
-            DxVal := ANode.GetSizePx(ANode.DxArray[i], FViewportRect.Width);
-            if (ActiveLengthAdjust = laSpacingAndGlyphs) then
-              DxVal := DxVal * ActiveScaleFactor;
-            DrawPoint.X := DrawPoint.X + DxVal;
-          end;
-
-          if (ANode.HasDy) and (i <= High(ANode.DyArray)) then
-          begin
-            DyVal := ANode.GetSizePx(ANode.DyArray[i], FViewportRect.Height);
-            DrawPoint.Y := DrawPoint.Y + DyVal;
-          end;
-
-          // Get the rotation angle. If there's too few we just reuse the previous (we know there's at least one)
-          if (i <= High(ANode.Rotate)) then
-            CharacterRotationAngle := ANode.Rotate[i];
-
-          if (i <= High(GlyphMetrics)) and GlyphMetrics[i].Valid then
-            NaturalCharWidth := GlyphMetrics[i].AdvanceX + LetterSpacing
-          else
-            NaturalCharWidth := DefaultAdvance + LetterSpacing;
-
-          // Apply kerning
-          if (HasKerning) and (i <= High(GlyphKerning)) then
-            NaturalCharWidth := NaturalCharWidth + GlyphKerning[i];
-
-          if (ActiveLengthAdjust = laSpacingAndGlyphs) then
-            CharWidth := NaturalCharWidth * ActiveScaleFactor
-          else
-            CharWidth := NaturalCharWidth;
-
-          if (Text[i+1] <> ' ') and ANode.Visible then
-          begin
-            TransformMat.Matrix := IdentityMatrix;
-
-            if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
+          CharacterRotationAngle := 0.0;
+          BatchOpen := False;
+          try
+            for c := 0 to High(ShapedRun.Clusters) do
             begin
-              TransformMat.Translate(-DrawPoint.X, -(DrawPoint.Y + AscentOffset));
-              TransformMat.Scale(ActiveScaleFactor, 1.0);
-              if CharacterRotationAngle <> 0 then
-                TransformMat.Rotate(CharacterRotationAngle);
-              TransformMat.Translate(DrawPoint.X, DrawPoint.Y + AscentOffset);
-            end else
-            if CharacterRotationAngle <> 0 then
-              TransformMat.Rotate(DrawPoint.X, DrawPoint.Y + AscentOffset, CharacterRotationAngle);
+              Cluster := ShapedRun.Clusters[c];
+              CharIdx := Cluster.TextIndex;
 
-            FTransformation.Push;
-            try
-              if not IsIdentityMatrix(TransformMat.Matrix) then
-                ApplyMatrix(TransformMat.Matrix);
+              if (ANode.HasDx) and (CharIdx <= High(ANode.DxArray)) then
+              begin
+                DxVal := ANode.GetSizePx(ANode.DxArray[CharIdx], FViewportRect.Width);
+                if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+                  DxVal := DxVal * ActiveScaleFactor;
+                DrawPoint.X := DrawPoint.X + DxVal;
+              end;
 
-              Canvas.Clear;
-              Canvas.BeginUpdate;
+              if (ANode.HasDy) and (CharIdx <= High(ANode.DyArray)) then
+              begin
+                DyVal := ANode.GetSizePx(ANode.DyArray[CharIdx], FViewportRect.Height);
+                DrawPoint.Y := DrawPoint.Y + DyVal;
+              end;
 
-              // TODO : We should batch all glyphs into a single polypolygon and rasterize them in one go
+              // Get the rotation angle. If there's too few we just reuse the previous (we know there's at least one)
+              if (CharIdx <= High(ANode.Rotate)) then
+                CharacterRotationAngle := ANode.Rotate[CharIdx]
+              else
+              if (Length(ANode.Rotate) > 0) then
+                CharacterRotationAngle := ANode.Rotate[High(ANode.Rotate)];
 
-              // Vectorize a single glyph...
-              Canvas.RenderText(DrawPoint.X, DrawPoint.Y, Text[i+1], TextLayout);
+              NaturalClusterWidth := Cluster.AdvanceX + LetterSpacing;
 
-              // ...and rasterize it
-              if (Canvas.Path <> nil) then
-                EmitTextPathData(Canvas.Path, ANode);
+              if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
+                NaturalClusterWidth := NaturalClusterWidth + ExplicitKerningPx;
 
+              if (ActiveLengthAdjust = laSpacingAndGlyphs) then
+                ClusterWidth := NaturalClusterWidth * ActiveScaleFactor
+              else
+                ClusterWidth := NaturalClusterWidth;
+
+              if (not Cluster.IsWhitespace) and ANode.Visible then
+              begin
+                HasGlyphTransform :=
+                  (CharacterRotationAngle <> 0.0) or
+                  ((ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0));
+
+                if (not HasGlyphTransform) then
+                begin
+                  // Batch consecutive untransformed glyphs into a single polypolygon
+                  if (not BatchOpen) then
+                  begin
+                    Canvas.Clear;
+                    Canvas.BeginUpdate;
+                    BatchOpen := True;
+                  end;
+
+                  GlyphPenX := DrawPoint.X;
+                  for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
+                  begin
+                    Glyph := ShapedRun.Glyphs[g];
+                    Canvas.RenderShapedGlyph(Glyph.GlyphID, GlyphPenX + Glyph.AdvanceOffset, DrawPoint.Y - Glyph.AscenderOffset);
+                    GlyphPenX := GlyphPenX + Glyph.AdvanceX;
+                  end;
+                end else
+                begin
+                  FlushGlyphBatch;
+
+                  TransformMat.Matrix := IdentityMatrix;
+                  if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
+                  begin
+                    TransformMat.Translate(-DrawPoint.X, -DrawPoint.Y);
+                    TransformMat.Scale(ActiveScaleFactor, 1.0);
+                    if CharacterRotationAngle <> 0 then
+                      TransformMat.Rotate(CharacterRotationAngle);
+                    TransformMat.Translate(DrawPoint.X, DrawPoint.Y);
+                  end else
+                  if CharacterRotationAngle <> 0 then
+                    TransformMat.Rotate(DrawPoint.X, DrawPoint.Y, CharacterRotationAngle);
+
+                  FTransformation.Push;
+                  try
+                    if not IsIdentityMatrix(TransformMat.Matrix) then
+                      ApplyMatrix(TransformMat.Matrix);
+
+                    Canvas.Clear;
+                    Canvas.BeginUpdate;
+                    try
+                      GlyphPenX := DrawPoint.X;
+                      for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
+                      begin
+                        Glyph := ShapedRun.Glyphs[g];
+                        Canvas.RenderShapedGlyph(Glyph.GlyphID, GlyphPenX + Glyph.AdvanceOffset, DrawPoint.Y - Glyph.AscenderOffset);
+                        GlyphPenX := GlyphPenX + Glyph.AdvanceX;
+                      end;
+
+                      if (Canvas.Path <> nil) then
+                        EmitTextPathData(Canvas.Path, ANode);
+                    finally
+                      Canvas.Clear;
+                      Canvas.EndUpdate;
+                    end;
+                  finally
+                    FTransformation.Pop;
+                  end;
+                end;
+              end;
+
+              DrawPoint.X := DrawPoint.X + ClusterWidth + ActiveExtraSpacing;
+            end;
+
+            FlushGlyphBatch;
+          finally
+            if BatchOpen then
+            begin
               Canvas.Clear;
               Canvas.EndUpdate;
-            finally
-              FTransformation.Pop;
             end;
           end;
 
-          DrawPoint.X := DrawPoint.X + CharWidth + ActiveExtraSpacing;
+          // Paint order (SVG 1.1 §10.10): line-through is rendered on top of glyphs
+          if HasDecorations then
+            EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.LineThroughTop, DecoMetrics.LineThroughBottom, LineThroughStyler);
+
+          Cursor.X := DrawPoint.X;
+          Cursor.Y := DrawPoint.Y;
+
+          LastCluster := ShapedRun.Clusters[High(ShapedRun.Clusters)];
+          LastGlyph.Valid := True;
+          LastGlyph.LastText := Copy(Text, LastCluster.TextIndex + 1, LastCluster.TextLength);
+          LastGlyph.FontFamily := FontInfo.FontFamily;
+          LastGlyph.FontSize := FontInfo.Size;
+          LastGlyph.FontStyle := FontInfo.Style;
+          LastGlyph.UseFontKerning := UseFontKerning;
+          LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
         end;
-
-        // Paint order (SVG 1.1 §10.10): line-through is rendered on top of glyphs
-        if HasDecorations then
-          EmitDecorationRuns(DecoRuns, DecoRunCount, DecoMetrics.LineThroughTop, DecoMetrics.LineThroughBottom, LineThroughStyler);
-
-        Cursor.X := DrawPoint.X;
-        Cursor.Y := DrawPoint.Y + AscentOffset;
-
-        LastGlyph.Valid := True;
-        LastGlyph.LastChar := Text[Length(Text)];
-        LastGlyph.FontFamily := FontInfo.FontFamily;
-        LastGlyph.FontSize := FontInfo.Size;
-        LastGlyph.FontStyle := FontInfo.Style;
-        LastGlyph.UseFontKerning := UseFontKerning;
-        LastGlyph.ExplicitKerningPx := ExplicitKerningPx;
       end;
 
       for Child in ANode.Children do
