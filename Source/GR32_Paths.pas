@@ -407,6 +407,11 @@ type
     function GetKerning(const Text: string; var Kerning: TGlyphStringKerning): boolean;
     function GetKerningPair(FirstChar, SecondChar: char): Single;
 
+    // Shaped glyph-run API (OpenType GSUB/GPOS)
+    function ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): boolean;
+    procedure RenderShapedGlyph(GlyphID: Cardinal; X, Y: TFloat);
+    function GetSingleGlyphMetrics(GlyphID: Cardinal; out Metrics: TGlyphMetrics32): boolean;
+
     property Bitmap: TCustomBitmap32 read FBitmap;
     property Font: TFont read GetFont;
     property Renderer: TPolygonRenderer32 read FRenderer write SetRenderer;
@@ -2348,6 +2353,36 @@ begin
     Exit(0.0);
 
   Result := KerningSupport.GetCodepointKerningPair(Ord(FirstChar), Ord(SecondChar));
+end;
+
+function TCustomCanvas32.ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): boolean;
+var
+  ShapingSupport: ITextShapingSupport;
+begin
+  if (Supports(Bitmap.Backend, ITextShapingSupport, ShapingSupport)) then
+    Result := ShapingSupport.ShapeText(Text, Layout, ShapedRun)
+  else
+    raise Exception.Create(RCStrInappropriateBackend);
+end;
+
+procedure TCustomCanvas32.RenderShapedGlyph(GlyphID: Cardinal; X, Y: TFloat);
+var
+  ShapingSupport: ITextShapingSupport;
+begin
+  if (Supports(Bitmap.Backend, ITextShapingSupport, ShapingSupport)) then
+    ShapingSupport.GetGlyphOutline(GlyphID, Self, X, Y)
+  else
+    raise Exception.Create(RCStrInappropriateBackend);
+end;
+
+function TCustomCanvas32.GetSingleGlyphMetrics(GlyphID: Cardinal; out Metrics: TGlyphMetrics32): boolean;
+var
+  ShapingSupport: ITextShapingSupport;
+begin
+  if (Supports(Bitmap.Backend, ITextShapingSupport, ShapingSupport)) then
+    Result := ShapingSupport.GetSingleGlyphMetrics(GlyphID, Metrics)
+  else
+    raise Exception.Create(RCStrInappropriateBackend);
 end;
 
 function TCustomCanvas32.MeasureText(const DstRect: TFloatRect; const Text: string; const Layout: TTextLayout): TFloatRect;
