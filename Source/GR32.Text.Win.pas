@@ -107,6 +107,8 @@ type
     class function CreateFontFace(AFont: HFont): IFontFace32; static;
     class function CreateShaper(const AFontFace: IFontFace32 = nil): ITextShaper32; static;
     class procedure CreateFontFaceAndShaper(AFont: HFont; out AFontFace: IFontFace32; out AShaper: ITextShaper32); static;
+    class function ShapeText(AFont: HFont; const AText: string; const ALayout: TTextLayout; out ARun: TShapedGlyphRun32): Boolean; static;
+    class procedure ShapedGlyphsToPath(AFont: HFont; APath: TCustomPath; const X, Y: TFloat; const ARun: TShapedGlyphRun32); static;
 
     class procedure TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; AFlags: Cardinal = 0); overload; static;
     class procedure TextToPath(AFont: HFont; APath: TCustomPath; const ARect: TFloatRect; const AText: string; const ALayout: TTextLayout); overload; static;
@@ -143,6 +145,7 @@ var
 implementation
 
 uses
+  SysUtils,
   GR32.Text.Unicode;
 
 var
@@ -217,6 +220,50 @@ begin
       Result := TDWriteTextShaper32.Create
     else
       Result := TUniscribeTextShaper32.Create;
+  end;
+end;
+
+class function TextToolsWin.ShapeText(AFont: HFont; const AText: string; const ALayout: TTextLayout; out ARun: TShapedGlyphRun32): Boolean;
+var
+  FontFace: IFontFace32;
+  Shaper: ITextShaper32;
+  TextUTF16: UnicodeString;
+begin
+  CreateFontFaceAndShaper(AFont, FontFace, Shaper);
+  TextUTF16 := Graphics32Unicode.ToUTF16(AText);
+  Result := Shaper.ShapeText(FontFace, TextUTF16, 1, Length(TextUTF16), ALayout, ARun);
+end;
+
+class procedure TextToolsWin.ShapedGlyphsToPath(AFont: HFont; APath: TCustomPath; const X, Y: TFloat; const ARun: TShapedGlyphRun32);
+var
+  FontFace: IFontFace32;
+  Metrics: TGlyphMetrics32;
+  PenX: TFloat;
+  i: Integer;
+begin
+  if (APath = nil) or (Length(ARun.Glyphs) = 0) then
+    Exit;
+
+  if (ARun.FontFace = nil) or (not Supports(ARun.FontFace, IFontFace32, FontFace)) then
+    FontFace := CreateFontFace(AFont);
+
+  PenX := X;
+  FontFace.BeginSession;
+  try
+    APath.BeginUpdate;
+    try
+      for i := 0 to High(ARun.Glyphs) do
+      begin
+        FontFace.GetGlyphOutline(ARun.Glyphs[i].GlyphID, Metrics, APath,
+          PenX + ARun.Glyphs[i].AdvanceOffset,
+          Y - ARun.Glyphs[i].AscenderOffset);
+        PenX := PenX + ARun.Glyphs[i].AdvanceX;
+      end;
+    finally
+      APath.EndUpdate;
+    end;
+  finally
+    FontFace.EndSession;
   end;
 end;
 

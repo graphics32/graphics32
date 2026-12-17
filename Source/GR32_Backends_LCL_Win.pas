@@ -45,6 +45,8 @@ uses
   GR32,
   GR32_Backends,
   GR32_Backends_Generic,
+  GR32.Text.Types,
+  GR32.Text.FontFace,
   GR32_Containers,
   GR32_Paths;
 
@@ -60,6 +62,8 @@ type
       ITextSupport,
       IFontSupport,
       ITextToPathSupport,
+      ITextToPathSupport2,
+      ITextShapingSupport,
       ICanvasSupport,
       IInteroperabilitySupport,
       IUpdateRectSupport
@@ -134,7 +138,22 @@ type
     { ITextToPathSupport }
     procedure TextToPath(Path: TCustomPath; const X, Y: TFloat; const Text: string; Flags: Cardinal); overload;
     procedure TextToPath(Path: TCustomPath; const DstRect: TFloatRect; const Text: string; Flags: Cardinal); overload;
-    function MeasureText(const DstRect: TFloatRect; const Text: string; Flags: Cardinal): TFloatRect;
+    function MeasureText(const DstRect: TFloatRect; const Text: string; Flags: Cardinal): TFloatRect; overload;
+
+    { ITextToPathSupport2 }
+    procedure TextToPath(Path: TCustomPath; const X, Y: TFloat; const Text: string; const Layout: TTextLayout); overload;
+    procedure TextToPath(Path: TCustomPath; const DstRect: TFloatRect; const Text: string; const Layout: TTextLayout); overload;
+    function MeasureText(const DstRect: TFloatRect; const Text: string; const Layout: TTextLayout): TFloatRect; overload;
+    function GetFontFaceMetrics(const Layout: TTextLayout; var FontFaceMetrics: TFontFaceMetrics32): boolean;
+    function GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
+
+    { ITextShapingSupport }
+    function GetFontFace: IFontFace32;
+    function GetTextShaper: ITextShaper32;
+    function ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): Boolean;
+    procedure ShapedGlyphsToPath(Path: TCustomPath; const X, Y: TFloat; const ShapedRun: TShapedGlyphRun32);
+    function GetGlyphOutline(GlyphID: Cardinal; Path: TCustomPath; const OffsetX: TFloat = 0; const OffsetY: TFloat = 0): Boolean;
+    function GetSingleGlyphMetrics(GlyphID: Cardinal; out Metrics: TGlyphMetrics32): Boolean;
 
     { IInteroperabilitySupport }
     function CopyFrom(Graphic: TGraphic): Boolean; overload;
@@ -558,6 +577,84 @@ function TLCLBackend.MeasureText(const DstRect: TFloatRect;
   const Text: string; Flags: Cardinal): TFloatRect;
 begin
   Result := TextToolsWin.MeasureText(FFont.Handle, DstRect, Text, Flags);
+end;
+
+{ ITextToPathSupport2 }
+
+procedure TLCLBackend.TextToPath(Path: TCustomPath; const X, Y: TFloat;
+  const Text: string; const Layout: TTextLayout);
+var
+  R: TFloatRect;
+begin
+  R := FloatRect(X, Y, MaxInt, MaxInt);
+  TextToolsWin.TextToPath(FFont.Handle, Path, R, Text, Layout);
+end;
+
+procedure TLCLBackend.TextToPath(Path: TCustomPath; const DstRect: TFloatRect;
+  const Text: string; const Layout: TTextLayout);
+begin
+  TextToolsWin.TextToPath(FFont.Handle, Path, DstRect, Text, Layout);
+end;
+
+function TLCLBackend.MeasureText(const DstRect: TFloatRect;
+  const Text: string; const Layout: TTextLayout): TFloatRect;
+begin
+  Result := TextToolsWin.MeasureText(FFont.Handle, DstRect, Text, Layout);
+end;
+
+function TLCLBackend.GetFontFaceMetrics(const Layout: TTextLayout;
+  var FontFaceMetrics: TFontFaceMetrics32): boolean;
+begin
+  Result := TextToolsWin.GetFontFaceMetrics(FFont.Handle, Layout, FontFaceMetrics);
+end;
+
+function TLCLBackend.GetGlyphMetrics(const Text: string;
+  var GlyphMetrics: TGlyphStringMetrics32): boolean;
+begin
+  Result := TextToolsWin.GetGlyphMetrics(FFont.Handle, Text, GlyphMetrics);
+end;
+
+{ ITextShapingSupport }
+
+function TLCLBackend.GetFontFace: IFontFace32;
+begin
+  Result := TextToolsWin.CreateFontFace(FFont.Handle);
+end;
+
+function TLCLBackend.GetTextShaper: ITextShaper32;
+begin
+  Result := TextToolsWin.CreateShaper;
+end;
+
+function TLCLBackend.ShapeText(const Text: string; const Layout: TTextLayout;
+  out ShapedRun: TShapedGlyphRun32): Boolean;
+begin
+  Result := TextToolsWin.ShapeText(FFont.Handle, Text, Layout, ShapedRun);
+end;
+
+procedure TLCLBackend.ShapedGlyphsToPath(Path: TCustomPath; const X, Y: TFloat;
+  const ShapedRun: TShapedGlyphRun32);
+begin
+  TextToolsWin.ShapedGlyphsToPath(FFont.Handle, Path, X, Y, ShapedRun);
+end;
+
+function TLCLBackend.GetGlyphOutline(GlyphID: Cardinal; Path: TCustomPath;
+  const OffsetX, OffsetY: TFloat): Boolean;
+var
+  FontFace: IFontFace32;
+  Metrics: TGlyphMetrics32;
+begin
+  FontFace := TextToolsWin.CreateFontFace(FFont.Handle);
+  Result := FontFace.GetGlyphOutline(GlyphID, Metrics, Path, OffsetX, OffsetY);
+end;
+
+function TLCLBackend.GetSingleGlyphMetrics(GlyphID: Cardinal;
+  out Metrics: TGlyphMetrics32): Boolean;
+var
+  FontFace: IFontFace32;
+begin
+  FontFace := TextToolsWin.CreateFontFace(FFont.Handle);
+  Result := FontFace.GetGlyphMetrics(GlyphID, Metrics);
 end;
 
 procedure TLCLBackend.DrawTo(hDst: HDC; DstX, DstY: Integer);
