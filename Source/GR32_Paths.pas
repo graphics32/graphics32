@@ -398,14 +398,7 @@ type
     // requested glyphs, and False only if it could retrive metrics for none of them.
     // The caller should examine the TGlyphMetrics32.Valid flag for each glyph metric
     // to determine if it is valid or not.
-    function GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean;
-    // GetKerning returns an array of kerning values based on the specified text.
-    // The first element in the Kerning array corresponds to the kerning between Text[1] and Text[2]
-    // and the resulting array will thus have one less element than the length of the input string.
-    // If the backend doesn't support kerning, or the length of the input text is less than 2
-    // characters, the function returns False, otherwise True.
-    function GetKerning(const Text: string; var Kerning: TGlyphStringKerning): boolean;
-    function GetKerningPair(FirstChar, SecondChar: char): Single;
+    function GetGlyphMetrics(const Text: string; var GlyphMetrics: TGlyphStringMetrics32): boolean; deprecated 'Use ShapeText / GetSingleGlyphMetrics instead';
 
     // Shaped glyph-run API (OpenType GSUB/GPOS)
     function ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): boolean;
@@ -2316,43 +2309,6 @@ begin
     Result := TextToPath2.GetGlyphMetrics(Text, GlyphMetrics)
   else
     raise Exception.Create(RCStrInappropriateBackend);
-end;
-
-function TCustomCanvas32.GetKerning(const Text: string; var Kerning: TGlyphStringKerning): boolean;
-var
-  KerningSupport: IFontKerningSupport;
-  Codepoints: TCodepointString;
-  i: integer;
-begin
-  if (Length(Text) < 2) then
-  begin
-    SetLength(Kerning, 0);
-    Exit(False);
-  end;
-
-  if (not Supports(Bitmap.Backend, IFontKerningSupport, KerningSupport)) then
-  begin
-    SetLength(Kerning, Length(Text)-1);
-    FillChar(Kerning[0], Length(Kerning)*SizeOf(Single), 0);
-    Exit(False);
-  end;
-
-  SetLength(Codepoints, Length(Text));
-  for i := 0 to High(Codepoints) do
-    Codepoints[i] := Ord(Text[i+1]);
-
-  Kerning := KerningSupport.GetCodepointKerningPairs(Codepoints);
-  Result := True;
-end;
-
-function TCustomCanvas32.GetKerningPair(FirstChar, SecondChar: char): Single;
-var
-  KerningSupport: IFontKerningSupport;
-begin
-  if (not Supports(Bitmap.Backend, IFontKerningSupport, KerningSupport)) then
-    Exit(0.0);
-
-  Result := KerningSupport.GetCodepointKerningPair(Ord(FirstChar), Ord(SecondChar));
 end;
 
 function TCustomCanvas32.ShapeText(const Text: string; const Layout: TTextLayout; out ShapedRun: TShapedGlyphRun32): boolean;
