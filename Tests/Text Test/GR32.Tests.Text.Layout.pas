@@ -669,7 +669,8 @@ end;
 procedure TTestTextLayout.TestOpenTypeFeatureHelpers;
 var
   Tag: TOpenTypeTag;
-  Feature: TTextFontFeature;
+  Features, FeaturesB, Merged: TOpenTypeFeatures;
+  EnumCount: Integer;
 begin
   Tag := 'kern';
   CheckTrue(Tag = OT_TAG_KERN);
@@ -684,23 +685,72 @@ begin
   Tag := 'ab';
   CheckEquals('ab  ', Tag.AsString);
 
-  CheckTrue(TryParseOpenTypeTag('smcp', Tag));
-  CheckTrue(Tag = OT_TAG_SMCP);
+  // DefaultTextLayout.Features starts empty
+  CheckEquals(0, DefaultTextLayout.Features.Count);
 
-  CheckFalse(TryParseOpenTypeTag('ker', Tag));
-  CheckFalse(TryParseOpenTypeTag('kerns', Tag));
-  CheckFalse(TryParseOpenTypeTag('k'#0'rn', Tag));
-  CheckFalse(TryParseOpenTypeTag('k'#$00E9'rn', Tag));
+  // Boolean indexed property & toggle
+  Features := Default(TOpenTypeFeatures);
+  Features['liga'] := False;
+  CheckTrue('liga' in Features);
+  CheckTrue(Features.Contains(OT_TAG_LIGA));
+  CheckTrue(Features.IsDisabled(OT_TAG_LIGA));
+  CheckFalse(Features.IsEnabled(OT_TAG_LIGA));
+  CheckFalse(Features['liga']);
+  CheckEquals(Cardinal(0), Features.Parameter['liga']);
 
-  Feature := MakeFontFeature('liga', 0);
-  CheckTrue(Feature.Tag = OT_TAG_LIGA);
-  CheckEquals(Cardinal(0), Feature.Value);
+  // Re-enabling via Enabled[] property
+  Features['liga'] := True;
+  CheckTrue(Features.IsEnabled(OT_TAG_LIGA));
+  CheckFalse(Features.IsDisabled(OT_TAG_LIGA));
+  CheckEquals(Cardinal(1), Features.Parameter['liga']);
 
-  Feature := MakeFontFeature(OT_TAG_TNUM, 1);
-  CheckTrue(Feature.Tag = OT_TAG_TNUM);
-  CheckEquals(Cardinal(1), Feature.Value);
+  // Optional Cardinal parameter (e.g. alternate index)
+  Features.Parameter['salt'] := 2;
+  CheckTrue(Features.IsEnabled('salt'));
+  CheckEquals(Cardinal(2), Features.Parameter['salt']);
+  CheckEquals(2, Features.Count);
 
-  CheckEquals(0, Length(DefaultTextLayout.Features));
+  // Setting Parameter to 0 disables without removing
+  Features.Parameter['salt'] := 0;
+  CheckTrue('salt' in Features);
+  CheckTrue(Features.IsDisabled('salt'));
+  CheckFalse(Features['salt']);
+
+  // Implicit construction from TTableNames and operator +
+  FeaturesB := TTableNames.Create('smcp', 'tnum');
+  CheckEquals(2, FeaturesB.Count);
+  CheckTrue(FeaturesB['smcp']);
+  CheckTrue(FeaturesB['tnum']);
+
+  FeaturesB := FeaturesB + 'onum';
+  CheckEquals(3, FeaturesB.Count);
+  CheckTrue(FeaturesB['onum']);
+
+  // Merging feature sets: disabled state wins over enabled
+  FeaturesB.Add('liga', True);
+  Features['liga'] := False;
+  Merged := Features + FeaturesB;
+  CheckTrue(Merged.IsDisabled('liga'));
+  CheckTrue(Merged.IsEnabled('smcp'));
+  CheckTrue(Merged.IsEnabled('tnum'));
+  CheckTrue(Merged.IsEnabled('onum'));
+
+  // Intersects ignores disabled features
+  CheckFalse(Features.Intersects(FeaturesB));
+  Features['smcp'] := True;
+  CheckTrue(Features.Intersects(FeaturesB));
+
+  // Enumerator iterates all entries
+  EnumCount := 0;
+  for Tag in Merged do
+    Inc(EnumCount);
+  CheckEquals(Merged.Count, EnumCount);
+
+  // Remove and Clear
+  Merged.Remove('smcp');
+  CheckFalse('smcp' in Merged);
+  Merged.Clear;
+  CheckEquals(0, Merged.Count);
 end;
 
 procedure TTestTextLayout.TestNominalShaperClustersAndKerning;

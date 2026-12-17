@@ -1735,10 +1735,9 @@ var
   ScriptCache: PScriptCache;
   HasGPOS: Boolean;
   PText: PWideChar;
-  Features: TArray<TOpenTypeFeatureRecord>;
+  OTFeatures: TArray<TOpenTypeFeatureRecord>;
   EffectiveKerning: Boolean;
-  i, j: Integer;
-  Found: Boolean;
+  i: Integer;
   Control: TScriptControl;
   State: TScriptState;
   MaxItems, ItemCount: Integer;
@@ -1889,6 +1888,8 @@ var
     Inc(OutClusterCount);
   end;
 
+var
+  Features: TOpenTypeFeatures;
 begin
   ARun := Default(TShapedGlyphRun32);
   ARun.FontFace := AFontFace;
@@ -1913,40 +1914,22 @@ begin
   // - 'liga', 'clig', 'calt' enabled by default (Uniscribe does not enable 'liga'
   //   automatically for Latin, unlike DirectWrite)
   // Any matching tag in ATextLayout.Features overrides these defaults.
-  SetLength(Features, 4);
-  Features[0].tagFeature := OT_TAG_KERN.AsCardinal;
-  Features[0].lParameter := Ord(ATextLayout.Kerning);
-  Features[1].tagFeature := OT_TAG_LIGA.AsCardinal;
-  Features[1].lParameter := 1;
-  Features[2].tagFeature := OT_TAG_CLIG.AsCardinal;
-  Features[2].lParameter := 1;
-  Features[3].tagFeature := OT_TAG_CALT.AsCardinal;
-  Features[3].lParameter := 1;
-  EffectiveKerning := ATextLayout.Kerning;
+  Features := Default(TOpenTypeFeatures);
+  Features[OT_TAG_LIGA] := True;
+  Features[OT_TAG_CLIG] := True;
+  Features[OT_TAG_CALT] := True;
+  Features.Add(ATextLayout.Features);
+  if (not Features.Contains(OT_TAG_KERN)) then
+    Features[OT_TAG_KERN] := ATextLayout.Kerning;
 
-  for i := 0 to High(ATextLayout.Features) do
+  SetLength(OTFeatures, Features.Count);
+  for i := 0 to Features.Count - 1 do
   begin
-    Found := False;
-    // TODO : Keep ordered so we can binary search instead - or use TPascalTypeFeatures
-    for j := 0 to High(Features) do
-    begin
-      if (Features[j].tagFeature = ATextLayout.Features[i].Tag.AsCardinal) then
-      begin
-        Features[j].lParameter := LongInt(ATextLayout.Features[i].Value);
-        Found := True;
-        Break;
-      end;
-    end;
-    if (not Found) then
-    begin
-      j := Length(Features);
-      SetLength(Features, j + 1);
-      Features[j].tagFeature := ATextLayout.Features[i].Tag.AsCardinal;
-      Features[j].lParameter := LongInt(ATextLayout.Features[i].Value);
-    end;
-    if (ATextLayout.Features[i].Tag = OT_TAG_KERN) then
-      EffectiveKerning := (ATextLayout.Features[i].Value <> 0);
+    OTFeatures[i].tagFeature := Features.Tags[i].AsCardinal;
+    OTFeatures[i].lParameter := Features.Parameters[i];
   end;
+
+  EffectiveKerning := Features[OT_TAG_KERN];
 
   PText := @AText[AStartIndex];
   Control := 0;
@@ -2037,8 +2020,8 @@ begin
       if (HasOpenType) then
       begin
         RangeChars := RunLen;
-        RangeProps.potfRecords := @Features[0];
-        RangeProps.cotfRecords := Length(Features);
+        RangeProps.potfRecords := @OTFeatures[0];
+        RangeProps.cotfRecords := Length(OTFeatures);
         RangePropPtr := @RangeProps;
 
         repeat

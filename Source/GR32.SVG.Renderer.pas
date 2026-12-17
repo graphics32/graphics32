@@ -474,11 +474,6 @@ var
     *)
     ClipLayout:                 True;
     ClipRaster:                 True;
-
-    (*
-    ** OpenType features
-    *)
-    Features:                   nil;
   );
 
 //------------------------------------------------------------------------------
@@ -6026,9 +6021,8 @@ var
 
     if DisableLigatures then
     begin
-      SetLength(TextLayout.Features, 2);
-      TextLayout.Features[0] := MakeFontFeature(OT_TAG_LIGA, 0);
-      TextLayout.Features[1] := MakeFontFeature(OT_TAG_CLIG, 0);
+      TextLayout.Features[OT_TAG_LIGA] := False;
+      TextLayout.Features[OT_TAG_CLIG] := False;
     end;
 
     Result := Canvas.ShapeText(Text, TextLayout, ShapedRun);
@@ -6066,10 +6060,9 @@ var
       LayoutOn := DefaultSvgTextLayout;
       LayoutOn.Kerning := True;
       // Disable ligatures/contextual alternates so only pure kerning delta is measured
-      SetLength(LayoutOn.Features, 3);
-      LayoutOn.Features[0] := MakeFontFeature(OT_TAG_LIGA, 0);
-      LayoutOn.Features[1] := MakeFontFeature(OT_TAG_CLIG, 0);
-      LayoutOn.Features[2] := MakeFontFeature(OT_TAG_CALT, 0);
+      LayoutOn.Features[OT_TAG_LIGA] := False;
+      LayoutOn.Features[OT_TAG_CLIG] := False;
+      LayoutOn.Features[OT_TAG_CALT] := False;
 
       LayoutOff := LayoutOn;
       LayoutOff.Kerning := False;

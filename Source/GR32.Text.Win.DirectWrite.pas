@@ -1396,12 +1396,11 @@ var
   DWFontFace: IDWriteFontFace;
   EmSizePx: Single;
   PText: PWideChar;
-  Features: TArray<TDWriteFontFeature>;
+  DWFeatures: TArray<TDWriteFontFeature>;
   TypoFeatures: TDWriteTypographicFeatures;
   TypoFeaturesPtr: PDWriteTypographicFeatures;
   FeatureRangeLen: Cardinal;
-  i, j: Integer;
-  Found: Boolean;
+  i: Integer;
   ContextObj: TDWriteTextAnalysisContext;
   SourceIntf: IDWriteTextAnalysisSource;
   SinkIntf: IDWriteTextAnalysisSink;
@@ -1459,6 +1458,8 @@ var
     end;
   end;
 
+var
+  Features: TOpenTypeFeatures;
 begin
   ARun := Default(TShapedGlyphRun32);
   ARun.FontFace := AFontFace;
@@ -1482,36 +1483,20 @@ begin
   // - 'kern' explicitly set from ATextLayout.Kerning
   // - 'liga', 'clig', 'calt' enabled by default (low-level IDWriteTextAnalyzer.GetGlyphs
   //   does not enable 'liga' automatically for Latin unless requested)
-  // Any matching tag in ATextLayout.Features overrides these defaults.
-  SetLength(Features, 4);
-  Features[0].nameTag := OT_TAG_KERN.AsCardinal;
-  Features[0].parameter := Ord(ATextLayout.Kerning);
-  Features[1].nameTag := OT_TAG_LIGA.AsCardinal;
-  Features[1].parameter := 1;
-  Features[2].nameTag := OT_TAG_CLIG.AsCardinal;
-  Features[2].parameter := 1;
-  Features[3].nameTag := OT_TAG_CALT.AsCardinal;
-  Features[3].parameter := 1;
+  // Any matching tag in ATextLayout.DWFeatures overrides these defaults.
+  Features := Default(TOpenTypeFeatures);
+  Features[OT_TAG_LIGA] := True;
+  Features[OT_TAG_CLIG] := True;
+  Features[OT_TAG_CALT] := True;
+  Features.Add(ATextLayout.Features);
+  if (not Features.Contains(OT_TAG_KERN)) then
+    Features[OT_TAG_KERN] := ATextLayout.Kerning;
 
-  for i := 0 to High(ATextLayout.Features) do
+  SetLength(DWFeatures, Features.Count);
+  for i := 0 to Features.Count - 1 do
   begin
-    Found := False;
-    for j := 0 to High(Features) do
-    begin
-      if (Features[j].nameTag = ATextLayout.Features[i].Tag.AsCardinal) then
-      begin
-        Features[j].parameter := ATextLayout.Features[i].Value;
-        Found := True;
-        Break;
-      end;
-    end;
-    if (not Found) then
-    begin
-      j := Length(Features);
-      SetLength(Features, j + 1);
-      Features[j].nameTag := ATextLayout.Features[i].Tag.AsCardinal;
-      Features[j].parameter := ATextLayout.Features[i].Value;
-    end;
+    DWFeatures[i].nameTag := Features.Tags[i].AsCardinal;
+    DWFeatures[i].parameter := Features.Parameters[i];
   end;
 
   NeedBreakpoints := not ATextLayout.SingleLine;
@@ -1552,8 +1537,8 @@ begin
       RunChars := PText + RunStart;
       ScriptAnalysis := ContextObj.FScriptRuns[RunIdx].Analysis;
 
-      TypoFeatures.features := @Features[0];
-      TypoFeatures.featureCount := Cardinal(Length(Features));
+      TypoFeatures.features := @DWFeatures[0];
+      TypoFeatures.featureCount := Cardinal(Length(DWFeatures));
       TypoFeaturesPtr := @TypoFeatures;
       FeatureRangeLen := Cardinal(RunLen);
 

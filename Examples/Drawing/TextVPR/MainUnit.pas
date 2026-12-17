@@ -534,16 +534,6 @@ procedure TMainForm.BuildPolygonFromText;
 var
   DestRect: TFloatRect;
   StopWatch: TStopWatch;
-  Features: TTextFontFeatures;
-  FeatureCount: Integer;
-
-  procedure AddFeature(const ATag: TOpenTypeTag; AValue: Cardinal);
-  begin
-    SetLength(Features, FeatureCount + 1);
-    Features[FeatureCount] := MakeFontFeature(ATag, AValue);
-    Inc(FeatureCount);
-  end;
-
 begin
   if (ComboBoxExample.ItemIndex = -1) then
     exit;
@@ -560,16 +550,14 @@ begin
   FTextLayout.LineBreakIsParagraph := sExamples[ComboBoxExample.ItemIndex].LineBreakIsParagraph;
   FTextLayout.DoubleLineBreakIsParagraph := sExamples[ComboBoxExample.ItemIndex].DoubleLineBreakIsParagraph;
 
-  Features := nil;
-  FeatureCount := 0;
-  AddFeature(OT_TAG_LIGA, Ord(CheckBoxLigatures.Checked));
+  FTextLayout.Features.Clear;
+  FTextLayout.Features[OT_TAG_LIGA] := CheckBoxLigatures.Checked;
   if CheckBoxSmallCaps.Checked then
-    AddFeature(OT_TAG_SMCP, 1);
+    FTextLayout.Features[OT_TAG_SMCP] := True;
   if CheckBoxSwash.Checked then
-    AddFeature('swsh', 1);
+    FTextLayout.Features['swsh'] := True;
   if CheckBoxFractions.Checked then
-    AddFeature('frac', 1);
-  FTextLayout.Features := Features;
+    FTextLayout.Features['frac'] := True;
 
   FCanvas.Clear;
 

@@ -168,20 +168,18 @@ begin
     CheckTrue(SumGlyphAdvances(RunKernOn) < SumGlyphAdvances(RunKernOff) - 0.5,
       '"To" on Segoe UI should have GPOS kerning');
 
-    // Kerning = True overridden by Features = [('kern', 0)]
+    // Kerning = True overridden by Features['kern'] := False
     Layout := DefaultTextLayout;
     Layout.Kerning := True;
-    SetLength(Layout.Features, 1);
-    Layout.Features[0] := MakeFontFeature(OT_TAG_KERN, 0);
+    Layout.Features[OT_TAG_KERN] := False;
     CheckTrue(Shaper.ShapeText(FontFace, 'To', 1, 2, Layout, RunOverrideOff));
     CheckEquals(SumGlyphAdvances(RunKernOff), SumGlyphAdvances(RunOverrideOff), 0.01,
       'Explicit kern=0 feature should override Kerning=True');
 
-    // Kerning = False overridden by Features = [('kern', 1)]
+    // Kerning = False overridden by Features['kern'] := True
     Layout := DefaultTextLayout;
     Layout.Kerning := False;
-    SetLength(Layout.Features, 1);
-    Layout.Features[0] := MakeFontFeature(OT_TAG_KERN, 1);
+    Layout.Features[OT_TAG_KERN] := True;
     CheckTrue(Shaper.ShapeText(FontFace, 'To', 1, 2, Layout, RunOverrideOn));
     CheckEquals(SumGlyphAdvances(RunKernOn), SumGlyphAdvances(RunOverrideOn), 0.01,
       'Explicit kern=1 feature should override Kerning=False');
@@ -208,8 +206,7 @@ begin
     CheckTrue(Shaper.ShapeText(FontFace, 'fi', 1, 2, Layout, RunDefault));
 
     // Disabling 'liga' should keep "f" and "i" as 2 separate glyphs
-    SetLength(Layout.Features, 1);
-    Layout.Features[0] := MakeFontFeature(OT_TAG_LIGA, 0);
+    Layout.Features[OT_TAG_LIGA] := False;
     CheckTrue(Shaper.ShapeText(FontFace, 'fi', 1, 2, Layout, RunNoLiga));
 
     CheckEquals(1, Length(RunDefault.Glyphs), 'Default Calibri "fi" should form 1 ligature glyph');

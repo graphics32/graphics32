@@ -40,7 +40,7 @@ All `IFontFace32` glyph methods (`GetGlyphMetrics`, `GetGlyphOutline`) take **fo
 `TTextLayout` (in `GR32.Text.Types`) exposes two controls for OpenType shaping:
 
 - `Layout.Kerning: Boolean` — deterministically enables (`'kern' = 1`) or disables (`'kern' = 0`) font kerning.
-- `Layout.Features: TTextFontFeatures` — array of `TTextFontFeature` overrides applied on top of the standard defaults (`'liga' = 1`, `'clig' = 1`, `'calt' = 1`, `'kern' = Ord(Layout.Kerning)`).
+- `Layout.Features: TOpenTypeFeatures` — collection of OpenType feature overrides applied on top of the standard defaults (`'liga' = 1`, `'clig' = 1`, `'calt' = 1`, `'kern' = Ord(Layout.Kerning)`).
 
 ```pascal
 uses
@@ -53,16 +53,17 @@ begin
   Layout := DefaultTextLayout;
   Layout.Kerning := True;
 
-  SetLength(Layout.Features, 2);
-  Layout.Features[0] := MakeFontFeature('salt', 1); // Stylistic Alternates
-  Layout.Features[1] := MakeFontFeature('swsh', 1); // Swash
+  Layout.Features['salt'] := True; // Stylistic Alternates
+  Layout.Features['swsh'] := True; // Swash
 
   Canvas.RenderText(Rect, 'Excellence Endures', Layout);
 end;
 ```
 ![RenderText with feature tags](images/rendertext-with-tags.png)
 
-Predefined tag constants in `GR32.Text.Types` include `OT_TAG_KERN`, `OT_TAG_LIGA`, `OT_TAG_CLIG`, `OT_TAG_DLIG`, `OT_TAG_CALT`, `OT_TAG_SMCP`, `OT_TAG_TNUM`, and `OT_TAG_ONUM`. Custom 4-character tags can be constructed with `MakeOpenTypeTag` or `TryParseOpenTypeTag`.
+For alternate-substitution features that accept an alternate index `> 1` (such as `salt`, `cv01`–`cv99`, `nalt`, or `swsh`), set `Layout.Features.Parameter['salt'] := 2` (or call `Layout.Features.Add('salt', 2)`).
+
+Predefined tag constants in `GR32.Text.Types` include `OT_TAG_KERN`, `OT_TAG_LIGA`, `OT_TAG_CLIG`, `OT_TAG_DLIG`, `OT_TAG_CALT`, `OT_TAG_SMCP`, `OT_TAG_TNUM`, and `OT_TAG_ONUM`. Custom 4-character tags can be passed directly as string literals (e.g. `'frac'`, `'swsh'`) via implicit conversion to `TOpenTypeTag`.
 
 See the OpenType documentation for a list of defined feature tags: [Feature Tags](https://learn.microsoft.com/en-us/typography/opentype/spec/featuretags)
 
