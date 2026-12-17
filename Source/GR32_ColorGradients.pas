@@ -885,6 +885,9 @@ type
       Length: Integer; AlphaValues: PColor32;
       CombineMode: TCombineMode);
 
+    procedure FillLineSolidEnd(Dst: PColor32;
+      DstX, DstY, Length: Integer; AlphaValues: PColor32;
+      CombineMode: TCombineMode);
     procedure FillLineVerticalPad(Dst: PColor32;
       DstX, DstY, Length: Integer; AlphaValues: PColor32;
       CombineMode: TCombineMode);
@@ -4490,6 +4493,13 @@ begin
     dx := FStartPoint.X - FEndPoint.X;
     dy := FStartPoint.Y - FEndPoint.Y;
 
+    if (Abs(dx) < 1e-6) and (Abs(dy) < 1e-6) then
+    begin
+      // Degenerate zero-length gradient: fill with the last gradient stop
+      Result := FillLineSolidEnd;
+      Exit;
+    end;
+
     if FUseLookUpTable then
     begin
       if (FWrapMode = wmClamp) then
@@ -4738,6 +4748,20 @@ begin
     XPos[0] := DstX;
 
   FillLineAlpha(Dst, AlphaValues, XPos[2] - XPos[0], Colors[0], CombineMode);
+end;
+
+procedure TLinearGradientPolygonFiller.FillLineSolidEnd(Dst: PColor32;
+  DstX, DstY, Length: Integer; AlphaValues: PColor32;
+  CombineMode: TCombineMode);
+var
+  Color32: TColor32;
+begin
+  if FUseLookUpTable then
+    Color32 := FGradientLUT.Color32Ptr^[FGradientLUT.Mask]
+  else
+    Color32 := FGradient.EndColor;
+
+  FillLineAlpha(Dst, AlphaValues, Length, Color32, CombineMode);
 end;
 
 procedure TLinearGradientPolygonFiller.FillLineVerticalPad(
