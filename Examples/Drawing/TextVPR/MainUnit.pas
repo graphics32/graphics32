@@ -105,6 +105,13 @@ type
     CheckBoxClipLayout: TCheckBox;
     Shape1: TShape;
     ComboBoxExample: TComboBox;
+    GroupBoxOpenType: TGroupBox;
+    CheckBoxLigatures: TCheckBox;
+    CheckBoxSmallCaps: TCheckBox;
+    CheckBoxSwash: TCheckBox;
+    CheckBoxFractions: TCheckBox;
+    GroupBoxProvider: TGroupBox;
+    ComboBoxProvider: TComboBox;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure ButtonExitClick(Sender: TObject);
@@ -122,6 +129,7 @@ type
     procedure TrackBarZoomChange(Sender: TObject);
     procedure DoLayoutAndRender(Sender: TObject);
     procedure DoRender(Sender: TObject);
+    procedure ComboBoxProviderChange(Sender: TObject);
   private
     FCanvas: TCanvas32;
     FTextLayout: TTextLayout;
@@ -161,7 +169,11 @@ uses
   GR32_Gamma,
   GR32_Backends,
   GR32_Polygons,
-  GR32_Brushes;
+  GR32_Brushes
+{$ifdef WINDOWS}
+  , GR32.Text.Win
+{$endif}
+  ;
 
 (*
 ** Various Unicode test texts
@@ -320,8 +332,15 @@ const
     'nibh vitae augue mattis egestas. Etiam rutrum purus non orci volutpat sollicitudin. Donec sit amet est volutpat, '+
     'tempus libero nec, consectetur lorem.';
 
+  sOpenTypeShowcase =
+    'OpenType & Complex Text Showcase' + #13#13 +
+    'Ligatures (liga): Official waffle office profile -- fi fl ffi ffl.' + #13#13 +
+    'GPOS Kerning (kern): AVATAR To Wa LT VA TY Wave AWAY.' + #13#13 +
+    'Combining Diacritics: cafe'#$0301' nai'#$0308've q'#$0308#$0304' a'#$0302#$0323' o'#$0303#$0301' Z'#$030C'.' + #13#13 +
+    'Fractions (frac): ' + #$03C0 + ' = approximately 22/7';
+
 const
-  sExamples: array[0..4] of record
+  sExamples: array[0..5] of record
     Text: string;
     LineBreakIsParagraph: boolean;
     DoubleLineBreakIsParagraph: boolean;
@@ -330,7 +349,8 @@ const
     (Text: sMobyDick; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
     (Text: sDonQuixote; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
     (Text: sMaBoheme; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
-    (Text: sDoOxenLowWhenMangersAreFull; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True)
+    (Text: sDoOxenLowWhenMangersAreFull; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
+    (Text: sOpenTypeShowcase; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True)
   );
 
 const
@@ -406,6 +426,8 @@ begin
   GroupBoxClipping.AlignWithMargins := True;
   GroupBoxGamma.AlignWithMargins := True;
   RadioGroupMethod.AlignWithMargins := True;
+  GroupBoxOpenType.AlignWithMargins := True;
+  GroupBoxProvider.AlignWithMargins := True;
   GroupBoxJustification.AlignWithMargins := True;
 {$else}
   ButtonExit.BorderSpacing.Around := 4;
@@ -423,7 +445,13 @@ begin
   GroupBoxClipping.BorderSpacing.Around := 4;
   GroupBoxGamma.BorderSpacing.Around := 4;
   RadioGroupMethod.BorderSpacing.Around := 4;
+  GroupBoxOpenType.BorderSpacing.Around := 4;
+  GroupBoxProvider.BorderSpacing.Around := 4;
   GroupBoxJustification.BorderSpacing.Around := 4;
+{$endif}
+
+{$ifndef WINDOWS}
+  GroupBoxProvider.Visible := False;
 {$endif}
 
   // Advanced typography requires ITextToPathSupport2
@@ -463,6 +491,20 @@ begin
   StatusBar.SimpleText := Format('Layout: %.0n mS.  Render: %.0n mS', [FLayoutTime * 1.0, FRenderTime * 1.0]);
 end;
 
+procedure TMainForm.ComboBoxProviderChange(Sender: TObject);
+begin
+{$ifdef WINDOWS}
+  case ComboBoxProvider.ItemIndex of
+    1: SetWindowsTextProvider(wtpDirectWrite);
+    2: SetWindowsTextProvider(wtpUniscribeGDI);
+  else
+    SetWindowsTextProvider(wtpAuto);
+  end;
+{$endif}
+
+  DoLayoutAndRender(nil);
+end;
+
 procedure TMainForm.DoLayoutAndRender(Sender: TObject);
 begin
   if (not FApplyOptions) then
@@ -492,6 +534,16 @@ procedure TMainForm.BuildPolygonFromText;
 var
   DestRect: TFloatRect;
   StopWatch: TStopWatch;
+  Features: TTextFontFeatures;
+  FeatureCount: Integer;
+
+  procedure AddFeature(const ATag: TOpenTypeTag; AValue: Cardinal);
+  begin
+    SetLength(Features, FeatureCount + 1);
+    Features[FeatureCount] := MakeFontFeature(ATag, AValue);
+    Inc(FeatureCount);
+  end;
+
 begin
   if (ComboBoxExample.ItemIndex = -1) then
     exit;
@@ -507,6 +559,17 @@ begin
   FTextLayout.ClipLayout := CheckBoxClipLayout.Checked;
   FTextLayout.LineBreakIsParagraph := sExamples[ComboBoxExample.ItemIndex].LineBreakIsParagraph;
   FTextLayout.DoubleLineBreakIsParagraph := sExamples[ComboBoxExample.ItemIndex].DoubleLineBreakIsParagraph;
+
+  Features := nil;
+  FeatureCount := 0;
+  AddFeature(OT_TAG_LIGA, Ord(CheckBoxLigatures.Checked));
+  if CheckBoxSmallCaps.Checked then
+    AddFeature(OT_TAG_SMCP, 1);
+  if CheckBoxSwash.Checked then
+    AddFeature('swsh', 1);
+  if CheckBoxFractions.Checked then
+    AddFeature('frac', 1);
+  FTextLayout.Features := Features;
 
   FCanvas.Clear;
 
