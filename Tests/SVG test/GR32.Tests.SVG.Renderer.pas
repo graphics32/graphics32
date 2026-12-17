@@ -163,6 +163,7 @@ type
     procedure TestMarkerDefaultClipAndOverflow;
     procedure TestTextDecorationRendering;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
+    procedure TestGroupWithNestedTspanNotCulledOnPan;
   end;
 
 implementation
@@ -7272,6 +7273,65 @@ begin
         // Column 4 (parent fill="blue" stroke-width="0")
         CheckEquals(clBlue32, bmp.Pixel[215, 45], 'Column 4 top rect should render blue');
         CheckEquals(Color32($FF, $D7, $00), bmp.Pixel[215, 105], 'Column 4 bottom rect should render gold');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestGroupWithNestedTspanNotCulledOnPan;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+  NonWhiteCount, x, y: Integer;
+begin
+  // A <g> containing a <text> with nested <tspan> elements must not be culled
+  // when panning right/down (even when the origin (0,0) scrolls off-screen).
+  xml := '<svg id="svg1" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="48">' +
+         '  <g id="g1" text-decoration="line-through">' +
+         '    <text id="text1" x="50" y="100" fill="blue" stroke="yellow">' +
+         '      <tspan id="tspan1" fill="green" text-decoration="underline">' +
+         '        <tspan id="tspan2" fill="pink" stroke="brown">Te</tspan>' +
+         '        <tspan id="tspan3" fill="pink" stroke="brown" text-decoration="underline">xt</tspan>' +
+         '      </tspan>' +
+         '    </text>' +
+         '  </g>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    // Verify CanCull propagates False from <text> to parent <g>
+    CheckFalse(docNode.Children[0].CanCull, '<g> containing <text> must return CanCull = False');
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+
+      renderer := TSvgRenderer.Create;
+      try
+        // Pan right and down by 60px so (0, 0) is well outside the viewport,
+        // while the text around (50..150, 60..110) is shifted to (-10..90, 0..50) inside the viewport.
+        renderer.Transformation.Translate(-60, -60);
+        renderer.RenderDocument(bmp, docNode);
+
+        NonWhiteCount := 0;
+        for y := 0 to bmp.Height - 1 do
+          for x := 0 to bmp.Width - 1 do
+            if bmp.Pixel[x, y] <> clWhite32 then
+              Inc(NonWhiteCount);
+
+        Check(NonWhiteCount > 100, Format('Text inside <g> must still render when panned right/down (rendered %d pixels)', [NonWhiteCount]));
       finally
         renderer.Free;
       end;

@@ -710,6 +710,7 @@ type
     FCachedObjectBoundingBox: TFloatRect;
     FCachedVisualViewport: TFloatRect;
     FCachedVisualBoundingBox: TFloatRect;
+    FCanCullState: ShortInt; // CanCull cache; 3-state boolean: -1=undefined, 0=False, 1=True
   protected
     function DumpNode(Indent: Integer = 0): string; override;
     function DumpChildren(Indent: Integer = 0): string; override;
@@ -720,6 +721,7 @@ type
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetStrokeBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
+    function CanCull: boolean; override;
     function NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean; override;
     function InheritsBlendMode: Boolean; override;
     procedure AddChild(AChild: TSvgNode);
@@ -5080,6 +5082,7 @@ begin
   FChildren := TObjectList<TSvgNode>.Create(True);
   FCachedViewport := FloatRect(NaN, Nan, Nan, Nan);
   FCachedVisualViewport := FloatRect(NaN, Nan, Nan, Nan);
+  FCanCullState := -1;
 end;
 
 destructor TSvgCustomGroupNode.Destroy;
@@ -5269,12 +5272,49 @@ begin
 end;
 
 procedure TSvgCustomGroupNode.AddChild(AChild: TSvgNode);
+var
+  Ancestor: TSvgNode;
 begin
-  if AChild <> nil then
+  if (AChild = nil) then
+    exit;
+
+  AChild.Parent := Self;
+  FChildren.Add(AChild);
+
+  // Invalidate CanCull cache on all ancestors
+  Ancestor := Self;
+  while (Ancestor <> nil) do
   begin
-    AChild.Parent := Self;
-    FChildren.Add(AChild);
+    if (Ancestor is TSvgCustomGroupNode) then
+      TSvgCustomGroupNode(Ancestor).FCanCullState := -1;
+    Ancestor := Ancestor.Parent;
   end;
+end;
+
+function TSvgCustomGroupNode.CanCull: boolean;
+var
+  i: Integer;
+  Child: TSvgNode;
+begin
+  if (FCanCullState >= 0) then
+    Exit(FCanCullState <> 0);
+
+  Result := True;
+  for i := 0 to FChildren.Count - 1 do
+  begin
+    Child := FChildren[i];
+    if Child.IsRenderable and (not Child.IsDisplayNone) and (not Child.CanCull) then
+    begin
+      Result := False;
+      Break;
+    end;
+  end;
+
+  // Cache result so we can avoid the traversal
+  if Result then
+    FCanCullState := 1
+  else
+    FCanCullState := 0;
 end;
 
 function TSvgCustomGroupNode.NeedsOffscreenIsolation(ADocumentRoot: TSvgNode): Boolean;
@@ -5454,6 +5494,7 @@ function TSvgTextPositioningNode.GetObjectBoundingBox(const AViewport: TFloatRec
 var
   ChildBox: TFloatRect;
   TextWidth, TextHeight, FontSizePx, XPx, YPx: Single;
+  PosNode: TSvgTextPositioningNode;
 begin
   // Since the parser doesn't have access to the actual font, we have to
   // calculate the bounding box for text positioning nodes (<text>, <tspan>,
@@ -5471,8 +5512,16 @@ begin
     TextWidth := Length(FTextContent) * (FontSizePx * 0.6);
     TextHeight := FontSizePx;
 
-    XPx := GetSizePx(X, AViewport.Width) + GetSizePx(Dx, AViewport.Width);
-    YPx := GetSizePx(Y, AViewport.Height) + GetSizePx(Dy, AViewport.Height);
+    // Inherit X/Y from nearest ancestor TSvgTextPositioningNode when not specified on this span
+    PosNode := Self;
+    while (not PosNode.HasX) and (PosNode.Parent is TSvgTextPositioningNode) do
+      PosNode := TSvgTextPositioningNode(PosNode.Parent);
+    XPx := PosNode.GetSizePx(PosNode.X, AViewport.Width) + GetSizePx(Dx, AViewport.Width);
+
+    PosNode := Self;
+    while (not PosNode.HasY) and (PosNode.Parent is TSvgTextPositioningNode) do
+      PosNode := TSvgTextPositioningNode(PosNode.Parent);
+    YPx := PosNode.GetSizePx(PosNode.Y, AViewport.Height) + GetSizePx(Dy, AViewport.Height);
 
     case FTextAnchor of
       taMiddle: XPx := XPx - TextWidth * 0.5;
@@ -8477,8 +8526,9 @@ function TSvgDocumentNode.CanCull: boolean;
 begin
   // Root document node (FParent = nil) is never culled directly, while nested
   // <svg> document nodes (FParent <> nil) can be safely culled using their
-  // accurately calculated parent-space visual bounding box.
-  Result := (FParent <> nil);
+  // accurately calculated parent-space visual bounding box provided all
+  // renderable descendants are cullable.
+  Result := (FParent <> nil) and inherited CanCull;
 end;
 
 function TSvgDocumentNode.GetNestedDocumentBounds(const AViewport: TFloatRect; AVisual: Boolean): TFloatRect;
