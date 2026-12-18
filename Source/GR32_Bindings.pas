@@ -591,13 +591,13 @@ end;
 
 function TBindingInfo.Rebind(PriorityCallback: TFunctionPriority; AForce: boolean): boolean;
 begin
-  if (not AForce) and (not FNeedRebind) then
+  if (not AForce) and (not FNeedRebind) and (not Assigned(PriorityCallback)) then
     Exit(False);
 
   FBindVariable^ := FindFunction(PriorityCallback);
   Result := (FBindVariable^ <> nil);
 
-  FNeedRebind := True;
+  FNeedRebind := False;
 end;
 
 //------------------------------------------------------------------------------
