@@ -925,7 +925,7 @@ begin
   Result := Round({$ifndef FPC}System.{$endif}Math.Hypot(X, Y));
 end;
 
-function Hypot(const X, Y: TFixed): TFixed;
+function FixedHypot(const X, Y: TFixed): TFixed;
 {$if defined(FPC)}
 const
   ToDouble: Double = 1.0;
@@ -934,7 +934,7 @@ begin
 {$if (not defined(FPC))}
   Result := Round(Sqrt(Sqr(Double(X)) + Sqr(Double(Y))));
 {$else}
-  Result := Round(Sqrt(Sqr(ToDouble * X)) + Sqr(ToDouble * Y)));
+  Result := Round(Sqrt(Sqr(ToDouble * X) + Sqr(ToDouble * Y)));
 {$ifend}
 end;
 
