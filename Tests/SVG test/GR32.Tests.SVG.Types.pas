@@ -174,6 +174,17 @@ begin
 
   c := TSvgColor.Parse(' #0f0 ');
   CheckEquals(clLime32, c.Color);
+
+  // TryParse must reject empty and invalid color strings
+  CheckFalse(TSvgColor.TryParse('', c));
+  CheckFalse(TSvgColor.TryParse('   ', c));
+  CheckFalse(TSvgColor.TryParse('notacolor', c));
+  CheckFalse(TSvgColor.TryParse('#12', c));
+  CheckFalse(TSvgColor.TryParse('#zzzzzz', c));
+  CheckTrue(TSvgColor.TryParse('none', c));
+  Check(c.IsNone);
+  CheckTrue(TSvgColor.TryParse('red', c));
+  CheckEquals(clRed32, c.Color);
 end;
 
 procedure TTestSvgTypes.TestSvgPreserveAspectRatioParse;

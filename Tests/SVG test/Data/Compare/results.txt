@@ -702,9 +702,9 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\resvg test suite\painting\fill\icc-color.svg=pass (Undefined Behavior)
 ..\..\Data\Compare\resvg test suite\painting\fill\inherit-without-parent.svg=pass
 ..\..\Data\Compare\resvg test suite\painting\fill\inherit.svg=pass (FIXED)
-..\..\Data\Compare\resvg test suite\painting\fill\invalid-#RRGGBB-1.svg=FAIL
+..\..\Data\Compare\resvg test suite\painting\fill\invalid-#RRGGBB-1.svg=pass (FIXED)
 ..\..\Data\Compare\resvg test suite\painting\fill\invalid-#RRGGBB-2.svg=pass
-..\..\Data\Compare\resvg test suite\painting\fill\invalid-#RRGGBB-3.svg=FAIL
+..\..\Data\Compare\resvg test suite\painting\fill\invalid-#RRGGBB-3.svg=pass (FIXED)
 ..\..\Data\Compare\resvg test suite\painting\fill\invalid-FuncIRI-with-a-currentColor-fallback.svg=pass
 ..\..\Data\Compare\resvg test suite\painting\fill\invalid-FuncIRI-with-a-fallback-color.svg=pass
 ..\..\Data\Compare\resvg test suite\painting\fill\linear-gradient-on-shape.svg=pass
@@ -1759,4 +1759,5 @@ comment7=- Require SVG32_STRICT (which is undefined by default).
 ..\..\Data\Compare\text\basic kerning.svg=pass
 ..\..\Data\Compare\Issues\Issue 433 - RadialGradient No fill if r_0.svg=pass
 ..\..\Data\Compare\Issues\Issue 434 - No fill when parent stroke-width close to zero.svg=pass
+..\..\Data\Compare\Issues\Issue 436 - invalid fill renders as transparent.svg=pass
 

@@ -1010,6 +1010,7 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
     CssStopTag: TSvgStopTagKeyword;
     CssN: Single;
     Val: TValuePUtf8Char;
+    ParsedColor: TSvgColor;
   begin
     if SvgStopTagLookup(AName, CssStopTag) then
       case CssStopTag of
@@ -1021,7 +1022,8 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
             if Val.CompareText('inherit') then
               StopColor := AParentNode.StopColor
             else
-              StopColor := TSvgColor.Parse(Val);
+            if TSvgColor.TryParse(Val, ParsedColor) then
+              StopColor := ParsedColor;
           end;
 
         stopTagStopOpacity:
@@ -1036,7 +1038,8 @@ procedure TSvgCssStyleSheet.ApplyToStop(AParentNode: TSvgNode; const AClassName,
             if Val.CompareText('inherit') then
               ElementColor := TSvgColor.Unset
             else
-              ElementColor := TSvgColor.Parse(Val);
+            if TSvgColor.TryParse(Val, ParsedColor) then
+              ElementColor := ParsedColor;
           end;
       end;
   end;

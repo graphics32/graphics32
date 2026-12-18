@@ -746,8 +746,10 @@ type
     class function Unset: TSvgColor; static;
 
 
+    class function TryParse(AColorStr: TValuePUtf8Char; out AColor: TSvgColor): Boolean; overload; static;
     class function Parse(AColorStr: TValuePUtf8Char): TSvgColor; overload; static;
 {$if defined(UNIT_TEST)}
+    class function TryParse(const AStr: UTF8String; out AColor: TSvgColor): Boolean; overload; static;
     class function Parse(const AStr: UTF8String): TSvgColor; overload; static;
 {$ifend}
 
@@ -3760,37 +3762,43 @@ begin
   Result := (Kind = ckCurrentColor) or ((Kind = ckColor) and (TColor32Entry(FColor).A <> 0));
 end;
 
-class function TSvgColor.Parse(AColorStr: TValuePUtf8Char): TSvgColor;
+class function TSvgColor.TryParse(AColorStr: TValuePUtf8Char; out AColor: TSvgColor): Boolean;
 
-  function ParseHexByte(Twins: boolean = False): Byte;
+  function TryParseHexByte(out AValue: Byte; Twins: boolean = False): Boolean;
+  var
+    Lo: Byte;
   begin
     // First digit
     case AColorStr.Text^ of
-      '0'..'9': Result := Ord(AColorStr.Text^) - Ord('0');
-      'a'..'f': Result := Ord(AColorStr.Text^) - Ord('a') + 10;
-      'A'..'F': Result := Ord(AColorStr.Text^) - Ord('A') + 10;
+      '0'..'9': AValue := Ord(AColorStr.Text^) - Ord('0');
+      'a'..'f': AValue := Ord(AColorStr.Text^) - Ord('a') + 10;
+      'A'..'F': AValue := Ord(AColorStr.Text^) - Ord('A') + 10;
     else
-      Exit(0);
+      AValue := 0;
+      Exit(False);
     end;
     AColorStr.Skip;
 
     if Twins then
     begin
-      Result := Result shl 4 + Result;
-      exit;
+      AValue := AValue shl 4 + AValue;
+      Exit(True);
     end;
 
     if (AColorStr.Len = 0) then
-      exit;
-    // Optional second digit
+      Exit(False);
+
+    // Second digit
     case AColorStr.Text^ of
-      '0'..'9': Result := Result shl 4 + Ord(AColorStr.Text^) - Ord('0');
-      'a'..'f': Result := Result shl 4 + Ord(AColorStr.Text^) - Ord('a') + 10;
-      'A'..'F': Result := Result shl 4 + Ord(AColorStr.Text^) - Ord('A') + 10;
+      '0'..'9': Lo := Ord(AColorStr.Text^) - Ord('0');
+      'a'..'f': Lo := Ord(AColorStr.Text^) - Ord('a') + 10;
+      'A'..'F': Lo := Ord(AColorStr.Text^) - Ord('A') + 10;
     else
-      exit;
+      Exit(False);
     end;
+    AValue := AValue shl 4 + Lo;
     AColorStr.Skip;
+    Result := True;
   end;
 
 type
@@ -3808,19 +3816,28 @@ var
   n: Single;
   ColorRGB: TColorRGB;
   ColorHSL: TColorHSL;
+  NamedColor: TColor32;
 begin
+  AColor := Unset;
+
   // Trim
   AColorStr.Trim;
   AColorStr.TrimEnd;
 
   if (AColorStr.Len = 0) then
-    Exit(None);
+    Exit(False);
 
   if (AColorStr.CompareText('none')) then
-    Exit(None);
+  begin
+    AColor := None;
+    Exit(True);
+  end;
 
   if (AColorStr.CompareText('currentcolor')) then
-    Exit(CurrentColor);
+  begin
+    AColor := CurrentColor;
+    Exit(True);
+  end;
 
   if (AColorStr.Text^ = '#') then
   begin
@@ -3828,40 +3845,44 @@ begin
 
     case AColorStr.Len of
       3: // RGB -> RRGGBB
+        if TryParseHexByte(ColorRGB.r, True) and
+           TryParseHexByte(ColorRGB.g, True) and
+           TryParseHexByte(ColorRGB.b, True) then
         begin
-          ColorRGB.r := ParseHexByte(True);
-          ColorRGB.g := ParseHexByte(True);
-          ColorRGB.b := ParseHexByte(True);
-          Exit(Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, 255)));
+          AColor := Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, 255));
+          Exit(True);
         end;
 
       4: // RGBA -> RRGGBBAA
+        if TryParseHexByte(ColorRGB.r, True) and
+           TryParseHexByte(ColorRGB.g, True) and
+           TryParseHexByte(ColorRGB.b, True) and
+           TryParseHexByte(ColorRGB.a, True) then
         begin
-          ColorRGB.r := ParseHexByte(True);
-          ColorRGB.g := ParseHexByte(True);
-          ColorRGB.b := ParseHexByte(True);
-          ColorRGB.a := ParseHexByte(True);
-          Exit(Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, ColorRGB.a)));
+          AColor := Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, ColorRGB.a));
+          Exit(True);
         end;
 
       6: // RRGGBB
+        if TryParseHexByte(ColorRGB.r) and
+           TryParseHexByte(ColorRGB.g) and
+           TryParseHexByte(ColorRGB.b) then
         begin
-          ColorRGB.r := ParseHexByte;
-          ColorRGB.g := ParseHexByte;
-          ColorRGB.b := ParseHexByte;
-          Exit(Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, 255)));
+          AColor := Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, 255));
+          Exit(True);
         end;
 
       8: // RRGGBBAA
+        if TryParseHexByte(ColorRGB.r) and
+           TryParseHexByte(ColorRGB.g) and
+           TryParseHexByte(ColorRGB.b) and
+           TryParseHexByte(ColorRGB.a) then
         begin
-          ColorRGB.r := ParseHexByte;
-          ColorRGB.g := ParseHexByte;
-          ColorRGB.b := ParseHexByte;
-          ColorRGB.a := ParseHexByte;
-          Exit(Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, ColorRGB.a)));
+          AColor := Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, ColorRGB.a));
+          Exit(True);
         end;
     end;
-    Exit(None); // Invalid
+    Exit(False); // Invalid
   end;
 
   // Smallest possible 'rgb' string is rgb(0,0,0) -> length=10
@@ -3888,21 +3909,21 @@ begin
         Value := AColorStr.Split([' ', ','], True);
         Value.Trim;
         if (not Value.TryToPercentOf(n, 255, True)) then
-          Exit(None);
+          Exit(False);
         ColorRGB.r := Clamp(Round(n));
 
         // G
         Value := AColorStr.Split([' ', ','], True);
         Value.Trim;
         if (not Value.TryToPercentOf(n, 255, True)) then
-          Exit(None);
+          Exit(False);
         ColorRGB.g := Clamp(Round(n));
 
         // B
         Value := AColorStr.Split([' ', ','], True);
         Value.Trim;
         if (not Value.TryToPercentOf(n, 255, True)) then
-          Exit(None);
+          Exit(False);
         ColorRGB.b := Clamp(Round(n));
 
         // A
@@ -3911,8 +3932,8 @@ begin
         if (Value.Len > 0) and (Value.TryToPercent(n)) then
           ColorRGB.a := Clamp(Round(n * 255));
 
-        Result := Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, ColorRGB.a));
-        exit;
+        AColor := Create(Color32(ColorRGB.r, ColorRGB.g, ColorRGB.b, ColorRGB.a));
+        Exit(True);
       end;
 
     end else
@@ -3955,20 +3976,20 @@ begin
             ColorHSL.h := ColorHSL.h / 360; // Default is degrees
           end;
         end else
-          Exit(None);
+          Exit(False);
 
         // S
         Value := AColorStr.Split([' ', ','], True);
         Value.Trim;
         if (not Value.TryToFloat(ColorHSL.s)) then
-          Exit(None);
+          Exit(False);
         ColorHSL.s := ColorHSL.s * 0.01; // Value is always percent (0..100) but '%' is optional
 
         // L
         Value := AColorStr.Split([' ', ','], True);
         Value.Trim;
         if (not Value.TryToFloat(ColorHSL.l)) then
-          Exit(None);
+          Exit(False);
         ColorHSL.l := ColorHSL.l * 0.01;
 
         // A
@@ -3977,14 +3998,26 @@ begin
         if (Value.TryToPercent(n)) then
           ColorHSL.a := n;
 
-        Result := Create(HSLtoRGB(ColorHSL.h, ColorHSL.s, ColorHSL.l, ColorHSL.a));
-        exit;
+        AColor := Create(HSLtoRGB(ColorHSL.h, ColorHSL.s, ColorHSL.l, ColorHSL.a));
+        Exit(True);
       end;
 
     end;
   end;
 
-  Result := Create(SvgColorNameToColor(AColorStr, clBlack32));
+  if SvgColorNameDictionary.Lookup(AColorStr, NamedColor) then
+  begin
+    AColor := Create(NamedColor);
+    Exit(True);
+  end;
+
+  Result := False;
+end;
+
+class function TSvgColor.Parse(AColorStr: TValuePUtf8Char): TSvgColor;
+begin
+  if not TryParse(AColorStr, Result) then
+    Result := None;
 end;
 
 procedure TSvgColor.SetColor(const Value: TColor32);
@@ -4001,6 +4034,11 @@ begin
 end;
 
 {$if defined(UNIT_TEST)}
+class function TSvgColor.TryParse(const AStr: UTF8String; out AColor: TSvgColor): Boolean;
+begin
+  Result := TryParse(TValuePUtf8Char.FromString(AStr), AColor);
+end;
+
 class function TSvgColor.Parse(const AStr: UTF8String): TSvgColor;
 begin
   Result := Parse(TValuePUtf8Char.FromString(AStr));

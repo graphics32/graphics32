@@ -160,6 +160,7 @@ type
     procedure TestMaskType;
     procedure TestMaskOnSelf;
     procedure TestFillAndStrokeInherit;
+    procedure TestEmptyAndInvalidFillAndStroke;
     procedure TestMarkerDefaultClipAndOverflow;
     procedure TestTextDecorationRendering;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
@@ -7051,6 +7052,84 @@ begin
     CheckEquals(clGreen32, bmp.Pixel[25, 25], 'fill="inherit" must inherit parent green fill');
     CheckEquals(clGreen32, bmp.Pixel[75, 25], 'style="fill: inherit" must override fill="red" with parent green fill');
     CheckEquals(clBlue32, bmp.Pixel[105, 25], 'stroke="inherit" must inherit parent blue stroke');
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestEmptyAndInvalidFillAndStroke;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+begin
+  // Empty or invalid fill/stroke values must be ignored per SVG/CSS spec,
+  // preserving the initial or inherited value rather than treating them as "none".
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" version="1.1">' +
+    '  <rect x="10" y="10" width="100" height="100" stroke="red" stroke-width="2" fill=""/>' +
+    '</svg>';
+
+  bmp := TBitmap32.Create;
+  try
+    bmp.SetSize(120, 120);
+    bmp.Clear(clWhite32);
+
+    docNode := ParseSvgXml(xml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    CheckEquals(clBlack32, bmp.Pixel[60, 60], 'fill="" must fall back to default black fill');
+    CheckTrue((RedComponent(bmp.Pixel[10, 60]) >= 250) and (GreenComponent(bmp.Pixel[10, 60]) = 0) and (BlueComponent(bmp.Pixel[10, 60]) = 0),
+      'red stroke border must be rendered');
+    CheckEquals(clWhite32, bmp.Pixel[2, 2], 'outside rect must remain background white');
+  finally
+    bmp.Free;
+  end;
+
+  // Inherited fill and stroke must also be preserved when overridden with empty/invalid values
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">' +
+    '  <g fill="green" stroke="blue" stroke-width="4">' +
+    '    <rect x="5" y="5" width="40" height="40" fill="" stroke=""/>' +
+    '    <rect x="55" y="5" width="40" height="40" fill="notacolor" stroke="notacolor"/>' +
+    '  </g>' +
+    '</svg>';
+
+  bmp := TBitmap32.Create;
+  try
+    bmp.SetSize(100, 50);
+    bmp.Clear(clWhite32);
+
+    docNode := ParseSvgXml(xml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    CheckEquals(clGreen32, bmp.Pixel[25, 25], 'fill="" must preserve inherited green fill');
+    CheckEquals(clBlue32, bmp.Pixel[5, 25], 'stroke="" must preserve inherited blue stroke');
+    CheckEquals(clGreen32, bmp.Pixel[75, 25], 'invalid fill must preserve inherited green fill');
+    CheckEquals(clBlue32, bmp.Pixel[55, 25], 'invalid stroke must preserve inherited blue stroke');
   finally
     bmp.Free;
   end;

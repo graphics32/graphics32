@@ -4426,15 +4426,9 @@ procedure TSvgNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: 
       AValue.Trim;
       // fill:url(...) rgb(0, 0, 0)
       if (AValue.Len > 0) then
-      begin
-        Color := TSvgColor.Parse(AValue); // Fallback color
-        Result := True;
-      end;
+        Result := TSvgColor.TryParse(AValue, Color); // Fallback color
     end else
-    begin
-      Color := TSvgColor.Parse(AValue);
-      Result := True;
-    end;
+      Result := TSvgColor.TryParse(AValue, Color);
   end;
 
 var
@@ -4867,7 +4861,8 @@ begin
           FStopColor := TSvgColor.Unset;
           Include(FSpecified, npStopColorInherit);
         end else
-          SetStopColor(TSvgColor.Parse(Val));
+        if TSvgColor.TryParse(Val, Color) then
+          SetStopColor(Color);
       end;
   end;
 end;
@@ -7997,10 +7992,13 @@ begin
 end;
 
 procedure TSvgFeFloodNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
+var
+  ParsedColor: TSvgColor;
 begin
   case AKeyword of
     attrFloodColor:
-      FFloodColor := TSvgColor.Parse(AValue);
+      if TSvgColor.TryParse(AValue, ParsedColor) then
+        FFloodColor := ParsedColor;
 
     attrFloodOpacity:
       if AValue.TryToPercent(FFloodOpacity) then
@@ -8122,6 +8120,7 @@ end;
 procedure TSvgFeDropShadowNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
 var
   Value: TValuePUtf8Char;
+  ParsedColor: TSvgColor;
 begin
   case AKeyword of
     attrDx:
@@ -8163,7 +8162,8 @@ begin
       end;
 
     attrFloodColor:
-      FFloodColor := TSvgColor.Parse(AValue);
+      if TSvgColor.TryParse(AValue, ParsedColor) then
+        FFloodColor := ParsedColor;
 
     attrFloodOpacity:
       if AValue.TryToPercent(FFloodOpacity) then
@@ -11444,13 +11444,15 @@ end;
 procedure TSvgLightingFilterNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
 var
   Values, Val1, Val2: TValuePUtf8Char;
+  ParsedColor: TSvgColor;
 begin
   case AKeyword of
     attrSurfaceScale:
       AValue.TryToFloat(FSurfaceScale);
 
     attrLightingColor:
-      FLightingColor := TSvgColor.Parse(AValue);
+      if TSvgColor.TryParse(AValue, ParsedColor) then
+        FLightingColor := ParsedColor;
 
     attrKernelUnitLength:
       begin
@@ -12263,6 +12265,7 @@ var
   var
     n: Single;
     OneProp: TValuePUtf8Char;
+    ParsedColor: TSvgColor;
   begin
     OneProp := AStyle.Split(';', True);
     OneProp.Trim; // Trim spaces after ';'
@@ -12276,7 +12279,8 @@ var
         if OneProp.CompareText('inherit') then
           AColor := AParentNode.StopColor
         else
-          AColor := TSvgColor.Parse(OneProp);
+        if TSvgColor.TryParse(OneProp, ParsedColor) then
+          AColor := ParsedColor;
       end else
       if OneProp.StartsText('stop-opacity:', True) then
       begin
@@ -12290,7 +12294,8 @@ var
         if OneProp.CompareText('inherit') then
           AElementColor := TSvgColor.Unset
         else
-          AElementColor := TSvgColor.Parse(OneProp);
+        if TSvgColor.TryParse(OneProp, ParsedColor) then
+          AElementColor := ParsedColor;
       end;
 
       // Move on to the next property
@@ -12341,6 +12346,7 @@ var
     stopId: RawUtf8;
     Color: TSvgColor;
     ElementColor: TSvgColor;
+    ParsedColor: TSvgColor;
     TextPosNode: TSvgTextPositioningNode;
   begin
     Result := nil;
@@ -12439,7 +12445,8 @@ var
                         if Value.CompareText('inherit') then
                           Color := AParent.StopColor
                         else
-                          Color := TSvgColor.Parse(Value);
+                        if TSvgColor.TryParse(Value, ParsedColor) then
+                          Color := ParsedColor;
                       end;
 
                     stopTagStopOpacity:
@@ -12454,7 +12461,8 @@ var
                         if Value.CompareText('inherit') then
                           ElementColor := TSvgColor.Unset
                         else
-                          ElementColor := TSvgColor.Parse(Value);
+                        if TSvgColor.TryParse(Value, ParsedColor) then
+                          ElementColor := ParsedColor;
                       end;
 
                     stopTagPath:
