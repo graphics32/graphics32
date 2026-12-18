@@ -4586,9 +4586,10 @@ procedure TLinearGradientPolygonFiller.FillLinePositive(Dst: PColor32; DstX,
   DstY, Length: Integer; AlphaValues: PColor32; CombineMode: TCombineMode);
 var
   X, Index: Integer;
-  IntScale, IntValue: Cardinal;
+  IntScale, IntValue: Int64;
+  Weight: Cardinal;
   Colors: array [0..1] of TColor32;
-  Scale: TFloat;
+  Span, Scale: TFloat;
   XOffset: array [0..1] of TFloat;
   XPos: array [0..2] of Integer;
   BlendMemEx: TBlendMemEx;
@@ -4599,11 +4600,11 @@ begin
 
   // set first offset/position
   XOffset[0] := ColorStopToScanLine(0, DstY);
-  XPos[0] := Round(XOffset[0]);
+  XPos[0] := Ceil(XOffset[0]);
   XPos[2] := DstX + Length;
 
   // check if only a solid start color should be drawn.
-  if XPos[0] >= XPos[2] - 1 then
+  if XPos[0] >= XPos[2] then
   begin
     FillLineSolid(Dst, DstX, DstY, Length, AlphaValues, CombineMode);
     Exit;
@@ -4626,26 +4627,43 @@ begin
     XOffset[1] := ColorStopToScanLine(Index, DstY);
 
     // calculate destination pixel position
-    XPos[1] := Round(XOffset[1]);
+    XPos[1] := Ceil(XOffset[1]);
     if XPos[1] > XPos[2] then
       XPos[1] := XPos[2];
 
-    // check whether
+    // check whether next color needs to be drawn
     if XPos[1] > XPos[0] then
     begin
-      Scale := 1 / (XOffset[1] - XOffset[0]);
-      IntScale := Round(nMaxInt * Scale);
-      IntValue := Round(nMaxInt * (XPos[0] - XOffset[0]) * Scale);
-
-      for X := XPos[0] to XPos[1] - 1 do
+      Span := XOffset[1] - XOffset[0];
+      if (Span > CFloatTolerance) then
       begin
-        BlendMemEx(CombineReg(Colors[1], Colors[0], IntValue shr 23),
-          Dst^, AlphaValues^);
-        IntValue := IntValue + IntScale;
+        Scale := 1 / Span;
+        IntValue := Round(nMaxInt * (XPos[0] - XOffset[0]) * Scale);
+        if (IntValue < 0) then
+          IntValue := 0
+        else
+        if (IntValue > $7FFFFFFF) then
+          IntValue := $7FFFFFFF;
 
-        Inc(Dst);
-        Inc(AlphaValues);
-      end;
+        if (XPos[1] - XPos[0] > 1) then
+          IntScale := Round(nMaxInt * Scale)
+        else
+          IntScale := 0;
+
+        for X := XPos[0] to XPos[1] - 1 do
+        begin
+          Weight := Cardinal(IntValue shr 23);
+          if (Weight > 255) then
+            Weight := 255;
+          BlendMemEx(CombineReg(Colors[1], Colors[0], Weight),
+            Dst^, AlphaValues^);
+          Inc(IntValue, IntScale);
+
+          Inc(Dst);
+          Inc(AlphaValues);
+        end;
+      end else
+        FillLineAlpha(Dst, AlphaValues, XPos[1] - XPos[0], Colors[1], CombineMode);
     end;
 
     // check whether further drawing is still necessary
@@ -4670,9 +4688,10 @@ procedure TLinearGradientPolygonFiller.FillLineNegative(Dst: PColor32; DstX,
   DstY, Length: Integer; AlphaValues: PColor32; CombineMode: TCombineMode);
 var
   X, Index: Integer;
-  IntScale, IntValue: Cardinal;
+  IntScale, IntValue: Int64;
+  Weight: Cardinal;
   Colors: array [0..1] of TColor32;
-  Scale: TFloat;
+  Span, Scale: TFloat;
   XOffset: array [0..1] of TFloat;
   XPos: array [0..2] of Integer;
   BlendMemEx: TBlendMemEx;
@@ -4684,14 +4703,14 @@ begin
 
   // set first offset/position
   XOffset[0] := ColorStopToScanLine(Index, DstY);
-  XPos[0] := Round(XOffset[0]);
+  XPos[0] := Ceil(XOffset[0]);
   XPos[2] := DstX + Length;
 
   // set start color
   Colors[0] := FGradient.FGradientColors[Index].Color32;
 
   // check if only a solid start color should be drawn.
-  if XPos[0] >= XPos[2] - 1 then
+  if XPos[0] >= XPos[2] then
   begin
     FillLineAlpha(Dst, AlphaValues, Length, Colors[0], CombineMode);
     Exit;
@@ -4711,26 +4730,43 @@ begin
     XOffset[1] := ColorStopToScanLine(Index, DstY);
 
     // calculate destination pixel position
-    XPos[1] := Round(XOffset[1]);
+    XPos[1] := Ceil(XOffset[1]);
     if XPos[1] > XPos[2] then
       XPos[1] := XPos[2];
 
     // check whether next color needs to be drawn
     if XPos[1] > XPos[0] then
     begin
-      Scale := 1 / (XOffset[1] - XOffset[0]);
-      IntScale := Round(nMaxInt * Scale);
-      IntValue := Round(nMaxInt * (XPos[0] - XOffset[0]) * Scale);
-
-      for X := XPos[0] to XPos[1] - 1 do
+      Span := XOffset[1] - XOffset[0];
+      if (Span > CFloatTolerance) then
       begin
-        BlendMemEx(CombineReg(Colors[1], Colors[0], IntValue shr 23),
-          Dst^, AlphaValues^);
-        IntValue := IntValue + IntScale;
+        Scale := 1 / Span;
+        IntValue := Round(nMaxInt * (XPos[0] - XOffset[0]) * Scale);
+        if (IntValue < 0) then
+          IntValue := 0
+        else
+        if (IntValue > $7FFFFFFF) then
+          IntValue := $7FFFFFFF;
 
-        Inc(Dst);
-        Inc(AlphaValues);
-      end;
+        if (XPos[1] - XPos[0] > 1) then
+          IntScale := Round(nMaxInt * Scale)
+        else
+          IntScale := 0;
+
+        for X := XPos[0] to XPos[1] - 1 do
+        begin
+          Weight := Cardinal(IntValue shr 23);
+          if (Weight > 255) then
+            Weight := 255;
+          BlendMemEx(CombineReg(Colors[1], Colors[0], Weight),
+            Dst^, AlphaValues^);
+          Inc(IntValue, IntScale);
+
+          Inc(Dst);
+          Inc(AlphaValues);
+        end;
+      end else
+        FillLineAlpha(Dst, AlphaValues, XPos[1] - XPos[0], Colors[1], CombineMode);
     end;
 
     // check whether further drawing is still necessary

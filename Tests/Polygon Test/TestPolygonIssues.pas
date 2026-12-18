@@ -17,6 +17,7 @@ type
   TTestVPR = class(TTestCase)
   published
     procedure VPR;
+    procedure Issue435_LinearGradientNoLUT;
   end;
 
   TTestPolygonRasterizerIssues = class(TTestCase)
@@ -63,11 +64,93 @@ uses
   GR32_Polygons.AggLite,
 
   GR32,
+  GR32_Blend,
+  GR32_ColorGradients,
   GR32_Containers,
   GR32_Bindings,
   GR32_VectorUtils;
 
 {$RANGECHECKS OFF}
+
+var
+  GSavedCombineReg: function(X, Y: TColor32; W: Cardinal): TColor32;
+  GInvalidCombineRegCount: Cardinal;
+  GMaxCombineRegWeight: Cardinal;
+
+function CheckedCombineReg(X, Y: TColor32; W: Cardinal): TColor32;
+begin
+  if (W > 255) then
+    Inc(GInvalidCombineRegCount);
+  if (W > GMaxCombineRegWeight) then
+    GMaxCombineRegWeight := W;
+  Result := GSavedCombineReg(X, Y, W);
+end;
+
+procedure TTestVPR.Issue435_LinearGradientNoLUT;
+var
+  Bmp: TBitmap32;
+  Gradient: TColor32Gradient;
+  Filler: TLinearGradientPolygonFiller;
+  Renderer: TPolygonRenderer32VPR;
+  SavedRM: TFPURoundingMode;
+begin
+  GInvalidCombineRegCount := 0;
+  GMaxCombineRegWeight := 0;
+  GSavedCombineReg := CombineReg;
+  CombineReg := CheckedCombineReg;
+  try
+    Bmp := TBitmap32.Create(1100, 10);
+    Gradient := TColor32Gradient.Create(clBlue32, clYellow32);
+    Filler := TLinearGradientPolygonFiller.Create(Gradient, False); // No LUT
+    Renderer := TPolygonRenderer32VPR.Create(Bmp);
+    try
+      Renderer.Filler := Filler;
+
+      // 1. Positive direction with fractional start/end (issue #435 repro)
+      Filler.StartPoint := FloatPoint(50.5, 0);
+      Filler.EndPoint := FloatPoint(250.5, 0);
+      Renderer.PolygonFS(Rectangle(FloatRect(0, 0, 300, 10)));
+      CheckEquals(0, GInvalidCombineRegCount, 'FillLinePositive must not call CombineReg with W > 255');
+      CheckTrue(GMaxCombineRegWeight <= 255, 'FillLinePositive max weight must be <= 255');
+      CheckEquals(clBlue32, Bmp.Pixel[50, 5], 'Pixel before fractional StartPoint must be start color');
+
+      // 2. Negative direction with fractional start/end
+      Filler.StartPoint := FloatPoint(250.5, 0);
+      Filler.EndPoint := FloatPoint(50.5, 0);
+      Renderer.PolygonFS(Rectangle(FloatRect(0, 0, 300, 10)));
+      CheckEquals(0, GInvalidCombineRegCount, 'FillLineNegative must not call CombineReg with W > 255');
+      CheckTrue(GMaxCombineRegWeight <= 255, 'FillLineNegative max weight must be <= 255');
+      CheckEquals(clYellow32, Bmp.Pixel[50, 5], 'Pixel before fractional EndPoint must be end color');
+
+      // 3. Sub-pixel phase accuracy: 50.9 -> 52.9 (span = 2.0)
+      // At X=50 (< 50.9): pure blue (R=0, B=255)
+      // At X=51: t = (51 - 50.9) / 2.0 = 0.05 -> weight ~12 (R ~12, not ~128!)
+      Filler.StartPoint := FloatPoint(50.9, 0);
+      Filler.EndPoint := FloatPoint(52.9, 0);
+      Renderer.PolygonFS(Rectangle(FloatRect(0, 0, 100, 10)));
+      CheckEquals(clBlue32, Bmp.Pixel[50, 5], 'X=50 (< 50.9) must be pure start color');
+      CheckTrue(RedComponent(Bmp.Pixel[51, 5]) < 20, 'X=51 must preserve sub-pixel phase (expected R ~12)');
+
+      // 4. Upper-bound accumulation test (1005 px span under rmNearest)
+      SavedRM := SetRoundMode(rmNearest);
+      try
+        Filler.StartPoint := FloatPoint(50.5, 0);
+        Filler.EndPoint := FloatPoint(1055.5, 0);
+        Renderer.PolygonFS(Rectangle(FloatRect(0, 0, 1100, 10)));
+        CheckEquals(0, GInvalidCombineRegCount, 'Long gradient must not overflow CombineReg weight > 255');
+      finally
+        SetRoundMode(SavedRM);
+      end;
+    finally
+      Renderer.Free;
+      Filler.Free;
+      Gradient.Free;
+      Bmp.Free;
+    end;
+  finally
+    CombineReg := GSavedCombineReg;
+  end;
+end;
 
 procedure TTestVPR.VPR;
 begin
