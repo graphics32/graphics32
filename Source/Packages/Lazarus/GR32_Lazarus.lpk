@@ -28,7 +28,7 @@
     <License Value="GNU Library or Lesser General Public License (LGPL 2.1 with linking exception)
 Mozilla Public License 1.1 (MPL 1.1)"/>
     <Version Major="4"/>
-    <Files Count="113">
+    <Files Count="115">
       <Item1>
         <Filename Value="..\..\GR32.pas"/>
         <UnitName Value="GR32"/>
@@ -487,6 +487,16 @@ Mozilla Public License 1.1 (MPL 1.1)"/>
         <Filename Value="..\..\GR32.Controls.ColorScheme.pas"/>
         <UnitName Value="GR32.Controls.ColorScheme"/>
       </Item113>
+      <Item114>
+        <Filename Value="..\..\GR32.Text.Win.GDI.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="GR32.Text.Win.GDI"/>
+      </Item114>
+      <Item115>
+        <Filename Value="..\..\GR32.Text.Win.DirectWrite.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="GR32.Text.Win.DirectWrite"/>
+      </Item115>
     </Files>
     <CompatibilityMode Value="True"/>
     <RequiredPkgs Count="2">

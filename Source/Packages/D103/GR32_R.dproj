@@ -120,6 +120,8 @@
         <DCCReference Include="..\..\GR32_VPR.pas"/>
         <DCCReference Include="..\..\GR32.Text.Types.pas"/>
         <DCCReference Include="..\..\GR32.Text.Win.pas"/>
+        <DCCReference Include="..\..\GR32.Text.Win.GDI.pas"/>
+        <DCCReference Include="..\..\GR32.Text.Win.DirectWrite.pas"/>
         <DCCReference Include="..\..\GR32.Text.Cache.pas"/>
         <DCCReference Include="..\..\GR32.Text.FontFace.pas"/>
         <DCCReference Include="..\..\GR32.Text.Layout.pas"/>
