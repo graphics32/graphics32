@@ -461,7 +461,7 @@ type
     class operator Implicit(const A: TPointF): TFloatPoint;
     class operator Implicit(const A: TPoint): TFloatPoint;
 
-    class function Zero: TFloatPoint; inline; static;
+    class function Zero: TFloatPoint; {$IFDEF USEINLINING} inline; {$ENDIF} static;
 
     function Distance(const APoint: TFloatPoint): Single;
     function Length: Single;
@@ -502,7 +502,7 @@ type
     class operator Add(const Lhs, Rhs: TFixedPoint): TFixedPoint;
     class operator Subtract(const Lhs, Rhs: TFixedPoint): TFixedPoint;
 
-    class function Zero: TFixedPoint; inline; static;
+    class function Zero: TFixedPoint; {$IFDEF USEINLINING} inline; {$ENDIF} static;
   end;
 
   PFixedPoint = ^TFixedPoint;
