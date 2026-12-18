@@ -1576,7 +1576,7 @@ begin
   BlurRegistry[@@IIR_BlurApplyEdgeCorrection].Add(@BlurApplyEdgeCorrection_SSE41,       [isSSE41]).Name := 'BlurApplyEdgeCorrection_SSE41';
 {$endif IIR_BLUR_EDGE_CORRECTION_SIMD}
 
-  BlendRegistry.RebindAll;
+  BlurRegistry.RebindAll;
 
 {$ifend}
 end;
