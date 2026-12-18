@@ -32,6 +32,10 @@ unit GR32.Text.Types;
 interface
 
 {$include GR32.inc}
+{$ifdef FPC}
+  // Required to allow TOpenTypeFeatures.Add operator overloads with dynamic array TTableNames
+  {$modeswitch arrayoperators-}
+{$endif}
 
 uses
   GR32;
@@ -128,17 +132,17 @@ type
     function GetAsString: string;
   public
     constructor Create(const Value: Integer); overload;
-    constructor Create(const Value: string); overload;
+    constructor Create(const Value: UnicodeString); overload;
     constructor Create(const Value: AnsiString); overload;
 
     class operator Equal(const Lhs, Rhs: TOpenTypeTag): Boolean; {$ifdef UseInlining} inline; {$endif}
     class operator NotEqual(const Lhs, Rhs: TOpenTypeTag): Boolean; {$ifdef UseInlining} inline; {$endif}
 
     class operator Implicit(const Value: AnsiString): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
-    class operator Implicit(const Value: string): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
+    class operator Implicit(const Value: UnicodeString): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
     class operator Implicit(const Value: TTableName): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
     class operator Implicit(const Value: Integer): TOpenTypeTag; {$ifdef UseInlining} inline; {$endif}
-    class operator Explicit(const Value: TOpenTypeTag): string; {$ifdef UseInlining} inline; {$endif}
+    class operator Explicit(const Value: TOpenTypeTag): UnicodeString; {$ifdef UseInlining} inline; {$endif}
     class operator Explicit(const Value: TOpenTypeTag): AnsiString; {$ifdef UseInlining} inline; {$endif}
     class operator Explicit(const Value: TOpenTypeTag): Integer; {$ifdef UseInlining} inline; {$endif}
     class operator Explicit(const Value: TOpenTypeTag): Cardinal; {$ifdef UseInlining} inline; {$endif}
@@ -727,7 +731,7 @@ begin
   end;
 end;
 
-constructor TOpenTypeTag.Create(const Value: string);
+constructor TOpenTypeTag.Create(const Value: UnicodeString);
 begin
   Create(AnsiString(Value));
 end;
@@ -747,9 +751,9 @@ begin
   Result := Lhs.AsInteger <> Rhs.AsInteger;
 end;
 
-class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): string;
+class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): UnicodeString;
 begin
-  Result := string(Value.AsTableName);
+  Result := UnicodeString(Value.AsTableName);
 end;
 
 class operator TOpenTypeTag.Explicit(const Value: TOpenTypeTag): AnsiString;
@@ -783,7 +787,7 @@ begin
   end;
 end;
 
-class operator TOpenTypeTag.Implicit(const Value: string): TOpenTypeTag;
+class operator TOpenTypeTag.Implicit(const Value: UnicodeString): TOpenTypeTag;
 begin
   Result := AnsiString(Value);
 end;
