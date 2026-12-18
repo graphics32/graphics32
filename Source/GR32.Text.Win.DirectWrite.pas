@@ -452,7 +452,7 @@ type
       fontFiles: Pointer; faceIndex: Cardinal; fontFaceSimulationFlags: Cardinal;
       out fontFace: IDWriteFontFace): HRESULT; stdcall;
     function CreateRenderingParams(out renderingParams: IUnknown): HRESULT; stdcall;
-    function CreateMonitorRenderingParams(monitor: HMONITOR;
+    function CreateMonitorRenderingParams(monitor: THandle;
       out renderingParams: IUnknown): HRESULT; stdcall;
     function CreateCustomRenderingParams(gamma: Single; enhancedContrast: Single;
       clearTypeLevel: Single; pixelGeometry: Cardinal; renderingMode: Cardinal;
