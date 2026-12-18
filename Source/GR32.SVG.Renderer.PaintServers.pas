@@ -205,8 +205,16 @@ var
 begin
   AColor := 0;
   Result := False;
-  if (ANode = nil) or (not TSvgGradientNode(ANode).CanFill) then
+  if (ANode = nil) then
     Exit;
+
+  // Per W3C SVG 1.1 Specification §13.2.4:
+  // "If no stops are defined, then painting shall occur as if 'none' were specified as the paint style."
+  if (not TSvgGradientNode(ANode).CanFill) then
+  begin
+    AColor := clNone32;
+    Exit(True);
+  end;
 
   GradNode := TSvgGradientNode(ANode);
   if (GradNode.Stops.Count = 1) then
@@ -415,8 +423,16 @@ var
 begin
   AColor := 0;
   Result := False;
-  if (ANode = nil) or (not TSvgGradientNode(ANode).CanFill) then
+  if (ANode = nil) then
     Exit;
+
+  // Per W3C SVG 1.1 Specification §13.2.4:
+  // "If no stops are defined, then painting shall occur as if 'none' were specified as the paint style."
+  if (not TSvgGradientNode(ANode).CanFill) then
+  begin
+    AColor := clNone32;
+    Exit(True);
+  end;
 
   RadialNode := TSvgRadialGradientNode(ANode);
   if (RadialNode.GradientUnits = guObjectBoundingBox) then

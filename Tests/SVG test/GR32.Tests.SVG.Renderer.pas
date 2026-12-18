@@ -161,6 +161,7 @@ type
     procedure TestMaskOnSelf;
     procedure TestFillAndStrokeInherit;
     procedure TestEmptyAndInvalidFillAndStroke;
+    procedure TestGradientNoStopsRendersAsNone;
     procedure TestMarkerDefaultClipAndOverflow;
     procedure TestTextDecorationRendering;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
@@ -7130,6 +7131,54 @@ begin
     CheckEquals(clBlue32, bmp.Pixel[5, 25], 'stroke="" must preserve inherited blue stroke');
     CheckEquals(clGreen32, bmp.Pixel[75, 25], 'invalid fill must preserve inherited green fill');
     CheckEquals(clBlue32, bmp.Pixel[55, 25], 'invalid stroke must preserve inherited blue stroke');
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestGradientNoStopsRendersAsNone;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  bmp: TBitmap32;
+begin
+  // Per W3C SVG 1.1 §13.2.4, a gradient with no stops paints as 'none'.
+  xml :=
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120" version="1.1">' +
+    '  <radialGradient id="Gr" cx="50%" cy="50%" r="50%"></radialGradient>' +
+    '  <linearGradient id="Lg"></linearGradient>' +
+    '  <rect x="10" y="10" width="100" height="100" stroke="black" stroke-width="2" fill="url(#Gr)"/>' +
+    '  <rect x="130" y="10" width="100" height="100" stroke="black" stroke-width="2" fill="url(#Lg)"/>' +
+    '</svg>';
+
+  bmp := TBitmap32.Create;
+  try
+    bmp.SetSize(240, 120);
+    bmp.Clear(clWhite32);
+
+    docNode := ParseSvgXml(xml);
+    CheckNotNull(docNode);
+    try
+      docNode.Resolve;
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+
+    // Both interiors must remain unfilled (background white), while borders are black
+    CheckEquals(clWhite32, bmp.Pixel[60, 60], 'radialGradient with no stops must paint as none');
+    CheckTrue((RedComponent(bmp.Pixel[10, 60]) <= 5) and (GreenComponent(bmp.Pixel[10, 60]) <= 5) and (BlueComponent(bmp.Pixel[10, 60]) <= 5),
+      'radialGradient rect border must be black');
+
+    CheckEquals(clWhite32, bmp.Pixel[180, 60], 'linearGradient with no stops must paint as none');
+    CheckTrue((RedComponent(bmp.Pixel[130, 60]) <= 5) and (GreenComponent(bmp.Pixel[130, 60]) <= 5) and (BlueComponent(bmp.Pixel[130, 60]) <= 5),
+      'linearGradient rect border must be black');
   finally
     bmp.Free;
   end;
