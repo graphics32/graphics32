@@ -18,6 +18,7 @@ type
   published
     procedure VPR;
     procedure Issue435_LinearGradientNoLUT;
+    procedure FillLineAlpha_TransparentStartColor;
   end;
 
   TTestPolygonRasterizerIssues = class(TTestCase)
@@ -149,6 +150,45 @@ begin
     end;
   finally
     CombineReg := GSavedCombineReg;
+  end;
+end;
+
+procedure TTestVPR.FillLineAlpha_TransparentStartColor;
+var
+  Bmp: TBitmap32;
+  Gradient: TColor32Gradient;
+  Filler: TLinearGradientPolygonFiller;
+  Renderer: TPolygonRenderer32VPR;
+  UseLUT: Boolean;
+begin
+  // A gradient starting with clNone32 (0) must still advance Dst/AlphaValues
+  // across the solid start span rather than shifting the gradient left.
+  for UseLUT := False to True do
+  begin
+    Bmp := TBitmap32.Create(200, 10);
+    Gradient := TColor32Gradient.Create(clNone32, clRed32);
+    Filler := TLinearGradientPolygonFiller.Create(Gradient, UseLUT);
+    Renderer := TPolygonRenderer32VPR.Create(Bmp);
+    try
+      Bmp.Clear(clWhite32);
+      Filler.StartPoint := FloatPoint(50, 0);
+      Filler.EndPoint := FloatPoint(150, 0);
+      Renderer.Filler := Filler;
+      Renderer.PolygonFS(Rectangle(FloatRect(0, 0, 200, 10)));
+
+      // X=25 is in the transparent start span (< 50): must remain white
+      CheckEquals(clWhite32, Bmp.Pixel[25, 5], 'Start span before StartPoint must remain background white');
+      // X=100 is at midpoint (t = 0.5): must be blended red/white (~R=255, G~127, B~127), not solid red
+      CheckTrue((GreenComponent(Bmp.Pixel[100, 5]) > 100) and (GreenComponent(Bmp.Pixel[100, 5]) < 155),
+        'Midpoint at X=100 must not be shifted left');
+      // X=175 is past EndPoint (> 150): must be solid red
+      CheckEquals(clRed32, Bmp.Pixel[175, 5], 'End span after EndPoint must be solid red');
+    finally
+      Renderer.Free;
+      Filler.Free;
+      Gradient.Free;
+      Bmp.Free;
+    end;
   end;
 end;
 

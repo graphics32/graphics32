@@ -1202,8 +1202,15 @@ var
   Alpha: TColor32;
   BlendMemEx: TBlendMemEx;
 begin
-  if (Color = 0) then
+  if (Count <= 0) then
     Exit;
+
+  if (Color < $01000000) then
+  begin
+    Inc(Dst, Count);
+    Inc(AlphaValues, Count);
+    Exit;
+  end;
 
   BlendMemEx := BLEND_MEM_EX[CombineMode]^;
   if (Color >= $FF000000) then
