@@ -4272,7 +4272,10 @@ end;
 // BlendMems_SSE2_Sanyin
 //
 // - Blends the same color F into Count pixels:
-//   Rx = Round((Fx * Fa + Bx * (255 - Fa)) / 255), for all 4 channels.
+//   Rx = Round((Fx * Fa + Bx * (255 - Fa)) / 255)
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque:
+//   Ra = Round((255 * Fa + Ba * (255 - Fa)) / 255)
 //
 // - Fx * Fa + 128 and 255 - Fa are calculated once.
 //
@@ -4309,6 +4312,7 @@ asm
         PXOR      XMM5, XMM5
         PUNPCKLBW XMM0, XMM5       // XMM0 <- [00Fa 00Fr 00Fg 00Fb]
         PSHUFLW   XMM1, XMM0, $FF  // XMM1 <- [Fa Fa Fa Fa]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM1
         PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
         PUNPCKLQDQ XMM0, XMM0      // XMM0 <- K K
@@ -4400,6 +4404,7 @@ asm
         PXOR      XMM5, XMM5
         PUNPCKLBW XMM0, XMM5       // XMM0 <- [00Fa 00Fr 00Fg 00Fb]
         PSHUFLW   XMM1, XMM0, $FF  // XMM1 <- [Fa Fa Fa Fa]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM1
         PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
         PUNPCKLQDQ XMM0, XMM0      // XMM0 <- K K
@@ -4504,6 +4509,7 @@ asm
         PXOR      XMM5, XMM5
         PUNPCKLBW XMM0, XMM5       // XMM0 <- [00Fa 00Fr 00Fg 00Fb]
         PSHUFLW   XMM1, XMM0, $FF  // XMM1 <- [Fa Fa Fa Fa]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM1
         PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
         PUNPCKLQDQ XMM0, XMM0      // XMM0 <- K K
@@ -4594,6 +4600,7 @@ asm
         PXOR      XMM5, XMM5
         PUNPCKLBW XMM0, XMM5       // XMM0 <- [00Fa 00Fr 00Fg 00Fb]
         PSHUFLW   XMM1, XMM0, $FF  // XMM1 <- [Fa Fa Fa Fa]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM1
         PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
         PUNPCKLQDQ XMM0, XMM0      // XMM0 <- K K

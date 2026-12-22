@@ -49,8 +49,8 @@ CPU Caches:
 
 | Function | Errors | Error % | Max error | 32-bit | 64-bit | Early exit<br>32-bit | Early exit<br>64-bit |
 |---|---|---|---|---|---|---|---|
-| BlendMems\_SSE41\_Sanyin | **0** | **0%** | **0** | **2,68 ms** | **2,68 ms** | **0,019 ms** | **0,017 ms** |
-| BlendMems\_SSE2\_Sanyin | **0** | **0%** | **0** | 3,79 ms | 2,72 ms | 0,022 ms | 0,017 ms |
+| BlendMems\_SSE41\_Sanyin | **0** | **0%** | **0** | **2,68 ms** | **2,66 ms** | **0,019 ms** | **0,017 ms** |
+| BlendMems\_SSE2\_Sanyin | **0** | **0%** | **0** | 2,71 ms | 2,86 ms | 0,019 ms | 0,018 ms |
 | BlendMems\_SSE2 | 130 | 8,4% | 1 | 4,56 ms | 4,59 ms | 0,024 ms | 0,023 ms |
 | BlendMems\_ASM | 128 | 8,3% | 1 | 16,0 ms | 15,9 ms | 0,068 ms | 0,066 ms |
 | BlendMems\_Pas | **0** | **0%** | **0** | 18,6 ms | 21,7 ms | 0,175 ms | 0,202 ms |
