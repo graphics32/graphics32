@@ -82,29 +82,33 @@ CPU Caches:
 
 | Function | Errors | Error % | Max error | 32-bit | 64-bit | Early exit<br>32-bit | Early exit<br>64-bit |
 |---|---|---|---|---|---|---|---|
-| BlendLine\_SSE41\_Sanyin | **0** | **0%** | **0** | **7,03 ms** | **7,09 ms** | 0,071 ms | 0,070 ms |
-| BlendLine\_SSE2\_Sanyin | **0** | **0%** | **0** | 7,95 ms | 7,95 ms | 0,081 ms | 0,078 ms |
-| BlendLine\_SSE2 | 253 | 49,4% | 1 | 10,3 ms | 10,6 ms | 0,101 ms | 0,102 ms |
-| BlendLine\_SSE41 | 253 | 49,4% | 1 | 11,5 ms | 11,4 ms | **0,061 ms** | **0,055 ms** |
-| BlendLine\_Pas | **0** | **0%** | **0** | 21,6 ms | 21,6 ms | 0,203 ms | 0,201 ms |
-| BlendLine\_ASM | 252 | 49,2% | 1 | 31,9 ms | 36,5 ms | 0,175 ms | 0,180 ms |
+| BlendLine\_SSE41\_Sanyin\_2 | **0** | **0%** | **0** | **6,73 ms** | **6,69 ms** | **0,042 ms** | 0,044 ms |
+| BlendLine\_SSE41\_Sanyin | **0** | **0%** | **0** | 7,06 ms | 7,12 ms | 0,072 ms | 0,071 ms |
+| BlendLine\_SSE2\_Sanyin\_2 | **0** | **0%** | **0** | 7,85 ms | 7,83 ms | 0,044 ms | **0,043 ms** |
+| BlendLine\_SSE2\_Sanyin | **0** | **0%** | **0** | 8,01 ms | 7,97 ms | 0,079 ms | 0,079 ms |
+| BlendLine\_SSE2 | 253 | 49,4% | 1 | 10,4 ms | 10,6 ms | 0,102 ms | 0,101 ms |
+| BlendLine\_SSE41 | 253 | 49,4% | 1 | 11,5 ms | 11,5 ms | 0,061 ms | 0,056 ms |
+| BlendLine\_Pas | **0** | **0%** | **0** | 21,8 ms | 19,6 ms | 0,204 ms | 0,184 ms |
+| BlendLine\_ASM | 252 | 49,2% | 1 | 32,0 ms | 36,6 ms | 0,174 ms | 0,177 ms |
 
 ### MergeLine
 
 | Function | Errors | Error % | Max error | 32-bit | 64-bit | Early exit<br>32-bit | Early exit<br>64-bit |
 |---|---|---|---|---|---|---|---|
-| MergeLine\_SSE41\_Sanyin\_4 | 2.967 / 2.964 | 0,3% / 0,3% | 1 | **14,7 ms** | **14,7 ms** | **0,068 ms** | **0,065 ms** |
-| MergeLine\_SSE2\_Sanyin\_4 | 2.967 / 2.964 | 0,3% / 0,3% | 1 | 17,7 ms | 17,7 ms | 0,080 ms | 0,085 ms |
-| MergeLine\_SSE41\_Float\_Sanyin\_2 | 12 / 5 | < 0,1% / < 0,1% | 1 | 18,2 ms | 18,2 ms | 0,085 ms | 0,080 ms |
-| MergeLine\_SSE2\_Float\_Sanyin\_2 | 12 / 5 | < 0,1% / < 0,1% | 1 | 18,5 ms | 18,3 ms | 0,087 ms | 0,079 ms |
-| MergeLine\_SSE41\_Float\_Sanyin | 13 / 4 | < 0,1% / < 0,1% | 1 | 20,8 ms | 20,1 ms | 0,086 ms | 0,079 ms |
-| MergeLine\_SSE2\_Float\_Sanyin | 13 / 4 | < 0,1% / < 0,1% | 1 | 23,3 ms | 22,5 ms | 0,095 ms | 0,094 ms |
-| MergeLine\_SSE41\_Table\_Sanyin\_2 | 2.965 / 2.962 | 0,3% / 0,3% | 1 | 26,3 ms | 26,3 ms | 0,245 ms | 0,242 ms |
-| MergeLine\_SSE2\_Table\_Sanyin\_2 | 2.965 / 2.962 | 0,3% / 0,3% | 1 | 27,4 ms | 27,2 ms | 0,253 ms | 0,252 ms |
-| MergeLine\_SSE41\_Table\_Sanyin | 211.907 / 211.905 | 21,6% / 21,6% | 2 | 31,7 ms | 31,8 ms | 0,294 ms | 0,292 ms |
-| MergeLine\_SSE2\_Table\_Sanyin | 211.907 / 211.905 | 21,6% / 21,6% | 2 | 31,9 ms | 31,9 ms | 0,296 ms | 0,294 ms |
-| MergeLine\_Pas | 12 / 5 | < 0,1% / < 0,1% | 1 | 45,0 ms | 45,6 ms | 0,252 ms | 0,270 ms |
-| MergeLine\_SSE41 | 431.191 / 431.188 | 43,9% / 43,9% | 3 | 45,8 ms | 49,6 ms | 0,163 ms | 0,174 ms |
+| MergeLine\_SSE41\_Sanyin\_5 | 2.969 / 2.966 | 0,3% / 0,3% | 1 | **12,3 ms** | **12,3 ms** | **0,057 ms** | **0,060 ms** |
+| MergeLine\_SSE41\_Sanyin\_4 | 2.967 / 2.964 | 0,3% / 0,3% | 1 | 14,7 ms | 14,7 ms | 0,071 ms | 0,063 ms |
+| MergeLine\_SSE2\_Sanyin\_5 | 2.969 / 2.966 | 0,3% / 0,3% | 1 | 15,9 ms | 15,9 ms | 0,069 ms | 0,069 ms |
+| MergeLine\_SSE2\_Sanyin\_4 | 2.967 / 2.964 | 0,3% / 0,3% | 1 | 17,8 ms | 17,7 ms | 0,080 ms | 0,086 ms |
+| MergeLine\_SSE41\_Float\_Sanyin\_2 | 12 / 5 | < 0,1% / < 0,1% | 1 | 18,1 ms | 18,1 ms | 0,078 ms | 0,080 ms |
+| MergeLine\_SSE2\_Float\_Sanyin\_2 | 12 / 5 | < 0,1% / < 0,1% | 1 | 18,6 ms | 18,3 ms | 0,080 ms | 0,079 ms |
+| MergeLine\_SSE41\_Float\_Sanyin | 13 / 4 | < 0,1% / < 0,1% | 1 | 20,7 ms | 20,1 ms | 0,086 ms | 0,082 ms |
+| MergeLine\_SSE2\_Float\_Sanyin | 13 / 4 | < 0,1% / < 0,1% | 1 | 23,3 ms | 22,5 ms | 0,094 ms | 0,093 ms |
+| MergeLine\_SSE41\_Table\_Sanyin\_2 | 2.965 / 2.962 | 0,3% / 0,3% | 1 | 26,3 ms | 26,3 ms | 0,245 ms | 0,246 ms |
+| MergeLine\_SSE2\_Table\_Sanyin\_2 | 2.965 / 2.962 | 0,3% / 0,3% | 1 | 27,3 ms | 27,2 ms | 0,254 ms | 0,252 ms |
+| MergeLine\_SSE41\_Table\_Sanyin | 211.907 / 211.905 | 21,6% / 21,6% | 2 | 31,8 ms | 31,7 ms | 0,294 ms | 0,294 ms |
+| MergeLine\_SSE2\_Table\_Sanyin | 211.907 / 211.905 | 21,6% / 21,6% | 2 | 31,9 ms | 31,8 ms | 0,296 ms | 0,297 ms |
+| MergeLine\_Pas | 12 / 5 | < 0,1% / < 0,1% | 1 | 43,4 ms | 46,3 ms | 0,236 ms | 0,251 ms |
+| MergeLine\_SSE41 | 431.191 / 431.188 | 43,9% / 43,9% | 3 | 45,8 ms | 49,7 ms | 0,166 ms | 0,180 ms |
 
 ### BlendLineEx
 

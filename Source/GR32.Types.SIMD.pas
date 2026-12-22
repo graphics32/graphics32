@@ -208,6 +208,36 @@ procedure LCD_RGB_FULL_MASK_ALIGNED;
 // Words 3 and 7 = $00FF (alpha weight 255)
 procedure SCALEMEMS_ALPHA_WEIGHT_ALIGNED;
 
+// 16 x $80
+procedure SSE_80808080_ALIGNED;
+
+// 8 x $8000
+procedure SSE_80008000_ALIGNED;
+
+// PSHUFB mask: alpha of pixels 0..3 -> all 4 bytes of the pixel
+procedure SSE_PSHUFB_ALPHA_BYTE_MASK_ALIGNED;
+
+// PSHUFB mask: alpha of pixels 0, 1 -> 8 bytes each
+procedure SSE_PSHUFB_ALPHA_BYTE8_MASK_ALIGNED;
+
+// 4 x $000000FF
+procedure SSE_000000FF_ALIGNED;
+
+// 4 x $0000FF00
+procedure SSE_0000FF00_ALIGNED;
+
+// 4 x 65025.004 floats (the first single above 65025)
+procedure SSE_65025f_EPS_ALIGNED;
+
+// 8 x (-2, 2) for PMADDUBSW
+procedure SSE_02FE02FE_ALIGNED;
+
+// PSHUFB mask: low word of dwords 0, 1 -> 4 words each
+procedure SSE_PSHUFB_WEIGHT_LO_ALIGNED;
+
+// PSHUFB mask: low word of dwords 2, 3 -> 4 words each
+procedure SSE_PSHUFB_WEIGHT_HI_ALIGNED;
+
 {$ifend}
 
 //------------------------------------------------------------------------------
@@ -614,6 +644,132 @@ asm
 {$endif}
   db 0, 0, 0, 0, 0, 0, $FF, 0
   db 0, 0, 0, 0, 0, 0, $FF, 0
+end;
+
+// 16 x $80
+procedure SSE_80808080_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db $80, $80, $80, $80, $80, $80, $80, $80
+  db $80, $80, $80, $80, $80, $80, $80, $80
+end;
+
+// 8 x $8000
+procedure SSE_80008000_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dw $8000, $8000, $8000, $8000
+  dw $8000, $8000, $8000, $8000
+end;
+
+// PSHUFB mask: alpha of pixels 0..3 -> all 4 bytes of the pixel
+procedure SSE_PSHUFB_ALPHA_BYTE_MASK_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db 3, 3, 3, 3, 7, 7, 7, 7
+  db 11, 11, 11, 11, 15, 15, 15, 15
+end;
+
+// PSHUFB mask: alpha of pixels 0, 1 -> 8 bytes each
+procedure SSE_PSHUFB_ALPHA_BYTE8_MASK_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db 3, 3, 3, 3, 3, 3, 3, 3
+  db 7, 7, 7, 7, 7, 7, 7, 7
+end;
+
+// 4 x $000000FF
+procedure SSE_000000FF_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dd $000000FF
+  dd $000000FF
+  dd $000000FF
+  dd $000000FF
+end;
+
+// 4 x $0000FF00
+procedure SSE_0000FF00_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dd $0000FF00
+  dd $0000FF00
+  dd $0000FF00
+  dd $0000FF00
+end;
+
+// 4 x 65025.004 floats (the first single above 65025)
+procedure SSE_65025f_EPS_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dd $477E0101
+  dd $477E0101
+  dd $477E0101
+  dd $477E0101
+end;
+
+// 8 x (-2, 2) for PMADDUBSW
+procedure SSE_02FE02FE_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db $FE, 2, $FE, 2, $FE, 2, $FE, 2
+  db $FE, 2, $FE, 2, $FE, 2, $FE, 2
+end;
+
+// PSHUFB mask: low word of dwords 0, 1 -> 4 words each
+procedure SSE_PSHUFB_WEIGHT_LO_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db 0, 1, 0, 1, 0, 1, 0, 1
+  db 4, 5, 4, 5, 4, 5, 4, 5
+end;
+
+// PSHUFB mask: low word of dwords 2, 3 -> 4 words each
+procedure SSE_PSHUFB_WEIGHT_HI_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db 8, 9, 8, 9, 8, 9, 8, 9
+  db 12, 13, 12, 13, 12, 13, 12, 13
 end;
 
 end.
