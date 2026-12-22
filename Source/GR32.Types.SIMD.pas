@@ -238,6 +238,18 @@ procedure SSE_PSHUFB_WEIGHT_LO_ALIGNED;
 // PSHUFB mask: low word of dwords 2, 3 -> 4 words each
 procedure SSE_PSHUFB_WEIGHT_HI_ALIGNED;
 
+// 16 x 0
+procedure SSE_00000000_ALIGNED;
+
+// 8 x 1
+procedure SSE_00010001_ALIGNED;
+
+// 8 x $8101 (33025 = 65536 * 32768 / 65025, rounded down)
+procedure SSE_81018101_ALIGNED;
+
+// 8 x (2, -2) for PMADDUBSW
+procedure SSE_FE02FE02_ALIGNED;
+
 {$ifend}
 
 //------------------------------------------------------------------------------
@@ -770,6 +782,53 @@ asm
 {$endif}
   db 8, 9, 8, 9, 8, 9, 8, 9
   db 12, 13, 12, 13, 12, 13, 12, 13
+end;
+
+// 16 x 0
+procedure SSE_00000000_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dd 0, 0, 0, 0
+end;
+
+// 8 x 1
+procedure SSE_00010001_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dw 1, 1, 1, 1
+  dw 1, 1, 1, 1
+end;
+
+// 8 x $8101 (33025 = 65536 * 32768 / 65025, rounded down)
+procedure SSE_81018101_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dw $8101, $8101, $8101, $8101
+  dw $8101, $8101, $8101, $8101
+end;
+
+// 8 x (2, -2) for PMADDUBSW
+procedure SSE_FE02FE02_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db 2, $FE, 2, $FE, 2, $FE, 2, $FE
+  db 2, $FE, 2, $FE, 2, $FE, 2, $FE
 end;
 
 end.

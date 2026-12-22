@@ -132,8 +132,10 @@ procedure BlendMems_SSE41_Sanyin(F: TColor32; B: PColor32; Count: Integer);
 procedure BlendLineEx_SSE2_Sanyin(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 procedure BlendLineEx_SSE41_Sanyin(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 procedure BlendLineEx_SSE41_Sanyin_2(Src, Dst: PColor32; Count: Integer; M: Cardinal);
+procedure BlendLineEx_SSE41_Sanyin_3(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 procedure BlendLineEx_SSE41_Float_Sanyin(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 procedure BlendLineEx_SSE2_Sanyin_2(Src, Dst: PColor32; Count: Integer; M: Cardinal);
+procedure BlendLineEx_SSE2_Sanyin_3(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 procedure BlendLineEx_SSE2_Sanyin_SkipTransp(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 procedure BlendLineEx_SSE41_Sanyin_SkipTransp(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 function BlendRegRGB_SSE2_Sanyin(F, B: TColor32; W: Cardinal): TColor32;
@@ -5496,6 +5498,233 @@ asm
 end;
 {$ifend}
 
+
+//------------------------------------------------------------------------------
+// BlendLineEx_SSE41_Sanyin_3
+//
+// - W  = Round(M * Fa * 16384 / 65025), per pixel, without DIVPS
+//   Rx = Bx + Round((Fx - Bx) * W / 16384)
+//
+// - Alpha channel: the source alpha is replaced by 255, so an opaque background
+//   stays opaque. BlendLineEx_SSE41_Sanyin_2 and BlendLineEx_SSE2 blend the
+//   alpha like a color.
+//
+// - PMADDUBSW calculates F - B for all channels of 2 pixels at once.
+//
+// - Blocks of 4 transparent pixels are skipped.
+//
+// - Processes 4 pixels per iteration.
+//
+// - 0.4 % of the pixels differ from the exact result (0.6 % with alpha), by at
+//   most 1.
+//
+// - FPC is not supported.
+//------------------------------------------------------------------------------
+{$if not defined(FPC)}
+procedure BlendLineEx_SSE41_Sanyin_3(Src, Dst: PColor32; Count: Integer; M: Cardinal);
+asm
+{$if defined(TARGET_x86)}
+        // EAX = Src
+        // EDX = Dst
+        // ECX = Count
+        // [M] = M (stack)
+        TEST      ECX, ECX
+        JLE       @Exit
+        CMP       M, 0
+        JZ        @Exit
+        MOVD      XMM5, M
+        PSHUFD    XMM5, XMM5, 0
+        SUB       EAX, EDX // Src is read at [Src - Dst + Dst]
+        SUB       ECX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [EAX + EDX]
+        PTEST     XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED] // ZF: all alphas are 0
+        JZ        @Transp
+
+@Blend:
+        MOVDQU    XMM1, [EDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24 // Fa
+        PMULLW    XMM2, XMM5 // M * Fa
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED] // W = Round(M * Fa * 16384 / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED] // Source alpha channel = 255 (see above)
+        MOVDQA    XMM3, XMM2
+        PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_WEIGHT_LO_ALIGNED] // W of pixels 0 and 1
+        PSHUFB    XMM3, DQWORD PTR [SSE_PSHUFB_WEIGHT_HI_ALIGNED] // W of pixels 2 and 3
+        MOVDQA    XMM4, XMM0
+        PUNPCKLBW XMM0, XMM1 // [F, B] pairs, pixels 0 and 1
+        PUNPCKHBW XMM4, XMM1 // pixels 2 and 3
+        PMADDUBSW XMM0, DQWORD PTR [SSE_FE02FE02_ALIGNED] // 2 * (F - B)
+        PMADDUBSW XMM4, DQWORD PTR [SSE_FE02FE02_ALIGNED]
+        PMULHRSW  XMM0, XMM2 // Round((F - B) * W / 16384)
+        PMULHRSW  XMM4, XMM3
+        PAND      XMM0, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PACKUSWB  XMM0, XMM4
+        PADDB     XMM0, XMM1 // + B
+        MOVDQU    [EDX], XMM0
+        ADD       EDX, 16
+        SUB       ECX, 4
+        JGE       @Loop4
+
+@Tail: // Count and 3 pixels left
+        TEST      ECX, 2
+        JZ        @Tail1
+        MOVQ      XMM0, QWORD PTR [EAX + EDX]
+        MOVQ      XMM1, QWORD PTR [EDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_WEIGHT_LO_ALIGNED]
+        PUNPCKLBW XMM0, XMM1
+        PMADDUBSW XMM0, DQWORD PTR [SSE_FE02FE02_ALIGNED]
+        PMULHRSW  XMM0, XMM2
+        PAND      XMM0, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PACKUSWB  XMM0, XMM0
+        PADDB     XMM0, XMM1
+        MOVQ      QWORD PTR [EDX], XMM0
+        ADD       EDX, 8
+
+@Tail1:
+        TEST      ECX, 1
+        JZ        @Exit
+        MOVD      XMM0, [EAX + EDX]
+        MOVD      XMM1, [EDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_WEIGHT_LO_ALIGNED]
+        PUNPCKLBW XMM0, XMM1
+        PMADDUBSW XMM0, DQWORD PTR [SSE_FE02FE02_ALIGNED]
+        PMULHRSW  XMM0, XMM2
+        PAND      XMM0, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PACKUSWB  XMM0, XMM0
+        PADDB     XMM0, XMM1
+        MOVD      [EDX], XMM0
+        JMP       @Exit
+
+@Transp: // All 4 pixels are transparent: keep Dst
+        ADD       EDX, 16
+        SUB       ECX, 4
+        JL        @Tail
+        MOVDQU    XMM0, [EAX + EDX]
+        PTEST     XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        JZ        @Transp
+        JMP       @Blend
+
+@Exit:
+{$elseif defined(TARGET_x64)}
+        // RCX = Src
+        // RDX = Dst
+        // R8D = Count
+        // R9D = M
+        TEST      R8D, R8D
+        JLE       @Exit
+        TEST      R9D, R9D
+        JZ        @Exit
+        MOVD      XMM5, R9D
+        PSHUFD    XMM5, XMM5, 0
+        SUB       RCX, RDX // Src is read at [Src - Dst + Dst]
+        SUB       R8D, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [RCX + RDX]
+        PTEST     XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED] // ZF: all alphas are 0
+        JZ        @Transp
+
+@Blend:
+        MOVDQU    XMM1, [RDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24 // Fa
+        PMULLW    XMM2, XMM5 // M * Fa
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED] // W = Round(M * Fa * 16384 / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED] // Source alpha channel = 255 (see above)
+        MOVDQA    XMM3, XMM2
+        PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_WEIGHT_LO_ALIGNED] // W of pixels 0 and 1
+        PSHUFB    XMM3, DQWORD PTR [SSE_PSHUFB_WEIGHT_HI_ALIGNED] // W of pixels 2 and 3
+        MOVDQA    XMM4, XMM0
+        PUNPCKLBW XMM0, XMM1 // [F, B] pairs, pixels 0 and 1
+        PUNPCKHBW XMM4, XMM1 // pixels 2 and 3
+        PMADDUBSW XMM0, DQWORD PTR [SSE_FE02FE02_ALIGNED] // 2 * (F - B)
+        PMADDUBSW XMM4, DQWORD PTR [SSE_FE02FE02_ALIGNED]
+        PMULHRSW  XMM0, XMM2 // Round((F - B) * W / 16384)
+        PMULHRSW  XMM4, XMM3
+        PAND      XMM0, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PACKUSWB  XMM0, XMM4
+        PADDB     XMM0, XMM1 // + B
+        MOVDQU    [RDX], XMM0
+        ADD       RDX, 16
+        SUB       R8D, 4
+        JGE       @Loop4
+
+@Tail: // Count and 3 pixels left
+        TEST      R8D, 2
+        JZ        @Tail1
+        MOVQ      XMM0, QWORD PTR [RCX + RDX]
+        MOVQ      XMM1, QWORD PTR [RDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_WEIGHT_LO_ALIGNED]
+        PUNPCKLBW XMM0, XMM1
+        PMADDUBSW XMM0, DQWORD PTR [SSE_FE02FE02_ALIGNED]
+        PMULHRSW  XMM0, XMM2
+        PAND      XMM0, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PACKUSWB  XMM0, XMM0
+        PADDB     XMM0, XMM1
+        MOVQ      QWORD PTR [RDX], XMM0
+        ADD       RDX, 8
+
+@Tail1:
+        TEST      R8D, 1
+        JZ        @Exit
+        MOVD      XMM0, [RCX + RDX]
+        MOVD      XMM1, [RDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_WEIGHT_LO_ALIGNED]
+        PUNPCKLBW XMM0, XMM1
+        PMADDUBSW XMM0, DQWORD PTR [SSE_FE02FE02_ALIGNED]
+        PMULHRSW  XMM0, XMM2
+        PAND      XMM0, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PACKUSWB  XMM0, XMM0
+        PADDB     XMM0, XMM1
+        MOVD      [RDX], XMM0
+        JMP       @Exit
+
+@Transp: // All 4 pixels are transparent: keep Dst
+        ADD       RDX, 16
+        SUB       R8D, 4
+        JL        @Tail
+        MOVDQU    XMM0, [RCX + RDX]
+        PTEST     XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        JZ        @Transp
+        JMP       @Blend
+
+@Exit:
+{$ifend}
+end;
+{$ifend}
+
 //------------------------------------------------------------------------------
 // BlendLineEx_SSE41_Float_Sanyin
 //
@@ -5954,6 +6183,334 @@ asm
         PADDW     XMM0, XMM1
         PACKUSWB  XMM0, XMM0
         MOVD      [RDX], XMM0
+
+@Exit:
+{$ifend}
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+// BlendLineEx_SSE2_Sanyin_3
+//
+// - SSE2 version of BlendLineEx_SSE41_Sanyin_3, with identical results.
+//
+// - W  = Round(M * Fa * 16384 / 65025), per pixel, without DIVPS
+//   Rx = Bx + Round((Fx - Bx) * W / 16384)
+//
+// - Alpha channel: the source alpha is replaced by 255, so an opaque background
+//   stays opaque. BlendLineEx_SSE2_Sanyin_2 and BlendLineEx_SSE2 blend the
+//   alpha like a color.
+//
+// - Blocks of 4 transparent pixels are skipped. The other 3 alphas are checked
+//   only if the first one is 0.
+//
+// - Processes 4 pixels per iteration.
+//
+// - 0.4 % of the pixels differ from the exact result (0.6 % with alpha), by at
+//   most 1.
+//
+// - FPC is not supported.
+//------------------------------------------------------------------------------
+{$if not defined(FPC)}
+procedure BlendLineEx_SSE2_Sanyin_3(Src, Dst: PColor32; Count: Integer; M: Cardinal);
+asm
+{$if defined(TARGET_x86)}
+        // EAX = Src
+        // EDX = Dst
+        // ECX = Count
+        // [M] = M (stack)
+        TEST      ECX, ECX
+        JLE       @Exit
+        CMP       M, 0
+        JZ        @Exit
+        MOVD      XMM5, M
+        PSHUFD    XMM5, XMM5, 0
+        SUB       EAX, EDX // Src is read at [Src - Dst + Dst]
+        SUB       ECX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [EAX + EDX]
+        TEST      DWORD PTR [EAX + EDX + 0], $FF000000 // Alpha of the first pixel
+        JZ        @Special
+
+@Blend:
+        MOVDQU    XMM1, [EDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24 // Fa
+        PMULLW    XMM2, XMM5 // M * Fa
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED] // W = Round(M * Fa * 16384 / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED] // Source alpha channel = 255 (see above)
+        MOVDQA    XMM3, XMM2
+        PSLLD     XMM3, 16
+        POR       XMM2, XMM3 // W in both words of each pixel
+        MOVDQA    XMM3, XMM0
+        PSRLW     XMM0, 8
+        MOVDQA    XMM4, XMM1
+        PSRLW     XMM4, 8
+        PSUBW     XMM0, XMM4 // F - B: green and alpha
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM1
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PSUBW     XMM3, XMM4 // F - B: blue and red
+        PSLLW     XMM0, 3
+        PSLLW     XMM3, 3
+        PMULHW    XMM0, XMM2 // (F - B) * W / 8192
+        PMULHW    XMM3, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00010001_ALIGNED]
+        PADDW     XMM3, DQWORD PTR [SSE_00010001_ALIGNED]
+        PSRAW     XMM0, 1 // Round((F - B) * W / 16384)
+        PSRAW     XMM3, 1
+        PSLLW     XMM0, 8
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        POR       XMM0, XMM3
+        PADDB     XMM0, XMM1 // + B
+        MOVDQU    [EDX], XMM0
+        ADD       EDX, 16
+        SUB       ECX, 4
+        JGE       @Loop4
+
+@Tail: // Count and 3 pixels left
+        TEST      ECX, 2
+        JZ        @Tail1
+        MOVQ      XMM0, QWORD PTR [EAX + EDX]
+        MOVQ      XMM1, QWORD PTR [EDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        MOVDQA    XMM3, XMM2
+        PSLLD     XMM3, 16
+        POR       XMM2, XMM3
+        MOVDQA    XMM3, XMM0
+        PSRLW     XMM0, 8
+        MOVDQA    XMM4, XMM1
+        PSRLW     XMM4, 8
+        PSUBW     XMM0, XMM4
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM1
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PSUBW     XMM3, XMM4
+        PSLLW     XMM0, 3
+        PSLLW     XMM3, 3
+        PMULHW    XMM0, XMM2
+        PMULHW    XMM3, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00010001_ALIGNED]
+        PADDW     XMM3, DQWORD PTR [SSE_00010001_ALIGNED]
+        PSRAW     XMM0, 1
+        PSRAW     XMM3, 1
+        PSLLW     XMM0, 8
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        POR       XMM0, XMM3
+        PADDB     XMM0, XMM1
+        MOVQ      QWORD PTR [EDX], XMM0
+        ADD       EDX, 8
+
+@Tail1:
+        TEST      ECX, 1
+        JZ        @Exit
+        MOVD      XMM0, [EAX + EDX]
+        MOVD      XMM1, [EDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        MOVDQA    XMM3, XMM2
+        PSLLD     XMM3, 16
+        POR       XMM2, XMM3
+        MOVDQA    XMM3, XMM0
+        PSRLW     XMM0, 8
+        MOVDQA    XMM4, XMM1
+        PSRLW     XMM4, 8
+        PSUBW     XMM0, XMM4
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM1
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PSUBW     XMM3, XMM4
+        PSLLW     XMM0, 3
+        PSLLW     XMM3, 3
+        PMULHW    XMM0, XMM2
+        PMULHW    XMM3, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00010001_ALIGNED]
+        PADDW     XMM3, DQWORD PTR [SSE_00010001_ALIGNED]
+        PSRAW     XMM0, 1
+        PSRAW     XMM3, 1
+        PSLLW     XMM0, 8
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        POR       XMM0, XMM3
+        PADDB     XMM0, XMM1
+        MOVD      [EDX], XMM0
+        JMP       @Exit
+
+@Special: // First pixel is transparent: check the other 3
+        TEST      DWORD PTR [EAX + EDX + 4], $FF000000
+        JNZ       @Blend
+        TEST      DWORD PTR [EAX + EDX + 8], $FF000000
+        JNZ       @Blend
+        TEST      DWORD PTR [EAX + EDX + 12], $FF000000
+        JNZ       @Blend
+        ADD       EDX, 16
+        SUB       ECX, 4
+        JL        @Tail
+        MOVDQU    XMM0, [EAX + EDX]
+        TEST      DWORD PTR [EAX + EDX + 0], $FF000000
+        JZ        @Special
+        JMP       @Blend
+
+@Exit:
+{$elseif defined(TARGET_x64)}
+        // RCX = Src
+        // RDX = Dst
+        // R8D = Count
+        // R9D = M
+        TEST      R8D, R8D
+        JLE       @Exit
+        TEST      R9D, R9D
+        JZ        @Exit
+        MOVD      XMM5, R9D
+        PSHUFD    XMM5, XMM5, 0
+        SUB       RCX, RDX // Src is read at [Src - Dst + Dst]
+        SUB       R8D, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [RCX + RDX]
+        TEST      DWORD PTR [RCX + RDX + 0], $FF000000 // Alpha of the first pixel
+        JZ        @Special
+
+@Blend:
+        MOVDQU    XMM1, [RDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24 // Fa
+        PMULLW    XMM2, XMM5 // M * Fa
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED] // W = Round(M * Fa * 16384 / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED] // Source alpha channel = 255 (see above)
+        MOVDQA    XMM3, XMM2
+        PSLLD     XMM3, 16
+        POR       XMM2, XMM3 // W in both words of each pixel
+        MOVDQA    XMM3, XMM0
+        PSRLW     XMM0, 8
+        MOVDQA    XMM4, XMM1
+        PSRLW     XMM4, 8
+        PSUBW     XMM0, XMM4 // F - B: green and alpha
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM1
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PSUBW     XMM3, XMM4 // F - B: blue and red
+        PSLLW     XMM0, 3
+        PSLLW     XMM3, 3
+        PMULHW    XMM0, XMM2 // (F - B) * W / 8192
+        PMULHW    XMM3, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00010001_ALIGNED]
+        PADDW     XMM3, DQWORD PTR [SSE_00010001_ALIGNED]
+        PSRAW     XMM0, 1 // Round((F - B) * W / 16384)
+        PSRAW     XMM3, 1
+        PSLLW     XMM0, 8
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        POR       XMM0, XMM3
+        PADDB     XMM0, XMM1 // + B
+        MOVDQU    [RDX], XMM0
+        ADD       RDX, 16
+        SUB       R8D, 4
+        JGE       @Loop4
+
+@Tail: // Count and 3 pixels left
+        TEST      R8D, 2
+        JZ        @Tail1
+        MOVQ      XMM0, QWORD PTR [RCX + RDX]
+        MOVQ      XMM1, QWORD PTR [RDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        MOVDQA    XMM3, XMM2
+        PSLLD     XMM3, 16
+        POR       XMM2, XMM3
+        MOVDQA    XMM3, XMM0
+        PSRLW     XMM0, 8
+        MOVDQA    XMM4, XMM1
+        PSRLW     XMM4, 8
+        PSUBW     XMM0, XMM4
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM1
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PSUBW     XMM3, XMM4
+        PSLLW     XMM0, 3
+        PSLLW     XMM3, 3
+        PMULHW    XMM0, XMM2
+        PMULHW    XMM3, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00010001_ALIGNED]
+        PADDW     XMM3, DQWORD PTR [SSE_00010001_ALIGNED]
+        PSRAW     XMM0, 1
+        PSRAW     XMM3, 1
+        PSLLW     XMM0, 8
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        POR       XMM0, XMM3
+        PADDB     XMM0, XMM1
+        MOVQ      QWORD PTR [RDX], XMM0
+        ADD       RDX, 8
+
+@Tail1:
+        TEST      R8D, 1
+        JZ        @Exit
+        MOVD      XMM0, [RCX + RDX]
+        MOVD      XMM1, [RDX]
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24
+        PMULLW    XMM2, XMM5
+        PMULHUW   XMM2, DQWORD PTR [SSE_81018101_ALIGNED]
+        PAVGW     XMM2, DQWORD PTR [SSE_00000000_ALIGNED]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_MASK_ALIGNED]
+        MOVDQA    XMM3, XMM2
+        PSLLD     XMM3, 16
+        POR       XMM2, XMM3
+        MOVDQA    XMM3, XMM0
+        PSRLW     XMM0, 8
+        MOVDQA    XMM4, XMM1
+        PSRLW     XMM4, 8
+        PSUBW     XMM0, XMM4
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM1
+        PAND      XMM4, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        PSUBW     XMM3, XMM4
+        PSLLW     XMM0, 3
+        PSLLW     XMM3, 3
+        PMULHW    XMM0, XMM2
+        PMULHW    XMM3, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00010001_ALIGNED]
+        PADDW     XMM3, DQWORD PTR [SSE_00010001_ALIGNED]
+        PSRAW     XMM0, 1
+        PSRAW     XMM3, 1
+        PSLLW     XMM0, 8
+        PAND      XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        POR       XMM0, XMM3
+        PADDB     XMM0, XMM1
+        MOVD      [RDX], XMM0
+        JMP       @Exit
+
+@Special: // First pixel is transparent: check the other 3
+        TEST      DWORD PTR [RCX + RDX + 4], $FF000000
+        JNZ       @Blend
+        TEST      DWORD PTR [RCX + RDX + 8], $FF000000
+        JNZ       @Blend
+        TEST      DWORD PTR [RCX + RDX + 12], $FF000000
+        JNZ       @Blend
+        ADD       RDX, 16
+        SUB       R8D, 4
+        JL        @Tail
+        MOVDQU    XMM0, [RCX + RDX]
+        TEST      DWORD PTR [RCX + RDX + 0], $FF000000
+        JZ        @Special
+        JMP       @Blend
 
 @Exit:
 {$ifend}
@@ -19662,8 +20219,10 @@ begin
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE2_Sanyin, [isSSE2]).Name := 'BlendLineEx_SSE2_Sanyin';
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE41_Sanyin, [isSSE41]).Name := 'BlendLineEx_SSE41_Sanyin';
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE41_Sanyin_2, [isSSE41]).Name := 'BlendLineEx_SSE41_Sanyin_2';
+  BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE41_Sanyin_3, [isSSE41]).Name := 'BlendLineEx_SSE41_Sanyin_3';
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE41_Float_Sanyin, [isSSE41]).Name := 'BlendLineEx_SSE41_Float_Sanyin';
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE2_Sanyin_2, [isSSE2]).Name := 'BlendLineEx_SSE2_Sanyin_2';
+  BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE2_Sanyin_3, [isSSE2]).Name := 'BlendLineEx_SSE2_Sanyin_3';
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE2_Sanyin_SkipTransp, [isSSE2], BindingPriorityBetter).Name := 'BlendLineEx_SSE2_Sanyin_SkipTransp';
   BlendRegistry[@@BlendLineEx].Add(    @BlendLineEx_SSE41_Sanyin_SkipTransp, [isSSE41], BindingPriorityBetter).Name := 'BlendLineEx_SSE41_Sanyin_SkipTransp';
 {$ifend}

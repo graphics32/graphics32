@@ -13,7 +13,7 @@ CPU Caches:
 - Where 32-bit and 64-bit differ, both are shown as 32-bit / 64-bit.
 - `-`: no unit test for this function.
 - The `*_Float_Sanyin_2` functions are exact: they were checked against an exact integer implementation for all combinations of F and B (0 differences). Their few differences in the table come from rounding in the reference implementation; `MergeMem_Pas` and `MergeLine_Pas` show the same differences.
-- BlendLineEx: the unit test only blends white over black. For that case a weight rounded to 0..255 is exact, so the `BlendLineEx_*_Sanyin` functions show 0 errors there. Over all combinations of F, B, Fa and M they differ from the exact result in 25.7% of the pixels, the `*_Sanyin_2` functions in 0.51%, and `BlendLineEx_SSE41_Float_Sanyin` in none.
+- BlendLineEx: the unit test only blends white over black. For that case a weight rounded to 0..255 is exact, so the `BlendLineEx_*_Sanyin` functions show 0 errors there. Over all combinations of F, B, Fa and M they differ from the exact result in 25.7% of the pixels, the `*_Sanyin_2` functions in 0.51%, the `*_Sanyin_3` functions in 0.60% (0.40% without alpha), and `BlendLineEx_SSE41_Float_Sanyin` in none. The `*_Sanyin_3` functions keep an opaque background opaque; the `*_Sanyin` and `*_Sanyin_2` functions blend the alpha like a color.
 - Times: CPU time per benchmark iteration, `Benchmark.Blend.Generic -benchmark:1`.
 
 ### BlendMem
@@ -114,15 +114,17 @@ CPU Caches:
 
 | Function | Errors | Error % | Max error | 32-bit | 64-bit | Early exit<br>32-bit | Early exit<br>64-bit |
 |---|---|---|---|---|---|---|---|
-| BlendLineEx\_SSE41\_Sanyin\_2 | 35 | 0,3% | 1 | **10,5 ms** | **10,6 ms** | 0,102 ms | 0,102 ms |
-| BlendLineEx\_SSE41\_Sanyin | **0** | **0%** | **0** | 11,0 ms | 11,3 ms | 0,107 ms | 0,107 ms |
-| BlendLineEx\_SSE2\_Sanyin | **0** | **0%** | **0** | 11,0 ms | 11,3 ms | 0,107 ms | 0,106 ms |
-| BlendLineEx\_SSE41\_Sanyin\_SkipTransp | **0** | **0%** | **0** | 11,6 ms | 11,6 ms | **0,087 ms** | **0,082 ms** |
-| BlendLineEx\_SSE2\_Sanyin\_SkipTransp | **0** | **0%** | **0** | 12,1 ms | 11,7 ms | 0,091 ms | 0,087 ms |
-| BlendLineEx\_SSE2\_Sanyin\_2 | 35 | 0,3% | 1 | 13,6 ms | 13,7 ms | 0,132 ms | 0,130 ms |
-| BlendLineEx\_SSE41\_Float\_Sanyin | **0** | **0%** | **0** | 16,0 ms | 16,1 ms | 0,152 ms | 0,151 ms |
-| BlendLineEx\_SSE2 | 2.705 | 26,4% | 2 | 22,8 ms | 23,2 ms | 0,175 ms | 0,165 ms |
-| BlendLineEx\_Pas | **0** | **0%** | **0** | 28,3 ms | 24,8 ms | 0,262 ms | 0,230 ms |
+| BlendLineEx\_SSE41\_Sanyin\_3 | 35 | 0,3% | 1 | **7,69 ms** | **7,70 ms** | **0,059 ms** | **0,060 ms** |
+| BlendLineEx\_SSE2\_Sanyin\_3 | 35 | 0,3% | 1 | 9,48 ms | 9,49 ms | 0,079 ms | 0,073 ms |
+| BlendLineEx\_SSE41\_Sanyin\_2 | 35 | 0,3% | 1 | 10,5 ms | 10,6 ms | 0,102 ms | 0,101 ms |
+| BlendLineEx\_SSE41\_Sanyin | **0** | **0%** | **0** | 11,0 ms | 11,0 ms | 0,107 ms | 0,106 ms |
+| BlendLineEx\_SSE2\_Sanyin | **0** | **0%** | **0** | 11,1 ms | 11,1 ms | 0,107 ms | 0,106 ms |
+| BlendLineEx\_SSE41\_Sanyin\_SkipTransp | **0** | **0%** | **0** | 11,6 ms | 11,7 ms | 0,087 ms | 0,086 ms |
+| BlendLineEx\_SSE2\_Sanyin\_SkipTransp | **0** | **0%** | **0** | 12,2 ms | 12,9 ms | 0,091 ms | 0,094 ms |
+| BlendLineEx\_SSE2\_Sanyin\_2 | 35 | 0,3% | 1 | 13,6 ms | 13,7 ms | 0,130 ms | 0,130 ms |
+| BlendLineEx\_SSE41\_Float\_Sanyin | **0** | **0%** | **0** | 16,0 ms | 16,0 ms | 0,150 ms | 0,150 ms |
+| BlendLineEx\_SSE2 | 2.705 | 26,4% | 2 | 23,0 ms | 22,8 ms | 0,167 ms | 0,165 ms |
+| BlendLineEx\_Pas | **0** | **0%** | **0** | 27,8 ms | 25,1 ms | 0,260 ms | 0,230 ms |
 
 ### BlendLineRGB
 
