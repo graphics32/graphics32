@@ -3683,7 +3683,8 @@ begin
   end;
 
   MakeAlpha[FFillMode](Span.Values, PByteArray(@AlphaValues[PADDING]), Count, FColor);
-  CombineLineLCD(@AlphaValues[PADDING - Offset], PColor32Array(@Bitmap.ScanLine[DstY][X]), FColor, (Count + Offset + 2) div 3);
+  // + 1: the LCD filter in MakeAlpha returns the values one sub-pixel late
+  CombineLineLCD(@AlphaValues[PADDING - Offset + 1], PColor32Array(@Bitmap.ScanLine[DstY][X]), FColor, (Count + Offset + 2) div 3);
 
 {$IFDEF USESTACKALLOC}
   StackFree(AlphaValues);
@@ -3733,7 +3734,8 @@ begin
   Dec(Offset, 1);
   MakeAlpha[FFillMode](Span.Values, PByteArray(@AlphaValues[PADDING]), Count, FColor);
   Inc(Count);
-  CombineLineLCD(@AlphaValues[PADDING - Offset], PColor32Array(@Bitmap.ScanLine[DstY][X]), FColor, (Count + Offset + 2) div 3);
+  // + 1: see TPolygonRenderer32LCD.RenderSpan
+  CombineLineLCD(@AlphaValues[PADDING - Offset + 1], PColor32Array(@Bitmap.ScanLine[DstY][X]), FColor, (Count + Offset + 2) div 3);
 
 {$IFDEF USESTACKALLOC}
   StackFree(AlphaValues);
