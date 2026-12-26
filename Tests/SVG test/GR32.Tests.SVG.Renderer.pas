@@ -164,6 +164,7 @@ type
     procedure TestTextDecorationRendering;
     procedure TestShapedGlyphTextRendering;
     procedure TestTextAnchorMultiTspanChunk;
+    procedure TestTspanObjectBoundingBoxGradient;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
   end;
@@ -6729,7 +6730,8 @@ var
   x, y, ClippedCount, UnclippedCount, LeadingClippedCount, TrailingClippedCount: Integer;
 begin
   // Verify that clip-path (with clipPathUnits="objectBoundingBox") is applied
-  // to transformed <text> elements using exact glyph-outline bounding boxes.
+  // to transformed <text> elements using typographic character-cell bounding boxes
+  // (ascent/descent, avoiding vertical over-clipping so ~53% of ink remains).
   xmlClipped :=
     '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
     '  <clipPath id="clip1" clipPathUnits="objectBoundingBox">' +
@@ -6798,7 +6800,7 @@ begin
 
     Check(UnclippedCount > 500, Format('Unclipped text should render visible pixels (found %d)', [UnclippedCount]));
     Check(ClippedCount > 100, Format('Clipped text should still render middle glyphs (found %d)', [ClippedCount]));
-    Check(ClippedCount < UnclippedCount div 2,
+    Check(ClippedCount < (UnclippedCount * 2) div 3,
       Format('Clipped text (%d px) should have significantly fewer pixels than unclipped (%d px)', [ClippedCount, UnclippedCount]));
     CheckEquals(0, LeadingClippedCount,
       Format('Leading text region (y < 55) should be completely clipped out (found %d px)', [LeadingClippedCount]));
@@ -7607,6 +7609,259 @@ begin
       Format('Case 4: lower chunk right edge ("tom") should be near x=240 (got %d)', [BlackMaxX]));
   finally
     bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestTspanObjectBoundingBoxGradient;
+
+  procedure RenderToBitmap(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+  procedure FindGreenSpan(ABmp: TBitmap32; out MinX, MaxX: Integer);
+  var
+    x, y: Integer;
+    C: TColor32;
+  begin
+    MinX := MaxInt;
+    MaxX := -1;
+    for y := 0 to ABmp.Height - 1 do
+      for x := 0 to ABmp.Width - 1 do
+      begin
+        C := ABmp.Pixel[x, y];
+        if (C <> clWhite32) and (GreenComponent(C) > RedComponent(C)) then
+        begin
+          if x < MinX then MinX := x;
+          if x > MaxX then MaxX := x;
+        end;
+      end;
+  end;
+
+  function FindDarkestGreenInColumns(ABmp: TBitmap32; XStart, XEnd: Integer): TColor32;
+  var
+    x, y: Integer;
+    C: TColor32;
+    BestR: Integer;
+  begin
+    Result := clWhite32;
+    BestR := 256;
+    for y := 0 to ABmp.Height - 1 do
+      for x := XStart to XEnd do
+      begin
+        C := ABmp.Pixel[x, y];
+        if (C <> clWhite32) and (GreenComponent(C) >= RedComponent(C)) then
+        begin
+          if RedComponent(C) < BestR then
+          begin
+            BestR := RedComponent(C);
+            Result := C;
+          end;
+        end;
+      end;
+  end;
+
+var
+  bmpTspan, bmpFull, bmpA, bmpB: TBitmap32;
+  MinX, MaxX, x, y, DiffPixels, GreenPixels, RedPixels, QuarterWidth: Integer;
+  LeftCount, RightCount: Integer;
+  LeftRSum, RightRSum: Int64;
+  C, CRef, LeftColor, RightColor: TColor32;
+begin
+  bmpTspan := TBitmap32.Create;
+  bmpFull := TBitmap32.Create;
+  bmpA := TBitmap32.Create;
+  bmpB := TBitmap32.Create;
+  try
+    // 1. <tspan> inherits enclosing <text> objectBoundingBox (tspan-bbox-1 case)
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="24">' +
+      '  <linearGradient id="lg1">' +
+      '    <stop offset="0" stop-color="white"/>' +
+      '    <stop offset="1" stop-color="green"/>' +
+      '  </linearGradient>' +
+      '  <text x="20" y="100">Some <tspan fill="url(#lg1)">long</tspan> text</text>' +
+      '</svg>', bmpTspan, 200, 200);
+
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="24">' +
+      '  <linearGradient id="lg1">' +
+      '    <stop offset="0" stop-color="white"/>' +
+      '    <stop offset="1" stop-color="green"/>' +
+      '  </linearGradient>' +
+      '  <text x="20" y="100" fill="url(#lg1)">Some long text</text>' +
+      '</svg>', bmpFull, 200, 200);
+
+    FindGreenSpan(bmpTspan, MinX, MaxX);
+    CheckTrue((MaxX > MinX) and (MinX < bmpTspan.Width),
+      Format('Case 1: expected green-tinted tspan ink (minX=%d, maxX=%d)', [MinX, MaxX]));
+
+    LeftColor := FindDarkestGreenInColumns(bmpTspan, MinX, Min(MaxX, MinX + 3));
+    RightColor := FindDarkestGreenInColumns(bmpTspan, Max(MinX, MaxX - 3), MaxX);
+    CheckTrue((GreenComponent(LeftColor) > RedComponent(LeftColor) + 15) and (RedComponent(LeftColor) < 220),
+      Format('Case 1: leftmost "l" should be light-green, not white (got R=%d G=%d B=%d)',
+        [RedComponent(LeftColor), GreenComponent(LeftColor), BlueComponent(LeftColor)]));
+    CheckTrue(RedComponent(RightColor) > 15,
+      Format('Case 1: rightmost "g" should be medium-green, not full green (got R=%d G=%d B=%d)',
+        [RedComponent(RightColor), GreenComponent(RightColor), BlueComponent(RightColor)]));
+
+    DiffPixels := 0;
+    GreenPixels := 0;
+    for y := 0 to bmpTspan.Height - 1 do
+      for x := MinX to MaxX do
+      begin
+        C := bmpTspan.Pixel[x, y];
+        if (C <> clWhite32) and (GreenComponent(C) > RedComponent(C)) then
+        begin
+          Inc(GreenPixels);
+          CRef := bmpFull.Pixel[x, y];
+          if (Abs(Integer(RedComponent(C)) - Integer(RedComponent(CRef))) > 4) or
+             (Abs(Integer(GreenComponent(C)) - Integer(GreenComponent(CRef))) > 4) or
+             (Abs(Integer(BlueComponent(C)) - Integer(BlueComponent(CRef))) > 4) then
+            Inc(DiffPixels);
+        end;
+      end;
+    CheckTrue(GreenPixels > 50, Format('Case 1: expected >50 green ink pixels (got %d)', [GreenPixels]));
+    CheckEquals(0, DiffPixels,
+      Format('Case 1: tspan gradient pixels should match full <text> gradient (diff=%d of %d)', [DiffPixels, GreenPixels]));
+
+    // 2. Leading preserved spaces are included in <text> objectBoundingBox (tspan-bbox-2 case)
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="24">' +
+      '  <linearGradient id="lg1">' +
+      '    <stop offset="0" stop-color="red"/>' +
+      '    <stop offset="0.5" stop-color="green"/>' +
+      '  </linearGradient>' +
+      '  <text x="20" y="100"><tspan fill="url(#lg1)" xml:space="preserve">         Text</tspan></text>' +
+      '</svg>', bmpTspan, 200, 200);
+
+    GreenPixels := 0;
+    RedPixels := 0;
+    for y := 0 to bmpTspan.Height - 1 do
+      for x := 0 to bmpTspan.Width - 1 do
+      begin
+        C := bmpTspan.Pixel[x, y];
+        if C = clWhite32 then
+          Continue;
+        if (GreenComponent(C) > RedComponent(C) + 30) and (GreenComponent(C) > BlueComponent(C) + 30) then
+          Inc(GreenPixels)
+        else
+        if (RedComponent(C) > 180) and (GreenComponent(C) < 80) then
+          Inc(RedPixels);
+      end;
+    CheckTrue(GreenPixels > 50, Format('Case 2: expected green ink after leading spaces (got %d)', [GreenPixels]));
+    CheckEquals(0, RedPixels, Format('Case 2: leading spaces should push "Text" past red stop (red=%d)', [RedPixels]));
+
+    // 3. Vertical gradient uses typographic ascent/descent regardless of hidden descender
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <linearGradient id="lg1" x1="0" y1="0" x2="0" y2="1">' +
+      '    <stop offset="0" stop-color="red"/>' +
+      '    <stop offset="1" stop-color="blue"/>' +
+      '  </linearGradient>' +
+      '  <text x="20" y="100" font-family="Arial" font-size="48" fill="url(#lg1)">Text</text>' +
+      '</svg>', bmpA, 200, 200);
+
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <linearGradient id="lg1" x1="0" y1="0" x2="0" y2="1">' +
+      '    <stop offset="0" stop-color="red"/>' +
+      '    <stop offset="1" stop-color="blue"/>' +
+      '  </linearGradient>' +
+      '  <text x="20" y="100" font-family="Arial" font-size="48" fill="url(#lg1)">Text<tspan visibility="hidden">g</tspan></text>' +
+      '</svg>', bmpB, 200, 200);
+
+    DiffPixels := 0;
+    for y := 0 to bmpA.Height - 1 do
+      for x := 0 to bmpA.Width - 1 do
+        if bmpA.Pixel[x, y] <> bmpB.Pixel[x, y] then
+          Inc(DiffPixels);
+    CheckEquals(0, DiffPixels,
+      Format('Case 3: hidden descender must not change typographic vertical gradient bounds (diff=%d)', [DiffPixels]));
+
+    // 4. Rotated glyphs share one <text> objectBoundingBox
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <linearGradient id="lg1">' +
+      '    <stop offset="0" stop-color="white"/>' +
+      '    <stop offset="1" stop-color="green"/>' +
+      '  </linearGradient>' +
+      '  <text x="30" y="100" font-family="Arial" font-size="48" rotate="15" fill="url(#lg1)">TTTT</text>' +
+      '</svg>', bmpTspan, 200, 200);
+
+    FindGreenSpan(bmpTspan, MinX, MaxX);
+    CheckTrue(MaxX > MinX + 40, Format('Case 4: expected wide rotated text span (minX=%d, maxX=%d)', [MinX, MaxX]));
+    QuarterWidth := (MaxX - MinX + 1) div 4;
+    LeftRSum := 0;
+    LeftCount := 0;
+    RightRSum := 0;
+    RightCount := 0;
+    for y := 0 to bmpTspan.Height - 1 do
+    begin
+      for x := MinX to MinX + QuarterWidth do
+      begin
+        C := bmpTspan.Pixel[x, y];
+        if (C <> clWhite32) and (GreenComponent(C) > RedComponent(C)) then
+        begin
+          Inc(LeftRSum, RedComponent(C));
+          Inc(LeftCount);
+        end;
+      end;
+      for x := MaxX - QuarterWidth to MaxX do
+      begin
+        C := bmpTspan.Pixel[x, y];
+        if (C <> clWhite32) and (GreenComponent(C) > RedComponent(C)) then
+        begin
+          Inc(RightRSum, RedComponent(C));
+          Inc(RightCount);
+        end;
+      end;
+    end;
+    CheckTrue((LeftCount > 20) and (RightCount > 20),
+      Format('Case 4: expected ink in both left and right quarters (left=%d, right=%d)', [LeftCount, RightCount]));
+    CheckTrue((LeftRSum / LeftCount) > (RightRSum / RightCount) + 40,
+      Format('Case 4: gradient should span all rotated glyphs (left avg R=%.1f, right avg R=%.1f)',
+        [LeftRSum / LeftCount, RightRSum / RightCount]));
+
+    // 5. Offscreen <text opacity="0.5"> with <tspan fill="url(#lg1)">
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="24">' +
+      '  <linearGradient id="lg1">' +
+      '    <stop offset="0" stop-color="white"/>' +
+      '    <stop offset="1" stop-color="green"/>' +
+      '  </linearGradient>' +
+      '  <text x="20" y="100" opacity="0.5">Some <tspan fill="url(#lg1)">long</tspan> text</text>' +
+      '</svg>', bmpTspan, 200, 200);
+
+    FindGreenSpan(bmpTspan, MinX, MaxX);
+    CheckTrue((MaxX > MinX) and (MinX < bmpTspan.Width),
+      Format('Case 5: expected green-tinted tspan ink with opacity (minX=%d, maxX=%d)', [MinX, MaxX]));
+    LeftColor := FindDarkestGreenInColumns(bmpTspan, MinX, Min(MaxX, MinX + 3));
+    CheckTrue((GreenComponent(LeftColor) > RedComponent(LeftColor) + 10) and (RedComponent(LeftColor) < 235),
+      Format('Case 5: leftmost "l" with opacity="0.5" should still be tinted green (got R=%d G=%d B=%d)',
+        [RedComponent(LeftColor), GreenComponent(LeftColor), BlueComponent(LeftColor)]));
+  finally
+    bmpB.Free;
+    bmpA.Free;
+    bmpFull.Free;
+    bmpTspan.Free;
   end;
 end;
 

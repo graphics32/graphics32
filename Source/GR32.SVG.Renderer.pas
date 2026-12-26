@@ -307,11 +307,15 @@ type
     procedure SetBitmapMaxOversize(const Value: integer);
     procedure SetBitmapPoolMaxSize(const Value: integer);
   protected
-    // Fill/stroke a polypolygon OR fill a bitmap
-    // If APoint=nil then ATarget is filled directly, otherwise the polypolygon is
+    // Fill/stroke a polypolygon OR fill a bitmap.
+    // If APoints=nil then ATarget is filled directly, otherwise the polypolygon is
     // rendered onto it using the fill/stroke.
+    // When AObjectBounds is non-nil it supplies explicit target-space objectBoundingBox
+    // bounds for paint servers (e.g. <text>/<tspan> sharing the enclosing <text> bbox,
+    // or stroked paths using unstroked geometry) instead of GetPathBounds(APoints).
     procedure RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
-      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding; AUseContextPaint: Boolean = False);
+      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding; AUseContextPaint: Boolean = False;
+      const AObjectBounds: PFloatRect = nil);
     procedure AdjustOffscreenOffset(X, Y: integer);
 
 
@@ -321,7 +325,11 @@ type
     procedure RenderPathNode(ATarget: TCustomBitmap32; APathNode: TSvgPathNode);
     procedure RenderImageNode(ATarget: TCustomBitmap32; AImageNode: TSvgImageNode);
     procedure RenderImage(ATarget: TCustomBitmap32; const AHref: UTF8String; const ATargetRect: TFloatRect; const APreserveAspectRatio: TSvgPreserveAspectRatio; AImageNode: TSvgImageNode = nil);
-    procedure RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
+    // Renders vector text/decoration outlines for ANode.
+    // When AUserObjectBounds is non-nil it supplies the enclosing <text> element's
+    // local user-space typographic bounding box for paint servers, clip-paths, and masks.
+    procedure RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode;
+      const AUserObjectBounds: PFloatRect = nil);
     procedure RenderTextAreaNode(ATarget: TCustomBitmap32; ATextAreaNode: TSvgTextAreaNode);
     procedure RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
     procedure RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSvgCustomGroupNode);
@@ -1885,7 +1893,8 @@ begin
 end;
 
 procedure TSvgRenderer.RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
-  const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; AUseContextPaint: Boolean);
+  const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; AUseContextPaint: Boolean;
+  const AObjectBounds: PFloatRect);
 var
   Bounds: TFloatRect;
   Filler: TCustomPolygonFiller;
@@ -1937,7 +1946,13 @@ begin
         end;
       end else
       begin
-        Bounds := GetPathBounds(APoints);
+        // Use caller-supplied objectBoundingBox bounds when provided (e.g. enclosing
+        // <text> bbox for <tspan>, or unstroked geometry for strokes); otherwise fall
+        // back to the tight bounds of the rendered polygon itself.
+        if (AObjectBounds <> nil) then
+          Bounds := AObjectBounds^
+        else
+          Bounds := GetPathBounds(APoints);
         // ...and get a filler from it
         Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
       end;
@@ -5485,7 +5500,8 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure TSvgRenderer.RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
+procedure TSvgRenderer.RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode;
+  const AUserObjectBounds: PFloatRect);
 
   function GetAccumulatedTextOpacity(Node: TSvgNode): Single;
   begin
@@ -5521,8 +5537,13 @@ var
   begin
     if (not HasObjectBoundingBox) then
     begin
-      // Can be expensive, so we evaluate lazily and cache
-      CachedObjectBoundingBox := ANode.GetObjectBoundingBox(FViewportRect);
+      // Prefer the measured typographic <text> bounding box over the parser's
+      // heuristic estimate when validating objectBoundingBox paint servers via ShouldApply.
+      if (AUserObjectBounds <> nil) then
+        CachedObjectBoundingBox := AUserObjectBounds^
+      else
+        // Can be expensive, so we evaluate lazily and cache
+        CachedObjectBoundingBox := ANode.GetObjectBoundingBox(FViewportRect);
       HasObjectBoundingBox := True;
     end;
     Result := CachedObjectBoundingBox;
@@ -5530,6 +5551,8 @@ var
 
 var
   DashArray: TArrayOfFloat;
+  TargetObjectBounds: TFloatRect;
+  PaintBoundsPtr: PFloatRect;
 begin
   if (Length(APathPoints) = 0) or (ATarget = nil) then
     Exit;
@@ -5561,6 +5584,16 @@ begin
   // By default, text fill is rendered before text stroke. If ANode.PaintOrder
   // specifies stroke before fill, render stroke first.
   HasObjectBoundingBox := False;
+  // Transform the enclosing <text> local user-space bbox into the same target/offscreen
+  // space as TransformedPts so both fill and stroke paint servers share the exact same
+  // objectBoundingBox (ignoring per-tspan slicing and stroke expansion).
+  if (AUserObjectBounds <> nil) then
+  begin
+    TargetObjectBounds := FTransformation.GetTransformedBounds(AUserObjectBounds^);
+    PaintBoundsPtr := @TargetObjectBounds;
+  end else
+    PaintBoundsPtr := nil;
+
   for PaintOrder in ANode.PaintOrder do
   begin
     case PaintOrder of
@@ -5574,11 +5607,12 @@ begin
               BoundingBox := FPaintContext.ContextBounds
             else
               BoundingBox := ObjectBoundingBox;
+
             if not FillPaintServer.ShouldApply(BoundingBox) then
               FillPaintServer := nil;
           end;
 
-          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule, UseContextFillBounds);
+          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule, UseContextFillBounds, PaintBoundsPtr);
         end;
 
       poStroke:
@@ -5628,7 +5662,7 @@ begin
                 StrokePaintServer := nil;
             end;
 
-            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts, pfWinding, UseContextStrokeBounds);
+            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts, pfWinding, UseContextStrokeBounds, PaintBoundsPtr);
           end;
         end;
     end;
@@ -5788,12 +5822,36 @@ type
   TTextDecorationRunArray = TArray<TTextDecorationRun>;
 
 var
-  CollectForOffscreen: Boolean;
+  CollectGlyphs: Boolean;
+  NeedsOffscreen: Boolean;
   CollectedGlyphs: TCollectedGlyphArray;
   CollectedCount: Integer;
-  HasBounds: Boolean;
+  HasObjectBounds, HasVisualBounds: Boolean;
   ObjectBounds, VisualBounds: TFloatRect;
   MaxNonScalingStroke: Single;
+
+  // Per W3C SVG 1.1 §13.2.2 / §7.11 and SVG 2 §11.2, <tspan> and <textPath> do not
+  // define their own objectBoundingBox; paint servers anywhere in the <text> subtree
+  // must use the enclosing <text> element's typographic bounding box. Collecting
+  // geometry in <text> local user space first also prevents per-glyph rotations from
+  // polluting userSpaceOnUse paint server transforms.
+  function SubtreeUsesPaintServer(ANode: TSvgNode): Boolean;
+  var
+    Child: TSvgNode;
+  begin
+    if (ANode = nil) or ANode.IsDisplayNone then
+      Exit(False);
+
+    if (ANode.Fill.ResolvedPaintServer <> nil) or (ANode.Stroke.ResolvedPaintServer <> nil) then
+      Exit(True);
+
+    if (ANode is TSvgCustomGroupNode) then
+      for Child in TSvgCustomGroupNode(ANode).Children do
+        if SubtreeUsesPaintServer(Child) then
+          Exit(True);
+
+    Result := False;
+  end;
 
   procedure UnionBounds(var ADest: TFloatRect; const ASrc: TFloatRect);
   begin
@@ -5801,6 +5859,31 @@ var
     if (ASrc.Top < ADest.Top) then ADest.Top := ASrc.Top;
     if (ASrc.Right > ADest.Right) then ADest.Right := ASrc.Right;
     if (ASrc.Bottom > ADest.Bottom) then ADest.Bottom := ASrc.Bottom;
+  end;
+
+  // Accumulates the enclosing <text> element's typographic objectBoundingBox as the
+  // union of per-cluster character-cell rectangles [x, baseline - Ascent] to
+  // [x + Cluster.AdvanceX, baseline - Descent] transformed into <text> local user space.
+  // Preserved whitespace and visibility="hidden" spans are included; trailing
+  // letter-spacing is excluded.
+  procedure AccumulateTextCellBounds(const ACellRect: TFloatRect);
+  var
+    TransformedCell: TFloatRect;
+  begin
+    if (not CollectGlyphs) then
+      Exit;
+
+    if IsIdentityMatrix(FTransformation.Matrix) then
+      TransformedCell := ACellRect
+    else
+      TransformedCell := FTransformation.GetTransformedBounds(ACellRect);
+
+    if (not HasObjectBounds) then
+    begin
+      ObjectBounds := TransformedCell;
+      HasObjectBounds := True;
+    end else
+      UnionBounds(ObjectBounds, TransformedCell);
   end;
 
   procedure EmitTextPathData(const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode);
@@ -5813,13 +5896,13 @@ var
     if (Length(APathPoints) = 0) then
       Exit;
 
-    if (not CollectForOffscreen) then
+    if (not CollectGlyphs) then
     begin
       RenderTextPathData(ATarget, APathPoints, ANode);
       Exit;
     end;
 
-    // During offscreen collection, FTransformation starts at IdentityMatrix so
+    // During offscreen/paint-server collection, FTransformation starts at IdentityMatrix so
     // non-rotated / non-textPath glyphs are already in ATextNode's local user
     // space and can be copied directly without per-vertex matrix multiplication.
     if IsIdentityMatrix(FTransformation.Matrix) then
@@ -5838,17 +5921,19 @@ var
     CollectedGlyphs[CollectedCount].Points := UserPts;
     Inc(CollectedCount);
 
+    // VisualBounds (tight glyph/decoration outlines + stroke inflation) is only needed
+    // to size the offscreen ROI so overhangs, decorations, and strokes are never clipped;
+    // ObjectBounds stays strictly typographic character-cell based.
+    if (not NeedsOffscreen) then
+      Exit;
+
     GlyphBounds := PolyPolygonBounds(UserPts);
-    if (not HasBounds) then
+    if (not HasVisualBounds) then
     begin
-      ObjectBounds := GlyphBounds;
       VisualBounds := GlyphBounds;
-      HasBounds := True;
+      HasVisualBounds := True;
     end else
-    begin
-      UnionBounds(ObjectBounds, GlyphBounds);
       UnionBounds(VisualBounds, GlyphBounds);
-    end;
 
     if (not IsRenderingClipPath) then
     begin
@@ -6468,6 +6553,7 @@ var
     HasDecorations: Boolean;
     DecoMetrics: TTextDecorationMetrics;
     DecoRect: TArrayOfArrayOfFloatPoint;
+    CellTop, CellBottom: Single;
   begin
     if (CurrentNode = nil) or CurrentNode.IsDisplayNone then
       Exit;
@@ -6518,18 +6604,35 @@ var
           OverlineStyler := CurrentNode.GetTextDecorationStyler(tdOverline, ATextNode);
           LineThroughStyler := CurrentNode.GetTextDecorationStyler(tdLineThrough, ATextNode);
           HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
-          if HasDecorations then
-          begin
-            TextLayout := DefaultSvgTextLayout;
-            HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
-            DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
-          end;
         end else
         begin
           UnderlineStyler := nil;
           OverlineStyler := nil;
           LineThroughStyler := nil;
           HasDecorations := False;
+        end;
+
+        if HasDecorations or CollectGlyphs then
+        begin
+          TextLayout := DefaultSvgTextLayout;
+          HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+        end else
+          HasFontMetrics := False;
+
+        if HasDecorations then
+          DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
+
+        // Typographic character-cell height spans baseline - Ascent to baseline - Descent
+        // (Descent is negative in TFontFaceMetrics32). Fall back to -0.8*em..+0.2*em when
+        // font face metrics are unavailable.
+        if HasFontMetrics and (FontFaceMetrics.Ascent > FontFaceMetrics.Descent) then
+        begin
+          CellTop := -FontFaceMetrics.Ascent;
+          CellBottom := -FontFaceMetrics.Descent;
+        end else
+        begin
+          CellTop := -FontSizePx * 0.8;
+          CellBottom := FontSizePx * 0.2;
         end;
 
         if (Length(CurrentNode.Rotate) = 0) and (CurrentNode.Parent <> nil) and (CurrentNode.Parent is TSvgTextPositioningNode) then
@@ -6585,7 +6688,7 @@ var
             else
               ClusterWidth := NaturalClusterWidth;
 
-            if ((not Cluster.IsWhitespace) or HasDecorations) and CurrentNode.Visible and
+            if (CollectGlyphs or (((not Cluster.IsWhitespace) or HasDecorations) and CurrentNode.Visible)) and
                (GetPointAndTangentAtDistance(PathPts, CurrentDistance + ClusterWidth * 0.5, Point, TangAngle)) then
             begin
               BaseX := Point.X;
@@ -6610,52 +6713,62 @@ var
               try
                 ApplyMatrix(RotationMat.Matrix);
 
-                // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
-                if (UnderlineStyler <> nil) then
-                begin
-                  DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.UnderlineTop,
-                    NaturalClusterWidth * 0.5, DecoMetrics.UnderlineBottom);
-                  if (Length(DecoRect) > 0) then
-                    EmitTextPathData(DecoRect, UnderlineStyler);
-                end;
+                // Include whitespace and visibility="hidden" clusters in objectBoundingBox
+                // (using Cluster.AdvanceX so trailing letter-spacing is excluded).
+                if CollectGlyphs then
+                  AccumulateTextCellBounds(FloatRect(
+                    -NaturalClusterWidth * 0.5, CellTop,
+                    -NaturalClusterWidth * 0.5 + Cluster.AdvanceX, CellBottom));
 
-                if (OverlineStyler <> nil) then
+                if CurrentNode.Visible then
                 begin
-                  DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.OverlineTop,
-                    NaturalClusterWidth * 0.5, DecoMetrics.OverlineBottom);
-                  if (Length(DecoRect) > 0) then
-                    EmitTextPathData(DecoRect, OverlineStyler);
-                end;
-
-                if (not Cluster.IsWhitespace) then
-                begin
-                  Canvas.Clear;
-                  Canvas.BeginUpdate;
-                  try
-                    // Vectorize all shaped glyphs in the cluster (base + combining marks)
-                    GlyphPenX := -NaturalClusterWidth * 0.5;
-                    for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
-                    begin
-                      Glyph := ShapedRun.Glyphs[g];
-                      Canvas.RenderShapedGlyph(Glyph.GlyphID, GlyphPenX + Glyph.AdvanceOffset, -Glyph.AscenderOffset);
-                      GlyphPenX := GlyphPenX + Glyph.AdvanceX;
-                    end;
-
-                    // ...and rasterize them
-                    if (Canvas.Path <> nil) then
-                      EmitTextPathData(Canvas.Path, CurrentNode);
-                  finally
-                    Canvas.Clear;
-                    Canvas.EndUpdate;
+                  // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
+                  if (UnderlineStyler <> nil) then
+                  begin
+                    DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.UnderlineTop,
+                      NaturalClusterWidth * 0.5, DecoMetrics.UnderlineBottom);
+                    if (Length(DecoRect) > 0) then
+                      EmitTextPathData(DecoRect, UnderlineStyler);
                   end;
-                end;
 
-                if (LineThroughStyler <> nil) then
-                begin
-                  DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.LineThroughTop,
-                    NaturalClusterWidth * 0.5, DecoMetrics.LineThroughBottom);
-                  if (Length(DecoRect) > 0) then
-                    EmitTextPathData(DecoRect, LineThroughStyler);
+                  if (OverlineStyler <> nil) then
+                  begin
+                    DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.OverlineTop,
+                      NaturalClusterWidth * 0.5, DecoMetrics.OverlineBottom);
+                    if (Length(DecoRect) > 0) then
+                      EmitTextPathData(DecoRect, OverlineStyler);
+                  end;
+
+                  if (not Cluster.IsWhitespace) then
+                  begin
+                    Canvas.Clear;
+                    Canvas.BeginUpdate;
+                    try
+                      // Vectorize all shaped glyphs in the cluster (base + combining marks)
+                      GlyphPenX := -NaturalClusterWidth * 0.5;
+                      for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
+                      begin
+                        Glyph := ShapedRun.Glyphs[g];
+                        Canvas.RenderShapedGlyph(Glyph.GlyphID, GlyphPenX + Glyph.AdvanceOffset, -Glyph.AscenderOffset);
+                        GlyphPenX := GlyphPenX + Glyph.AdvanceX;
+                      end;
+
+                      // ...and rasterize them
+                      if (Canvas.Path <> nil) then
+                        EmitTextPathData(Canvas.Path, CurrentNode);
+                    finally
+                      Canvas.Clear;
+                      Canvas.EndUpdate;
+                    end;
+                  end;
+
+                  if (LineThroughStyler <> nil) then
+                  begin
+                    DecoRect := MakeDecorationRect(-NaturalClusterWidth * 0.5, DecoMetrics.LineThroughTop,
+                      NaturalClusterWidth * 0.5, DecoMetrics.LineThroughBottom);
+                    if (Length(DecoRect) > 0) then
+                      EmitTextPathData(DecoRect, LineThroughStyler);
+                  end;
                 end;
               finally
                 FTransformation.Pop;
@@ -6813,6 +6926,7 @@ var
     SimRotation, SimDx, SimDy, SimNaturalWidth, SimClusterWidth, SimBaselineY: Single;
     SimMat: TFloatMatrixHelper;
     CanMergeRun: Boolean;
+    CellTop, CellBottom: Single;
 
     procedure FlushGlyphBatch;
     begin
@@ -6945,10 +7059,27 @@ var
             HasDecorations := (UnderlineStyler <> nil) or (OverlineStyler <> nil) or (LineThroughStyler <> nil);
           end;
 
-          if HasDecorations then
+          if HasDecorations or CollectGlyphs then
           begin
             TextLayout := DefaultSvgTextLayout;
             HasFontMetrics := Canvas.GetFontFaceMetrics(TextLayout, FontFaceMetrics);
+          end else
+            HasFontMetrics := False;
+          // Typographic character-cell height spans baseline - Ascent to baseline - Descent
+          // (Descent is negative in TFontFaceMetrics32). Fall back to -0.8*em..+0.2*em when
+          // font face metrics are unavailable.
+          if HasFontMetrics and (FontFaceMetrics.Ascent > FontFaceMetrics.Descent) then
+          begin
+            CellTop := -FontFaceMetrics.Ascent;
+            CellBottom := -FontFaceMetrics.Descent;
+          end else
+          begin
+            CellTop := -FontSizePx * 0.8;
+            CellBottom := FontSizePx * 0.2;
+          end;
+
+          if HasDecorations then
+          begin
             DecoMetrics := ComputeDecorationMetrics(FontFaceMetrics, HasFontMetrics, FontSizePx);
             SetLength(DecoRuns, Length(ShapedRun.Clusters));
             SimPoint := DrawPoint;
@@ -7078,13 +7209,20 @@ var
               else
                 ClusterWidth := NaturalClusterWidth;
 
-              if (not Cluster.IsWhitespace) and ANode.Visible then
-              begin
-                HasGlyphTransform :=
-                  (CharacterRotationAngle <> 0.0) or
-                  ((ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0));
+              HasGlyphTransform :=
+                (CharacterRotationAngle <> 0.0) or
+                ((ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0));
 
-                if (not HasGlyphTransform) then
+              if (not HasGlyphTransform) then
+              begin
+                // Include whitespace and visibility="hidden" clusters in objectBoundingBox
+                // (using Cluster.AdvanceX so trailing letter-spacing is excluded).
+                if CollectGlyphs then
+                  AccumulateTextCellBounds(FloatRect(
+                    DrawPoint.X, DrawPoint.Y + CellTop,
+                    DrawPoint.X + Cluster.AdvanceX, DrawPoint.Y + CellBottom));
+
+                if (not Cluster.IsWhitespace) and ANode.Visible then
                 begin
                   // Batch consecutive untransformed glyphs into a single polypolygon
                   if (not BatchOpen) then
@@ -7101,27 +7239,37 @@ var
                     Canvas.RenderShapedGlyph(Glyph.GlyphID, GlyphPenX + Glyph.AdvanceOffset, DrawPoint.Y - Glyph.AscenderOffset);
                     GlyphPenX := GlyphPenX + Glyph.AdvanceX;
                   end;
-                end else
+                end;
+              end else
+              if CollectGlyphs or ((not Cluster.IsWhitespace) and ANode.Visible) then
+              begin
+                // Flush any preceding untransformed batch before pushing per-glyph TransformMat.
+                FlushGlyphBatch;
+
+                TransformMat.Matrix := IdentityMatrix;
+                if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
                 begin
-                  FlushGlyphBatch;
-
-                  TransformMat.Matrix := IdentityMatrix;
-                  if (ActiveLengthAdjust = laSpacingAndGlyphs) and (ActiveScaleFactor <> 1.0) then
-                  begin
-                    TransformMat.Translate(-DrawPoint.X, -DrawPoint.Y);
-                    TransformMat.Scale(ActiveScaleFactor, 1.0);
-                    if CharacterRotationAngle <> 0 then
-                      TransformMat.Rotate(CharacterRotationAngle);
-                    TransformMat.Translate(DrawPoint.X, DrawPoint.Y);
-                  end else
+                  TransformMat.Translate(-DrawPoint.X, -DrawPoint.Y);
+                  TransformMat.Scale(ActiveScaleFactor, 1.0);
                   if CharacterRotationAngle <> 0 then
-                    TransformMat.Rotate(DrawPoint.X, DrawPoint.Y, CharacterRotationAngle);
+                    TransformMat.Rotate(CharacterRotationAngle);
+                  TransformMat.Translate(DrawPoint.X, DrawPoint.Y);
+                end else
+                if CharacterRotationAngle <> 0 then
+                  TransformMat.Rotate(DrawPoint.X, DrawPoint.Y, CharacterRotationAngle);
 
-                  FTransformation.Push;
-                  try
-                    if not IsIdentityMatrix(TransformMat.Matrix) then
-                      ApplyMatrix(TransformMat.Matrix);
+                FTransformation.Push;
+                try
+                  if not IsIdentityMatrix(TransformMat.Matrix) then
+                    ApplyMatrix(TransformMat.Matrix);
 
+                  if CollectGlyphs then
+                    AccumulateTextCellBounds(FloatRect(
+                      DrawPoint.X, DrawPoint.Y + CellTop,
+                      DrawPoint.X + Cluster.AdvanceX, DrawPoint.Y + CellBottom));
+
+                  if (not Cluster.IsWhitespace) and ANode.Visible then
+                  begin
                     Canvas.Clear;
                     Canvas.BeginUpdate;
                     try
@@ -7139,9 +7287,9 @@ var
                       Canvas.Clear;
                       Canvas.EndUpdate;
                     end;
-                  finally
-                    FTransformation.Pop;
                   end;
+                finally
+                  FTransformation.Pop;
                 end;
               end;
 
@@ -7204,9 +7352,8 @@ var
   BitmapWithFont: TCustomBitmap32;
   Cursor: TFloatPoint;
   LastGlyph: TLastGlyphState;
-  NeedsOffscreen: Boolean;
   EffectiveBlendMode: TSvgBlendMode;
-  TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
+  TargetWorldBounds, UnclippedWorldBounds, FallbackBounds: TFloatRect;
   NodeRoi: TRect;
   OffscreenBmp: TCustomBitmap32;
   GlyphIdx: Integer;
@@ -7226,10 +7373,11 @@ begin
 
   NeedsOffscreen := NeedsOffscreenSurface(ATextNode, EffectiveBlendMode);
 
-  CollectForOffscreen := NeedsOffscreen;
+  CollectGlyphs := NeedsOffscreen or ((not IsRenderingClipPath) and SubtreeUsesPaintServer(ATextNode));
   CollectedGlyphs := nil;
   CollectedCount := 0;
-  HasBounds := False;
+  HasObjectBounds := False;
+  HasVisualBounds := False;
   MaxNonScalingStroke := 0.0;
 
   // We can't be sure that the FTarget bitmap has a backend that supports
@@ -7263,7 +7411,7 @@ begin
 
       Canvas.BeginLockUpdate;
 
-      if CollectForOffscreen then
+      if CollectGlyphs then
       begin
         FTransformation.Push;
         try
@@ -7284,7 +7432,40 @@ begin
     TempBitmap.Free;
   end;
 
-  if (not NeedsOffscreen) or (CollectedCount = 0) or (not HasBounds) then
+  if (not CollectGlyphs) or (CollectedCount = 0) then
+    Exit;
+
+  // Fall back to outline bounds if no character-cell bounds were recorded (e.g.
+  // decoration-only edge cases) so paint servers still receive valid bounds.
+  if (not HasObjectBounds) then
+  begin
+    if HasVisualBounds then
+    begin
+      ObjectBounds := VisualBounds;
+      HasObjectBounds := True;
+    end else
+    for GlyphIdx := 0 to CollectedCount - 1 do
+    begin
+      FallbackBounds := PolyPolygonBounds(CollectedGlyphs[GlyphIdx].Points);
+      if (not HasObjectBounds) then
+      begin
+        ObjectBounds := FallbackBounds;
+        HasObjectBounds := True;
+      end else
+        UnionBounds(ObjectBounds, FallbackBounds);
+    end;
+  end;
+
+  // When offscreen compositing is not required, replay directly onto ATarget with
+  // the enclosing <text> ObjectBounds without allocating an offscreen surface.
+  if (not NeedsOffscreen) then
+  begin
+    for GlyphIdx := 0 to CollectedCount - 1 do
+      RenderTextPathData(ATarget, CollectedGlyphs[GlyphIdx].Points, CollectedGlyphs[GlyphIdx].Node, @ObjectBounds);
+    Exit;
+  end;
+
+  if (not HasVisualBounds) then
     Exit;
 
   // Compute exact world-space ROI from the collected glyph outlines so offscreen
@@ -7309,7 +7490,7 @@ begin
       FTransformation.Translate(-NodeRoi.Left, -NodeRoi.Top);
 
       for GlyphIdx := 0 to CollectedCount - 1 do
-        RenderTextPathData(OffscreenBmp, CollectedGlyphs[GlyphIdx].Points, CollectedGlyphs[GlyphIdx].Node);
+        RenderTextPathData(OffscreenBmp, CollectedGlyphs[GlyphIdx].Points, CollectedGlyphs[GlyphIdx].Node, @ObjectBounds);
     finally
       Dec(FOffscreenOffset.X, NodeRoi.Left);
       Dec(FOffscreenOffset.Y, NodeRoi.Top);
