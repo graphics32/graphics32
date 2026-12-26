@@ -6192,6 +6192,241 @@ var
     end;
   end;
 
+  // Returns True if ANode's subtree contains an embedded text-chunk break
+  // (a descendant other than AChunkStart with explicit x/y, or a <textPath>).
+  // Used by MeasureTextChunk to decide whether a node with textLength can
+  // contribute its exact TextLength directly to the chunk width, or whether
+  // we must descend into it to stop at the inner chunk boundary.
+  function SubtreeHasChunkBreak(ANode, AChunkStart: TSvgTextPositioningNode): Boolean;
+  var
+    Child: TSvgNode;
+  begin
+    Result := False;
+    if (ANode = nil) or ANode.IsDisplayNone then
+      Exit;
+
+    if (ANode <> AChunkStart) and (ANode.HasX or ANode.HasY) then
+      Exit(True);
+
+    for Child in ANode.Children do
+    begin
+      if (Child is TSvgTextPathNode) then
+        Exit(True);
+
+      if (Child is TSvgTextPositioningNode) and SubtreeHasChunkBreak(TSvgTextPositioningNode(Child), AChunkStart) then
+        Exit(True);
+    end;
+  end;
+
+  // Measures the total horizontal advance of the SVG text chunk established by
+  // ChunkStartNode. A text chunk starts at the root <text> or any descendant
+  // positioning node with explicit x or y, and ends at the next node with
+  // explicit x or y, a <textPath>, or the end of the <text> element.
+  //
+  // Why walk from ATextNode instead of ChunkStartNode?
+  //   1. A chunk started by a nested <tspan x="..."> continues into following
+  //      sibling nodes (e.g. <text><tspan x="240">Bot</tspan>tom</text>, where
+  //      "tom" is a sibling anonymous span, not a child of the <tspan>).
+  //   2. Walking from ATextNode propagates any ancestor textLength spacing/scale
+  //      parameters down into the chunk being measured.
+  //
+  // Started/Stopped partition the DFS into two phases:
+  //   - Seek: ignore text and <textPath> subtrees until ChunkStartNode is hit.
+  //   - Measure: accumulate cluster advances until the next chunk break or EOF.
+  procedure MeasureTextChunk(Canvas: TCustomCanvas32; ChunkStartNode: TSvgTextPositioningNode; out TotalWidth: Single);
+  var
+    Started, Stopped, HasSeenCluster: Boolean;
+    MeasureLastGlyph: TLastGlyphState;
+
+    procedure WalkChunk(CurrentNode: TSvgTextPositioningNode; ExtraSpacing, ScaleFactor: Single; LengthAdjust: TSvgLengthAdjust);
+    var
+      Child: TSvgNode;
+      Text, FirstClusterText: string;
+      NaturalClusterWidth, ClusterWidth, LetterSpacing, DxVal, BoundaryKerning: Single;
+      NaturalWidth: Single;
+      CharCount: Integer;
+      SubMeasureLastGlyph: TLastGlyphState;
+      NodeExtraSpacing, NodeScaleFactor: Single;
+      NodeLengthAdjust: TSvgLengthAdjust;
+      FontSizePx: Integer;
+      FontInfo: TFontInfo;
+      ShapedRun: TShapedGlyphRun32;
+      UseFontKerning: Boolean;
+      ExplicitKerningPx: Single;
+      c, CharIdx: Integer;
+      HasNodeTransform: Boolean;
+      LastCluster: TTextClusterInfo32;
+    begin
+      if Stopped or (CurrentNode = nil) or CurrentNode.IsDisplayNone then
+        Exit;
+
+      // Seek phase: wait until document-order DFS reaches ChunkStartNode.
+      // Measure phase: stop immediately at the start of the next text chunk.
+      if (not Started) then
+      begin
+        if (CurrentNode = ChunkStartNode) then
+          Started := True;
+      end else
+      begin
+        if CurrentNode.HasX or CurrentNode.HasY then
+        begin
+          Stopped := True;
+          Exit;
+        end;
+      end;
+
+      // Handle textLength / lengthAdjust:
+      // - If we are inside the target chunk and the node has no internal chunk
+      //   break, its exact target TextLength is its total contribution (avoids
+      //   accumulating trailing ExtraSpacing drift across child clusters).
+      // - Otherwise (before Started, or when an inner chunk break splits the
+      //   subtree), compute the per-cluster adjustment factors to pass down.
+      if CurrentNode.HasTextLength then
+      begin
+        if Started and (not SubtreeHasChunkBreak(CurrentNode, ChunkStartNode)) then
+        begin
+          TotalWidth := TotalWidth + CurrentNode.GetSizePx(CurrentNode.TextLength, FViewportRect.Width);
+          MeasureLastGlyph.Valid := False;
+          HasSeenCluster := True;
+          Exit;
+        end;
+
+        NaturalWidth := 0.0;
+        CharCount := 0;
+        SubMeasureLastGlyph := Default(TLastGlyphState);
+        MeasureTextSubtree(Canvas, CurrentNode, CurrentNode, FViewportRect.Width, NaturalWidth, CharCount, SubMeasureLastGlyph);
+        ComputeTextLengthAdjust(CurrentNode, FViewportRect.Width, NaturalWidth, CharCount, NodeExtraSpacing, NodeScaleFactor, NodeLengthAdjust);
+      end else
+      begin
+        NodeExtraSpacing := ExtraSpacing;
+        NodeScaleFactor := ScaleFactor;
+        NodeLengthAdjust := LengthAdjust;
+      end;
+
+      HasNodeTransform := False;
+      if Started then
+      begin
+        // A transformed <tspan> breaks cross-span boundary kerning on both
+        // entry (here) and exit (after children below), matching rendering.
+        HasNodeTransform := (CurrentNode <> ATextNode) and (not IsIdentityMatrix(CurrentNode.Transform));
+        if HasNodeTransform then
+          MeasureLastGlyph.Valid := False;
+
+        Text := string(CurrentNode.TextContent);
+        // Only count relative dx shifts after at least one cluster has been seen;
+        // a leading dx before the first cluster shifts the chunk origin itself
+        // rather than widening the chunk's total advance.
+        if (Text = '') and CurrentNode.HasDx and HasSeenCluster then
+        begin
+          DxVal := CurrentNode.GetSizePx(CurrentNode.Dx, FViewportRect.Width);
+          if (NodeLengthAdjust = laSpacingAndGlyphs) then
+            DxVal := DxVal * NodeScaleFactor;
+          TotalWidth := TotalWidth + DxVal;
+        end;
+
+        if (Text <> '') then
+        begin
+          FontSizePx := Round(CurrentNode.GetFontSizePx);
+          if (FontSizePx <= 0) then
+            FontSizePx := 12;
+
+          FontInfo := Default(TFontInfo);
+          ResolveFont(CurrentNode, FontSizePx, FontInfo);
+
+          Canvas.Font.Name := string(FontInfo.FontFamily);
+          Canvas.Font.Height := -Max(1, FontInfo.Size);
+          Canvas.Font.Style := FontInfo.Style;
+
+          LetterSpacing := CurrentNode.GetLetterSpacingPx(FViewportRect.Width);
+
+          if ShapeNodeText(Canvas, CurrentNode, Text, FViewportRect.Width, LetterSpacing, NodeExtraSpacing, CurrentNode.Rotate,
+               ShapedRun, UseFontKerning, ExplicitKerningPx) and
+             (Length(ShapedRun.Clusters) > 0) then
+          begin
+            // Mirror ProcessTextPositioningNode's exact advance math so the
+            // measured chunk width matches the final rendered pen advance.
+            if (not CurrentNode.HasDx) and (not CurrentNode.HasDy) then
+            begin
+              FirstClusterText := Copy(Text, ShapedRun.Clusters[0].TextIndex + 1, ShapedRun.Clusters[0].TextLength);
+              BoundaryKerning := GetBoundaryKerning(Canvas, MeasureLastGlyph, FontInfo, FirstClusterText, UseFontKerning);
+              if (NodeLengthAdjust = laSpacingAndGlyphs) then
+                BoundaryKerning := BoundaryKerning * NodeScaleFactor;
+              TotalWidth := TotalWidth + BoundaryKerning;
+            end;
+
+            for c := 0 to High(ShapedRun.Clusters) do
+            begin
+              CharIdx := ShapedRun.Clusters[c].TextIndex;
+              // Same leading-dx rule as above: skip dx before the first cluster.
+              if CurrentNode.HasDx and (CharIdx <= High(CurrentNode.DxArray)) and HasSeenCluster then
+              begin
+                DxVal := CurrentNode.GetSizePx(CurrentNode.DxArray[CharIdx], FViewportRect.Width);
+                if (NodeLengthAdjust = laSpacingAndGlyphs) then
+                  DxVal := DxVal * NodeScaleFactor;
+                TotalWidth := TotalWidth + DxVal;
+              end;
+
+              NaturalClusterWidth := ShapedRun.Clusters[c].AdvanceX + LetterSpacing;
+
+              if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
+                NaturalClusterWidth := NaturalClusterWidth + ExplicitKerningPx;
+
+              if (NodeLengthAdjust = laSpacingAndGlyphs) then
+                ClusterWidth := NaturalClusterWidth * NodeScaleFactor
+              else
+                ClusterWidth := NaturalClusterWidth;
+
+              TotalWidth := TotalWidth + ClusterWidth + NodeExtraSpacing;
+              HasSeenCluster := True;
+            end;
+
+            // Track the trailing cluster for cross-tspan boundary kerning
+            // against the next span inside this same chunk.
+            LastCluster := ShapedRun.Clusters[High(ShapedRun.Clusters)];
+            MeasureLastGlyph.Valid := True;
+            MeasureLastGlyph.LastText := Copy(Text, LastCluster.TextIndex + 1, LastCluster.TextLength);
+            MeasureLastGlyph.FontFamily := FontInfo.FontFamily;
+            MeasureLastGlyph.FontSize := FontInfo.Size;
+            MeasureLastGlyph.FontStyle := FontInfo.Style;
+            MeasureLastGlyph.UseFontKerning := UseFontKerning;
+            MeasureLastGlyph.ExplicitKerningPx := ExplicitKerningPx;
+          end;
+        end;
+      end;
+
+      for Child in CurrentNode.Children do
+      begin
+        if (Child is TSvgTextPathNode) then
+        begin
+          // Skip <textPath> subtrees encountered before ChunkStartNode;
+          // once inside the target chunk, a <textPath> terminates the chunk.
+          if Started then
+          begin
+            Stopped := True;
+            Exit;
+          end;
+        end else
+        if (Child is TSvgTextPositioningNode) then
+        begin
+          WalkChunk(TSvgTextPositioningNode(Child), NodeExtraSpacing, NodeScaleFactor, NodeLengthAdjust);
+          if Stopped then
+            Exit;
+        end;
+      end;
+
+      if Started and HasNodeTransform then
+        MeasureLastGlyph.Valid := False;
+    end;
+
+  begin
+    TotalWidth := 0.0;
+    Started := False;
+    Stopped := False;
+    HasSeenCluster := False;
+    MeasureLastGlyph := Default(TLastGlyphState);
+    WalkChunk(ATextNode, 0.0, 1.0, laSpacing);
+  end;
+
   procedure RenderTextPathSubtree(
     Canvas: TCustomCanvas32;
     ParentNode, CurrentNode: TSvgTextPositioningNode;
@@ -6555,7 +6790,7 @@ var
     TextLayout: TTextLayout;
     DrawPoint: TFloatPoint;
     TransformMat: TFloatMatrixHelper;
-    HasNodeTransform, HasGlyphTransform, BatchOpen: Boolean;
+    HasNodeTransform, HasGlyphTransform, BatchOpen, StartsChunk: Boolean;
     c, g, CharIdx, CharCount: Integer;
     CharacterRotationAngle: Single;
     FontFaceMetrics: TFontFaceMetrics32;
@@ -6564,7 +6799,7 @@ var
     Glyph: TShapedGlyph32;
     UseFontKerning: Boolean;
     ExplicitKerningPx, BoundaryKerning: Single;
-    NaturalWidth, TargetLength, EffectiveTextWidth: Single;
+    NaturalWidth, ChunkWidth: Single;
     ActiveExtraSpacing, ActiveScaleFactor: Single;
     ActiveLengthAdjust: TSvgLengthAdjust;
     MeasureLastGlyph: TLastGlyphState;
@@ -6638,14 +6873,26 @@ var
         MeasureLastGlyph := Default(TLastGlyphState);
         MeasureTextSubtree(Canvas, ANode, ANode, FViewportRect.Width, NaturalWidth, CharCount, MeasureLastGlyph);
         ComputeTextLengthAdjust(ANode, FViewportRect.Width, NaturalWidth, CharCount, ActiveExtraSpacing, ActiveScaleFactor, ActiveLengthAdjust);
-        TargetLength := ANode.GetSizePx(ANode.TextLength, FViewportRect.Width);
-        EffectiveTextWidth := TargetLength;
       end else
       begin
         ActiveExtraSpacing := InheritedExtraSpacing;
         ActiveScaleFactor := InheritedScaleFactor;
         ActiveLengthAdjust := InheritedLengthAdjust;
-        EffectiveTextWidth := 0.0;
+      end;
+
+      // Per SVG 1.1 §10.9.1 / SVG 2 §11.6.1, text-anchor applies once per text chunk
+      // (established by the root <text> or a positioning element with explicit x or y)
+      // using the total advance of the entire chunk. Any text-anchor inherited by or
+      // explicitly set on an inline <tspan> without x/y is intentionally ignored so
+      // subsequent spans continue sequentially instead of re-anchoring and overlapping.
+      StartsChunk := (ANode = ATextNode) or ANode.HasX or ANode.HasY;
+      if StartsChunk and (ANode.TextAnchor <> taStart) then
+      begin
+        MeasureTextChunk(Canvas, ANode, ChunkWidth);
+        case ANode.TextAnchor of
+          taMiddle: Cursor.X := Cursor.X - ChunkWidth * 0.5;
+          taEnd:    Cursor.X := Cursor.X - ChunkWidth;
+        end;
       end;
 
       if (Text <> '') then
@@ -6677,34 +6924,11 @@ var
             Cursor.X := Cursor.X + BoundaryKerning;
           end;
 
-          if (not ANode.HasTextLength) then
-          begin
-            NaturalWidth := 0.0;
-            for c := 0 to High(ShapedRun.Clusters) do
-            begin
-              NaturalClusterWidth := ShapedRun.Clusters[c].AdvanceX + LetterSpacing;
-
-              if (not UseFontKerning) and (ExplicitKerningPx <> 0.0) and (c < High(ShapedRun.Clusters)) then
-                NaturalClusterWidth := NaturalClusterWidth + ExplicitKerningPx;
-
-              if ActiveLengthAdjust = laSpacingAndGlyphs then
-                ClusterWidth := NaturalClusterWidth * ActiveScaleFactor
-              else
-                ClusterWidth := NaturalClusterWidth;
-
-              NaturalWidth := NaturalWidth + ClusterWidth + ActiveExtraSpacing;
-            end;
-            EffectiveTextWidth := NaturalWidth;
-          end;
-
-          // DrawPoint.Y is the baseline Y (matching Canvas.RenderShapedGlyph)
+          // DrawPoint starts directly at Cursor because text-anchor was already
+          // applied once at the chunk start above. DrawPoint.Y is the baseline Y
+          // (matching Canvas.RenderShapedGlyph).
+          DrawPoint.X := Cursor.X;
           DrawPoint.Y := Cursor.Y;
-          case ANode.TextAnchor of
-            taMiddle: DrawPoint.X := Cursor.X - EffectiveTextWidth * 0.5;
-            taEnd:    DrawPoint.X := Cursor.X - EffectiveTextWidth;
-          else
-            DrawPoint.X := Cursor.X;
-          end;
 
           // Resolve text-decoration stylers and build decoration runs (SVG 1.1 §10.10)
           DecoRuns := nil;

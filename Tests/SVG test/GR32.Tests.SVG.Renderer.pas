@@ -163,6 +163,7 @@ type
     procedure TestMarkerDefaultClipAndOverflow;
     procedure TestTextDecorationRendering;
     procedure TestShapedGlyphTextRendering;
+    procedure TestTextAnchorMultiTspanChunk;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
   end;
@@ -7453,6 +7454,159 @@ begin
     end;
   finally
     docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestTextAnchorMultiTspanChunk;
+
+  procedure RenderToBitmap(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+  procedure ScanColors(ABmp: TBitmap32; YStart, YEnd: Integer;
+    out BlackCount, BlackMinX, BlackMaxX: Integer;
+    out RedCount, RedMinX, RedMaxX: Integer);
+  var
+    x, y: Integer;
+    C: TColor32;
+    R, G, B: Byte;
+  begin
+    BlackCount := 0;
+    BlackMinX := MaxInt;
+    BlackMaxX := -1;
+    RedCount := 0;
+    RedMinX := MaxInt;
+    RedMaxX := -1;
+
+    for y := YStart to YEnd do
+      for x := 0 to ABmp.Width - 1 do
+      begin
+        C := ABmp.Pixel[x, y];
+        if C = clWhite32 then
+          Continue;
+        R := RedComponent(C);
+        G := GreenComponent(C);
+        B := BlueComponent(C);
+        if (R > 180) and (G < 80) and (B < 80) then
+        begin
+          Inc(RedCount);
+          if x < RedMinX then RedMinX := x;
+          if x > RedMaxX then RedMaxX := x;
+        end else
+        if (R < 64) and (G < 64) and (B < 64) then
+        begin
+          Inc(BlackCount);
+          if x < BlackMinX then BlackMinX := x;
+          if x > BlackMaxX then BlackMaxX := x;
+        end;
+      end;
+  end;
+
+var
+  bmp: TBitmap32;
+  BlackCount, BlackMinX, BlackMaxX: Integer;
+  RedCount, RedMinX, RedMaxX: Integer;
+  BlackLeftOfRed, BlackRightOfRed: Boolean;
+  x, y, OverallMaxX: Integer;
+  C: TColor32;
+  R, G, B: Byte;
+begin
+  bmp := TBitmap32.Create;
+  try
+    // 1. text-anchor="end" with <tspan> children: spans must lay out sequentially
+    //    without overlapping, and the combined chunk must end at x = 240.
+    RenderToBitmap(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160" viewBox="0 0 300 160">' +
+      '  <text x="240" y="100" font-family="Arial" font-size="24" text-anchor="end" fill="#000000">' +
+      '    Hello <tspan fill="#ff0000">world</tspan>!' +
+      '  </text>' +
+      '</svg>', bmp, 300, 160);
+    ScanColors(bmp, 0, bmp.Height - 1, BlackCount, BlackMinX, BlackMaxX, RedCount, RedMinX, RedMaxX);
+    CheckTrue(RedCount > 20, Format('Case 1: red tspan ink expected (found %d)', [RedCount]));
+    CheckTrue(BlackCount > 20, Format('Case 1: black text ink expected (found %d)', [BlackCount]));
+
+    BlackLeftOfRed := False;
+    BlackRightOfRed := False;
+    for y := 0 to bmp.Height - 1 do
+      for x := 0 to bmp.Width - 1 do
+      begin
+        C := bmp.Pixel[x, y];
+        R := RedComponent(C);
+        G := GreenComponent(C);
+        B := BlueComponent(C);
+        if (R < 64) and (G < 64) and (B < 64) then
+        begin
+          if x < RedMinX then BlackLeftOfRed := True;
+          if x > RedMaxX then BlackRightOfRed := True;
+        end;
+      end;
+    CheckTrue(BlackLeftOfRed, 'Case 1: black ink ("Hello ") should appear strictly left of red "world"');
+    CheckTrue(BlackRightOfRed, 'Case 1: black ink ("!") should appear strictly right of red "world"');
+    OverallMaxX := Max(BlackMaxX, RedMaxX);
+    CheckTrue(Abs(OverallMaxX - 240) <= 6,
+      Format('Case 1: combined chunk right edge should be near x=240 (got %d)', [OverallMaxX]));
+
+    // 2. text-anchor="middle" split across <tspan>s (mirrors resvg inheritance-3.svg):
+    //    black split text must completely cover red single-string reference centered at x = 150.
+    RenderToBitmap(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160" viewBox="0 0 300 160">' +
+      '  <text x="150" y="100" font-family="Arial" font-size="48" text-anchor="middle" fill="#ff0000">Text</text>' +
+      '  <text x="150" y="100" font-family="Arial" font-size="48" text-anchor="middle" fill="#000000">' +
+      '    T<tspan>e</tspan><tspan>x</tspan><tspan>t</tspan>' +
+      '  </text>' +
+      '</svg>', bmp, 300, 160);
+    ScanColors(bmp, 0, bmp.Height - 1, BlackCount, BlackMinX, BlackMaxX, RedCount, RedMinX, RedMaxX);
+    CheckTrue(BlackCount > 200, Format('Case 2: black text ink expected (found %d)', [BlackCount]));
+    CheckEquals(0, RedCount, Format('Case 2: split tspan text should fully cover red reference (leftover red=%d)', [RedCount]));
+    CheckTrue(Abs(((BlackMinX + BlackMaxX) div 2) - 150) <= 6,
+      Format('Case 2: black chunk should be centered near x=150 (min=%d, max=%d)', [BlackMinX, BlackMaxX]));
+
+    // 3. text-anchor on a non-chunk <tspan> must be ignored (mirrors resvg on-the-first-tspan.svg)
+    RenderToBitmap(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160" viewBox="0 0 300 160">' +
+      '  <text x="120" y="100" font-family="Arial" font-size="24" fill="#000000">' +
+      '    <tspan text-anchor="end">Some</tspan> text' +
+      '  </text>' +
+      '</svg>', bmp, 300, 160);
+    ScanColors(bmp, 0, bmp.Height - 1, BlackCount, BlackMinX, BlackMaxX, RedCount, RedMinX, RedMaxX);
+    CheckTrue(BlackCount > 50, Format('Case 3: black text ink expected (found %d)', [BlackCount]));
+    CheckTrue(BlackMinX >= 115,
+      Format('Case 3: non-chunk tspan text-anchor="end" must be ignored; text should start >= 115 (got minX=%d)', [BlackMinX]));
+
+    // 4. Multi-chunk with sibling continuation after a chunk-starting <tspan>
+    RenderToBitmap(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160" viewBox="0 0 300 160">' +
+      '  <text x="240" y="50" font-family="Arial" font-size="24" text-anchor="end" fill="#000000">' +
+      '    Top<tspan x="240" y="110" text-anchor="end" fill="#ff0000">Bot</tspan>tom' +
+      '  </text>' +
+      '</svg>', bmp, 300, 160);
+    ScanColors(bmp, 80, bmp.Height - 1, BlackCount, BlackMinX, BlackMaxX, RedCount, RedMinX, RedMaxX);
+    CheckTrue(RedCount > 20, Format('Case 4: red "Bot" ink expected on lower line (found %d)', [RedCount]));
+    CheckTrue(BlackCount > 20, Format('Case 4: black "tom" ink expected on lower line (found %d)', [BlackCount]));
+    CheckTrue(RedMaxX < BlackMinX,
+      Format('Case 4: red "Bot" (maxX=%d) should sit strictly left of black "tom" (minX=%d)', [RedMaxX, BlackMinX]));
+    CheckTrue(Abs(BlackMaxX - 240) <= 6,
+      Format('Case 4: lower chunk right edge ("tom") should be near x=240 (got %d)', [BlackMaxX]));
+  finally
+    bmp.Free;
   end;
 end;
 
