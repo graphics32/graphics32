@@ -1,0 +1,57 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    labels:
+      - "documentation"
+    commit-message:
+      prefix: "[docs, deps]"
+    groups:
+      vitepress-docs-minor-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      vitepress-docs-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    ignore:
+      # Stay on VitePress 1.x until migrating to 2.x
+      - dependency-name: "vitepress"
+        update-types: ["version-update:semver-major"]
+      # 2.21.0+ dropped VitePress 1.x peer dependency support
+      - dependency-name: "@nolebase/vitepress-plugin-enhanced-readabilities"
+        versions: [">= 2.21.0"]
+      - dependency-name: "@nolebase/ui"
+        versions: [">= 2.21.0"]
+      # vitepress-plugin-mermaid 2.x supports mermaid 10 || 11
+      - dependency-name: "mermaid"
+        update-types: ["version-update:semver-major"]
+      # VitePress 1.x expects markdown-it-mathjax3 ^4
+      - dependency-name: "markdown-it-mathjax3"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    labels:
+      - "documentation"
+    commit-message:
+      prefix: "[ci]"
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns:
+          - "*"

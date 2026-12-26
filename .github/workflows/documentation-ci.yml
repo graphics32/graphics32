@@ -1,0 +1,35 @@
+name: Verify Documentation Build
+
+on:
+  pull_request:
+    branches:
+      - documentation
+      - master
+      - main
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'docs/**'
+      - '.github/workflows/documentation*.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build VitePress Site
+        run: npm run docs:build
