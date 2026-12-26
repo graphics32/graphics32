@@ -132,6 +132,7 @@ type
     procedure TestFeDiffuseLightingAndSpecularLighting;
     procedure TestW3CFiltersLight03;
     procedure TestStrokeLinejoinArcsNearStraightCubicBeziers;
+    procedure TestStrokeLinejoinArcsCollinearAndReversalAtMultipleSizes;
     procedure TestVisibilityHiddenOnGroupWithVisibleChild;
     procedure TestVisibilityInheritanceThroughUse;
     procedure TestMixedXmlSpaceRendering;
@@ -4921,6 +4922,83 @@ begin
         // Verify the flag fill and stroke rendered properly
         CheckColor(clYellow32, bmp.Pixel[150, 140], 4, 'Flag interior should be yellow');
         CheckColor(clBlack32, bmp.Pixel[93, 281], 4, 'Flagpole bottom-left corner stroke should be black');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestStrokeLinejoinArcsCollinearAndReversalAtMultipleSizes;
+const
+  cSizes: array[0..5] of Integer = (104, 112, 121, 360, 500, 640);
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  i, s, x, y, strayBottom, blackCount: Integer;
+begin
+  // Regression test for arcs-collinear-and-reversal.svg: at sizes where
+  // transformed semicircle endpoints/radii round slightly below uLength = 1.0
+  // in Single precision, the 180-degree reversal must still be classified as
+  // collinear (bevel fallback) instead of producing a stray downward crescent.
+  xml :=
+    '<svg width="360" height="360" viewBox="0 0 6 6" xmlns="http://www.w3.org/2000/svg">' +
+    '  <path' +
+    '    d="M0.8,2.0 a1.1,1.1 0 0 1 2.2,0 a1.1,1.1 0 0 0 2.2,0"' +
+    '    style="fill:none;stroke:black;stroke-width:0.45;stroke-linejoin:arcs" />' +
+    '  <path' +
+    '    d="M0.8,2.0 a1.1,1.1 0 0 1 2.2,0 a1.1,1.1 0 0 0 2.2,0"' +
+    '    style="fill:none;stroke:pink;stroke-width:0.025" />' +
+    '  <circle cx="3.0" cy="2.0" r="0.05" fill="pink" />' +
+    '  <path' +
+    '    d="M1.2,4.8 a1.6,1.6 0 0 1 3.2,0 a1.1,1.1 0 0 0 -2.2,0"' +
+    '    style="fill:none;stroke:black;stroke-width:0.45;stroke-linejoin:arcs" />' +
+    '  <path' +
+    '    d="M1.2,4.8 a1.6,1.6 0 0 1 3.2,0 a1.1,1.1 0 0 0 -2.2,0"' +
+    '    style="fill:none;stroke:pink;stroke-width:0.025" />' +
+    '  <circle cx="4.4" cy="4.8" r="0.05" fill="pink" />' +
+    '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      renderer := TSvgRenderer.Create;
+      try
+        for i := Low(cSizes) to High(cSizes) do
+        begin
+          s := cSizes[i];
+          bmp.SetSize(s, s);
+          bmp.Clear(clWhite32);
+          renderer.RenderDocument(bmp, docNode, FloatRect(0, 0, s, s));
+
+          strayBottom := 0;
+          for y := Round(0.85 * s) to s - 1 do
+            for x := 0 to s - 1 do
+              if bmp.Pixel[x, y] <> clWhite32 then
+                Inc(strayBottom);
+
+          CheckEquals(0, strayBottom,
+            Format('No stray pixels should appear below the reversal vertex at size %dx%d', [s, s]));
+
+          blackCount := 0;
+          for y := 0 to Round(0.85 * s) - 1 do
+            for x := 0 to s - 1 do
+              if bmp.Pixel[x, y] = clBlack32 then
+                Inc(blackCount);
+
+          Check(blackCount > 0,
+            Format('Expected black arc strokes to be rendered at size %dx%d', [s, s]));
+        end;
       finally
         renderer.Free;
       end;

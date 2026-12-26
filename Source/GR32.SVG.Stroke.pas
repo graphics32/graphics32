@@ -361,38 +361,38 @@ end;
 function EvaluateEllipticalArcEndpoints(const P0, P1: TFloatPoint;
   ARadiusX, ARadiusY, ARotation: TFloat; APart: TArcPart; ASweep: TArcDirection): TSvgSegmentEndpoints;
 var
-  dx, dy: TFloat;
-  rx, ry: TFloat;
-  SinPhi, CosPhi: TFloat;
-  dpx, dpy: TFloat;
-  ux, uy, uLength: TFloat;
-  s, Factor: TFloat;
-  wx, wy: TFloat;
-  e1x, e1y, e2x, e2y: TFloat;
-  StartAngle, DeltaAngle, EndAngle: TFloat;
+  dx, dy: Double;
+  rx, ry: Double;
+  SinPhi, CosPhi: Double;
+  dpx, dpy: Double;
+  ux, uy, uLength: Double;
+  s, Factor: Double;
+  wx, wy: Double;
+  e1x, e1y, e2x, e2y: Double;
+  StartAngle, DeltaAngle, EndAngle: Double;
   LargeArcFlag, SweepFlag: Boolean;
-  U, V: TFloatPoint;
-  SinT, CosT: TFloat;
+  U, V: TSvgDoublePoint;
+  SinT, CosT: Double;
   D1, D2: TFloatPoint;
-  DirSign: TFloat;
+  DirSign: Double;
 begin
   Result := Default(TSvgSegmentEndpoints);
 
   if (Abs(P0.X - P1.X) < cEpsilon) and (Abs(P0.Y - P1.Y) < cEpsilon) then
     Exit;
 
-  rx := Abs(ARadiusX);
-  ry := Abs(ARadiusY);
+  rx := Abs(ToDouble(ARadiusX));
+  ry := Abs(ToDouble(ARadiusY));
   if (rx < cEpsilon) or (ry < cEpsilon) then
     Exit(EvaluateLineEndpoints(P0, P1));
 
   LargeArcFlag := (APart = apMajor);
   SweepFlag := (ASweep = adPositive);
 
-  dx := (P0.X - P1.X) * 0.5;
-  dy := (P0.Y - P1.Y) * 0.5;
+  dx := (ToDouble(P0.X) - ToDouble(P1.X)) * 0.5;
+  dy := (ToDouble(P0.Y) - ToDouble(P1.Y)) * 0.5;
 
-  GR32_Math.SinCos(ARotation, SinPhi, CosPhi);
+  Math.SinCos(ToDouble(ARotation), SinPhi, CosPhi);
   dpx := CosPhi * dx + SinPhi * dy;
   dpy := -SinPhi * dx + CosPhi * dy;
 
@@ -405,19 +405,27 @@ begin
     ry := ry * uLength;
     ux := ux / uLength;
     uy := uy / uLength;
-    uLength := 1.0;
-  end;
-
-  if (LargeArcFlag <> SweepFlag) then
-    s := 1.0
-  else
-    s := -1.0;
-
-  if uLength > 0.0 then
-    // Don't use FastSqrt here; We need the full Single precision
-    Factor := s * Sqrt(Max(0.0, 1.0 - uLength * uLength)) / uLength
-  else
     Factor := 0.0;
+  end else
+  // Snap near-unit normalized half-chord lengths to an exact semicircle.
+  // Because Sqrt(1 - u^2) has an infinite derivative at u = 1, a 1-2 ULP
+  // Single-precision rounding error in the transformed inputs (~6e-8) would
+  // otherwise tilt the semicircle endpoint tangent by ~3.5e-4 rad and cause
+  // SolveArcsJoin to misclassify a 180-degree reversal as an intersecting turn.
+  if (uLength >= 1.0 - cEpsilon) then
+    Factor := 0.0
+  else
+  begin
+    if (LargeArcFlag <> SweepFlag) then
+      s := 1.0
+    else
+      s := -1.0;
+
+    if uLength > 0.0 then
+      Factor := s * Sqrt(Max(0.0, 1.0 - uLength * uLength)) / uLength
+    else
+      Factor := 0.0;
+  end;
   wx := Factor * uy;
   wy := -Factor * ux;
 
@@ -442,8 +450,10 @@ begin
   if (Abs(DeltaAngle) < cEpsilon) then
     Exit(EvaluateLineEndpoints(P0, P1));
 
-  U := FloatPoint(rx * CosPhi, rx * SinPhi);
-  V := FloatPoint(-ry * SinPhi, ry * CosPhi);
+  U.X := rx * CosPhi;
+  U.Y := rx * SinPhi;
+  V.X := -ry * SinPhi;
+  V.Y := ry * CosPhi;
 
   // Negate first derivative when sweeping negatively so tangent follows traversal;
   // second derivative sign is invariant under parameter reversal.
@@ -453,7 +463,7 @@ begin
     DirSign := -1.0;
 
   // Start endpoint (theta = StartAngle)
-  GR32_Math.SinCos(StartAngle, SinT, CosT);
+  Math.SinCos(StartAngle, SinT, CosT);
   D1.X := DirSign * (-U.X * SinT + V.X * CosT);
   D1.Y := DirSign * (-U.Y * SinT + V.Y * CosT);
   D2.X := -U.X * CosT - V.X * SinT;
@@ -463,7 +473,7 @@ begin
 
   // Finish endpoint (theta = StartAngle + DeltaAngle)
   EndAngle := StartAngle + DeltaAngle;
-  GR32_Math.SinCos(EndAngle, SinT, CosT);
+  Math.SinCos(EndAngle, SinT, CosT);
   D1.X := DirSign * (-U.X * SinT + V.X * CosT);
   D1.Y := DirSign * (-U.Y * SinT + V.Y * CosT);
   D2.X := -U.X * CosT - V.X * SinT;
@@ -1520,10 +1530,10 @@ begin
   HalfWidth := AStrokeWidth * 0.5;
   EffectiveMiterLimit := Max(1.0, AMiterLimit);
 
-  CrossVal := AInEndpoint.Tangent.X * AOutEndpoint.Tangent.Y -
-              AInEndpoint.Tangent.Y * AOutEndpoint.Tangent.X;
-  DotVal := AInEndpoint.Tangent.X * AOutEndpoint.Tangent.X +
-            AInEndpoint.Tangent.Y * AOutEndpoint.Tangent.Y;
+  CrossVal := ToDouble(AInEndpoint.Tangent.X) * ToDouble(AOutEndpoint.Tangent.Y) -
+              ToDouble(AInEndpoint.Tangent.Y) * ToDouble(AOutEndpoint.Tangent.X);
+  DotVal := ToDouble(AInEndpoint.Tangent.X) * ToDouble(AOutEndpoint.Tangent.X) +
+            ToDouble(AInEndpoint.Tangent.Y) * ToDouble(AOutEndpoint.Tangent.Y);
 
   if (Abs(CrossVal) <= cEpsilon) then
   begin
