@@ -2044,6 +2044,8 @@ var
   PaintOrder: TSvgPaintOrderElement;
   UseContextFillBounds, UseContextStrokeBounds: boolean;
   BoundingBox: TFloatRect;
+  StrokeObjectBounds: TFloatRect;
+  StrokeBoundsPtr: PFloatRect;
   CachedObjectBoundingBox: TFloatRect;
   HasObjectBoundingBox: boolean;
 
@@ -2320,7 +2322,17 @@ begin
                     StrokePaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity * NodeOpacityFactor, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
+                // Per W3C SVG 1.1 §7.11 & §13.2, objectBoundingBox paint servers applied
+                // to a stroke must use the unstroked shape's geometry bounding box
+                // (TransformedPoints), not the stroke-expanded polygon bounds (StrokePoints).
+                if (StrokePaintServer <> nil) and (not UseContextStrokeBounds) then
+                begin
+                  StrokeObjectBounds := GetPathBounds(TransformedPoints);
+                  StrokeBoundsPtr := @StrokeObjectBounds;
+                end else
+                  StrokeBoundsPtr := nil;
+
+                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity * NodeOpacityFactor, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds, StrokeBoundsPtr);
               end;
 
             poMarkers:

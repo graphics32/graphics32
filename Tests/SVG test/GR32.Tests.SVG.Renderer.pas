@@ -165,6 +165,7 @@ type
     procedure TestShapedGlyphTextRendering;
     procedure TestTextAnchorMultiTspanChunk;
     procedure TestTspanObjectBoundingBoxGradient;
+    procedure TestStrokePaintServerUsesUnstrokedObjectBounds;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
   end;
@@ -7862,6 +7863,95 @@ begin
     bmpA.Free;
     bmpFull.Free;
     bmpTspan.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestStrokePaintServerUsesUnstrokedObjectBounds;
+
+  procedure RenderToBitmap(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+var
+  bmp: TBitmap32;
+  x: Integer;
+  C: TColor32;
+begin
+  bmp := TBitmap32.Create;
+  try
+    // 1. Linear gradient on a stroked <rect> must map [0..1] to the unstroked rect
+    //    bounds (x=50..150), NOT the stroke-expanded bounds (x=30..170).
+    //    With default spreadMethod="pad", the outer half of the left stroke (x=35..45)
+    //    must clamp to pure red (stop 0) and the outer half of the right stroke
+    //    (x=155..165) must clamp to pure green (stop 1).
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <linearGradient id="lg1">' +
+      '    <stop offset="0" stop-color="red"/>' +
+      '    <stop offset="1" stop-color="green"/>' +
+      '  </linearGradient>' +
+      '  <rect x="50" y="50" width="100" height="100" fill="none" stroke="url(#lg1)" stroke-width="40"/>' +
+      '</svg>', bmp, 200, 200);
+
+    for x := 35 to 45 do
+    begin
+      C := bmp.Pixel[x, 100];
+      CheckTrue((RedComponent(C) >= 250) and (GreenComponent(C) <= 5) and (BlueComponent(C) <= 5),
+        Format('Case 1: left outer stroke pixel at (%d,100) should clamp to red (got R=%d G=%d B=%d)',
+          [x, RedComponent(C), GreenComponent(C), BlueComponent(C)]));
+    end;
+
+    for x := 155 to 165 do
+    begin
+      C := bmp.Pixel[x, 100];
+      CheckTrue((RedComponent(C) <= 5) and (GreenComponent(C) >= 123) and (GreenComponent(C) <= 133) and (BlueComponent(C) <= 5),
+        Format('Case 1: right outer stroke pixel at (%d,100) should clamp to green (got R=%d G=%d B=%d)',
+          [x, RedComponent(C), GreenComponent(C), BlueComponent(C)]));
+    end;
+
+    // 2. Radial gradient on a stroked <rect> (mirrors painting/stroke/radial-gradient.svg).
+    //    Unstroked bounds are (30,30)-(170,170), so center=(100,100) and r=1.0 -> radius=140.
+    //    At (22,22), distance = sqrt(78^2 + 78^2) ~= 110.3 -> t ~= 0.788 -> gray ~= 54
+    //    (old stroke-inflated bounds gave radius=160 -> gray ~= 79).
+    //    At (100,30), distance = 70 -> t = 0.5 -> gray ~= 128.
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <radialGradient id="rg1" r="1">' +
+      '    <stop offset="0" stop-color="white"/>' +
+      '    <stop offset="1" stop-color="black"/>' +
+      '  </radialGradient>' +
+      '  <rect x="30" y="30" width="140" height="140" fill="none" stroke="url(#rg1)" stroke-width="20"/>' +
+      '</svg>', bmp, 200, 200);
+
+    C := bmp.Pixel[22, 22];
+    CheckTrue((RedComponent(C) >= 44) and (RedComponent(C) <= 62),
+      Format('Case 2: outer stroke corner (22,22) should use unstroked radius=140 (~54 gray, got R=%d G=%d B=%d)',
+        [RedComponent(C), GreenComponent(C), BlueComponent(C)]));
+
+    C := bmp.Pixel[100, 30];
+    CheckTrue(Abs(Integer(RedComponent(C)) - 128) <= 8,
+      Format('Case 2: top-center stroke (100,30) should be ~128 gray (got R=%d G=%d B=%d)',
+        [RedComponent(C), GreenComponent(C), BlueComponent(C)]));
+  finally
+    bmp.Free;
   end;
 end;
 
