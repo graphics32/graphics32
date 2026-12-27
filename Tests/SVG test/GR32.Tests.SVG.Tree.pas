@@ -105,6 +105,7 @@ type
     procedure TestClipPathPolygonParsing;
     procedure TestClipPathPathParsing;
     procedure TestTextDecorationParsingAndResolution;
+    procedure TestTextChildTransformIgnored;
   end;
 
 implementation
@@ -3134,6 +3135,58 @@ begin
     finally
       ClonedNode.Free;
     end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestTextChildTransformIgnored;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  t1, tsAttr, tsStyle, tsCss, tp1, ta1: TSvgNode;
+begin
+  // Per SVG 1.1 §10.5/§10.13 and CSS Transforms 1 §2, transform has no effect on
+  // <tspan> or <textPath> (via XML attribute, inline style, or stylesheet rule),
+  // while root text elements (<text>, <textArea>) remain transformable.
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <style>tspan.cssSkew { transform: skewX(30); }</style>' +
+         '  <defs><path id="p1" d="M 0 50 L 100 50"/></defs>' +
+         '  <text id="t1" transform="translate(10, 20)">' +
+         '    <tspan id="tsAttr" transform="skewX(30)">A</tspan>' +
+         '    <tspan id="tsStyle" style="transform: skewX(30)">B</tspan>' +
+         '    <tspan id="tsCss" class="cssSkew">C</tspan>' +
+         '    <textPath id="tp1" href="#p1" transform="skewX(30)">D</textPath>' +
+         '  </text>' +
+         '  <textArea id="ta1" x="0" y="0" width="100" height="50" transform="translate(5, 6)">E</textArea>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'docNode should not be nil');
+  try
+    docNode.Resolve;
+
+    t1 := docNode.FindNodeById('t1');
+    tsAttr := docNode.FindNodeById('tsAttr');
+    tsStyle := docNode.FindNodeById('tsStyle');
+    tsCss := docNode.FindNodeById('tsCss');
+    tp1 := docNode.FindNodeById('tp1');
+    ta1 := docNode.FindNodeById('ta1');
+
+    CheckNotNull(t1, 't1 should exist');
+    CheckNotNull(tsAttr, 'tsAttr should exist');
+    CheckNotNull(tsStyle, 'tsStyle should exist');
+    CheckNotNull(tsCss, 'tsCss should exist');
+    CheckNotNull(tp1, 'tp1 should exist');
+    CheckNotNull(ta1, 'ta1 should exist');
+
+    CheckFalse(IsIdentityMatrix(t1.Transform), '<text> should retain transform');
+    CheckFalse(IsIdentityMatrix(ta1.Transform), '<textArea> should retain transform');
+
+    CheckTrue(IsIdentityMatrix(tsAttr.Transform), '<tspan transform="..."> must be ignored');
+    CheckTrue(IsIdentityMatrix(tsStyle.Transform), '<tspan style="transform: ..."> must be ignored');
+    CheckTrue(IsIdentityMatrix(tsCss.Transform), '<tspan> CSS transform rule must be ignored');
+    CheckTrue(IsIdentityMatrix(tp1.Transform), '<textPath transform="..."> must be ignored');
   finally
     docNode.Free;
   end;

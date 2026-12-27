@@ -5610,6 +5610,12 @@ end;
 procedure TSvgTextPositioningNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
 begin
   case AKeyword of
+    attrTransform:
+      // Per SVG 1.1 §10.5/§10.13 and CSS Transforms 1 §2, descendant elements
+      // of text content elements (<tspan>, <textPath>) are not transformable.
+      if IsTextRoot then
+        inherited;
+
     attrX:
       FXArray := ParseLengthArray(AValue);
 

@@ -169,6 +169,7 @@ type
     procedure TestFilterObjectBoundingBoxOnText;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
+    procedure TestTspanAndTextPathTransformIgnored;
   end;
 
 implementation
@@ -8101,6 +8102,128 @@ begin
         [GreenMaxX, RedMaxX]));
   finally
     bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestTspanAndTextPathTransformIgnored;
+
+  procedure RenderXml(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+  function CountNonWhitePixels(ABmp: TBitmap32): Integer;
+  var
+    i: Integer;
+  begin
+    Result := 0;
+    for i := 0 to ABmp.Width * ABmp.Height - 1 do
+      if ABmp.Bits[i] <> clWhite32 then
+        Inc(Result);
+  end;
+
+  procedure CheckBitmapsEqual(Expected, Actual: TBitmap32; const Msg: string);
+  var
+    i, DiffCount: Integer;
+  begin
+    CheckEquals(Expected.Width, Actual.Width, Msg + ' (width mismatch)');
+    CheckEquals(Expected.Height, Actual.Height, Msg + ' (height mismatch)');
+    DiffCount := 0;
+    for i := 0 to Expected.Width * Expected.Height - 1 do
+      if Expected.Bits[i] <> Actual.Bits[i] then
+        Inc(DiffCount);
+    CheckEquals(0, DiffCount, Format('%s (%d differing pixels)', [Msg, DiffCount]));
+  end;
+
+var
+  RefBmp, TestBmp: TBitmap32;
+  docNode: TSvgDocumentNode;
+  renderer: TSvgRenderer;
+  tspanNode: TSvgNode;
+  NonWhite: Integer;
+begin
+  RefBmp := TBitmap32.Create;
+  TestBmp := TBitmap32.Create;
+  try
+    // 1. <tspan> transform must produce output identical to untransformed <tspan>
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="64">' +
+      '  <text x="33" y="100"><tspan>Text</tspan></text>' +
+      '</svg>', RefBmp, 200, 200);
+    NonWhite := CountNonWhitePixels(RefBmp);
+    CheckTrue(NonWhite > 50, Format('Reference <tspan> should render visible pixels (found %d)', [NonWhite]));
+
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="64">' +
+      '  <text x="33" y="100"><tspan transform="skewX(30)">Text</tspan></text>' +
+      '</svg>', TestBmp, 200, 200);
+    CheckBitmapsEqual(RefBmp, TestBmp, '<tspan transform="skewX(30)"> should match untransformed <tspan>');
+
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="64">' +
+      '  <text x="33" y="100"><tspan style="transform: skewX(30)">Text</tspan></text>' +
+      '</svg>', TestBmp, 200, 200);
+    CheckBitmapsEqual(RefBmp, TestBmp, '<tspan style="transform: skewX(30)"> should match untransformed <tspan>');
+
+    // Also verify programmatically assigned Transform on TSvgTSpanNode is ignored by the renderer
+    docNode := ParseSvgXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="64">' +
+      '  <text x="33" y="100"><tspan id="ts1">Text</tspan></text>' +
+      '</svg>');
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      tspanNode := docNode.FindNodeById('ts1');
+      CheckNotNull(tspanNode, 'ts1 should exist');
+      tspanNode.Transform := ParseSvgTransform('skewX(30)');
+      TestBmp.SetSize(200, 200);
+      TestBmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(TestBmp, docNode);
+      finally
+        renderer.Free;
+      end;
+      CheckBitmapsEqual(RefBmp, TestBmp, 'Programmatic TSvgTSpanNode.Transform should be ignored');
+    finally
+      docNode.Free;
+    end;
+
+    // 2. <textPath> transform must produce output identical to untransformed <textPath>
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="32">' +
+      '  <defs><path id="p1" d="M 20 100 L 180 100"/></defs>' +
+      '  <text><textPath href="#p1">Text</textPath></text>' +
+      '</svg>', RefBmp, 200, 200);
+    NonWhite := CountNonWhitePixels(RefBmp);
+    CheckTrue(NonWhite > 50, Format('Reference <textPath> should render visible pixels (found %d)', [NonWhite]));
+
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" font-family="Arial" font-size="32">' +
+      '  <defs><path id="p1" d="M 20 100 L 180 100"/></defs>' +
+      '  <text><textPath href="#p1" transform="skewX(30)">Text</textPath></text>' +
+      '</svg>', TestBmp, 200, 200);
+    CheckBitmapsEqual(RefBmp, TestBmp, '<textPath transform="skewX(30)"> should match untransformed <textPath>');
+  finally
+    TestBmp.Free;
+    RefBmp.Free;
   end;
 end;
 
