@@ -166,6 +166,7 @@ type
     procedure TestTextAnchorMultiTspanChunk;
     procedure TestTspanObjectBoundingBoxGradient;
     procedure TestStrokePaintServerUsesUnstrokedObjectBounds;
+    procedure TestFilterObjectBoundingBoxOnText;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
   end;
@@ -7950,6 +7951,154 @@ begin
     CheckTrue(Abs(Integer(RedComponent(C)) - 128) <= 8,
       Format('Case 2: top-center stroke (100,30) should be ~128 gray (got R=%d G=%d B=%d)',
         [RedComponent(C), GreenComponent(C), BlueComponent(C)]));
+  finally
+    bmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestFilterObjectBoundingBoxOnText;
+
+  procedure RenderToBitmap(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+  procedure ScanGreenAndRedBounds(ABmp: TBitmap32;
+    out GreenCount, GreenMinX, GreenMaxX, GreenMinY, GreenMaxY: Integer;
+    out RedCount, RedMinX, RedMaxX, RedMinY, RedMaxY: Integer);
+  var
+    x, y: Integer;
+    C: TColor32;
+  begin
+    GreenCount := 0;
+    GreenMinX := MaxInt; GreenMaxX := -1;
+    GreenMinY := MaxInt; GreenMaxY := -1;
+    RedCount := 0;
+    RedMinX := MaxInt; RedMaxX := -1;
+    RedMinY := MaxInt; RedMaxY := -1;
+
+    for y := 0 to ABmp.Height - 1 do
+      for x := 0 to ABmp.Width - 1 do
+      begin
+        C := ABmp.Pixel[x, y];
+        if C = clWhite32 then
+          Continue;
+        if (GreenComponent(C) > RedComponent(C) + 30) and (GreenComponent(C) > BlueComponent(C) + 30) then
+        begin
+          Inc(GreenCount);
+          if x < GreenMinX then GreenMinX := x;
+          if x > GreenMaxX then GreenMaxX := x;
+          if y < GreenMinY then GreenMinY := y;
+          if y > GreenMaxY then GreenMaxY := y;
+        end else
+        if (RedComponent(C) > GreenComponent(C) + 30) and (RedComponent(C) > BlueComponent(C) + 30) then
+        begin
+          Inc(RedCount);
+          if x < RedMinX then RedMinX := x;
+          if x > RedMaxX then RedMaxX := x;
+          if y < RedMinY then RedMinY := y;
+          if y > RedMaxY then RedMaxY := y;
+        end;
+      end;
+  end;
+
+var
+  bmp: TBitmap32;
+  GreenCount, GreenMinX, GreenMaxX, GreenMinY, GreenMaxY: Integer;
+  RedCount, RedMinX, RedMaxX, RedMinY, RedMaxY: Integer;
+begin
+  bmp := TBitmap32.Create;
+  try
+    // 1. Centered <text> filter region (mirrors text/text/filter-bbox.svg):
+    //    The green feFlood rectangle must use the measured typographic <text>
+    //    bounding box rather than the parser's heuristic width/height estimate.
+    RenderToBitmap(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <filter id="filter1" x="0" y="0" width="1" height="1">' +
+      '    <feFlood flood-color="green"/>' +
+      '  </filter>' +
+      '  <text x="100" y="100" font-family="Arial" font-size="64" text-anchor="middle" filter="url(#filter1)">Text</text>' +
+      '  <text x="100" y="100" font-family="Arial" font-size="64" text-anchor="middle" fill="red">Text</text>' +
+      '</svg>', bmp, 200, 200);
+
+    ScanGreenAndRedBounds(bmp, GreenCount, GreenMinX, GreenMaxX, GreenMinY, GreenMaxY,
+      RedCount, RedMinX, RedMaxX, RedMinY, RedMaxY);
+    CheckTrue((GreenCount > 500) and (RedCount > 200),
+      Format('Case 1: expected green flood and red text (green=%d, red=%d)', [GreenCount, RedCount]));
+    CheckTrue(Abs(((GreenMinX + GreenMaxX) div 2) - 100) <= 3,
+      Format('Case 1: filter bbox should be centered near x=100 (got %d..%d)', [GreenMinX, GreenMaxX]));
+    CheckTrue((GreenMaxY > 103) and (GreenMinY <= RedMinY),
+      Format('Case 1: filter bbox should cover full ascent and descent (greenY=%d..%d, redY=%d..%d)',
+        [GreenMinY, GreenMaxY, RedMinY, RedMaxY]));
+    CheckTrue((GreenMinX <= RedMinX) and (GreenMaxX >= RedMaxX),
+      Format('Case 1: filter bbox should fully cover red text horizontally (greenX=%d..%d, redX=%d..%d)',
+        [GreenMinX, GreenMaxX, RedMinX, RedMaxX]));
+    CheckTrue((GreenMaxX - GreenMinX) - (RedMaxX - RedMinX) <= 16,
+      Format('Case 1: filter bbox horizontal fit should be tight (greenW=%d, redW=%d)',
+        [GreenMaxX - GreenMinX, RedMaxX - RedMinX]));
+
+    // 2. Spaced <text letter-spacing="30"> (mirrors text/letter-spacing/filter-bbox.svg):
+    //    Filter bbox must span all spaced glyphs and must NOT add trailing spacing after "t".
+    RenderToBitmap(
+      '<svg viewBox="0 0 240 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <filter id="filter1" x="0" y="0" width="1" height="1">' +
+      '    <feFlood flood-color="green"/>' +
+      '  </filter>' +
+      '  <text x="20" y="100" font-family="Arial" font-size="32" letter-spacing="30" filter="url(#filter1)">Text</text>' +
+      '  <text x="20" y="100" font-family="Arial" font-size="32" letter-spacing="30" fill="red">Text</text>' +
+      '</svg>', bmp, 240, 200);
+
+    ScanGreenAndRedBounds(bmp, GreenCount, GreenMinX, GreenMaxX, GreenMinY, GreenMaxY,
+      RedCount, RedMinX, RedMaxX, RedMinY, RedMaxY);
+    CheckTrue((GreenCount > 500) and (RedCount > 100),
+      Format('Case 2: expected green flood and red spaced text (green=%d, red=%d)', [GreenCount, RedCount]));
+    CheckTrue(Abs(GreenMinX - 20) <= 3,
+      Format('Case 2: filter bbox should start near x=20 (got minX=%d)', [GreenMinX]));
+    CheckTrue((GreenMinX <= RedMinX) and (GreenMaxX >= RedMaxX),
+      Format('Case 2: filter bbox should cover all spaced glyphs (greenX=%d..%d, redX=%d..%d)',
+        [GreenMinX, GreenMaxX, RedMinX, RedMaxX]));
+    CheckTrue((GreenMaxX - GreenMinX) > 120,
+      Format('Case 2: filter bbox width should reflect letter-spacing (got %d)', [GreenMaxX - GreenMinX]));
+    CheckTrue((GreenMaxX - RedMaxX) <= 10,
+      Format('Case 2: filter bbox must not include trailing letter-spacing after "t" (greenMaxX=%d, redMaxX=%d)',
+        [GreenMaxX, RedMaxX]));
+
+    // 3. Filter on a <g> wrapping spaced <text> must also use measured <text> bounds.
+    RenderToBitmap(
+      '<svg viewBox="0 0 240 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <filter id="filter1" x="0" y="0" width="1" height="1">' +
+      '    <feFlood flood-color="green"/>' +
+      '  </filter>' +
+      '  <g filter="url(#filter1)">' +
+      '    <text x="20" y="100" font-family="Arial" font-size="32" letter-spacing="30">Text</text>' +
+      '  </g>' +
+      '  <text x="20" y="100" font-family="Arial" font-size="32" letter-spacing="30" fill="red">Text</text>' +
+      '</svg>', bmp, 240, 200);
+
+    ScanGreenAndRedBounds(bmp, GreenCount, GreenMinX, GreenMaxX, GreenMinY, GreenMaxY,
+      RedCount, RedMinX, RedMaxX, RedMinY, RedMaxY);
+    CheckTrue((GreenCount > 500) and (RedCount > 100),
+      Format('Case 3: expected green flood and red text inside <g> (green=%d, red=%d)', [GreenCount, RedCount]));
+    CheckTrue((GreenMaxX >= RedMaxX) and ((GreenMaxX - RedMaxX) <= 10),
+      Format('Case 3: <g> filter bbox should tightly fit spaced <text> (greenMaxX=%d, redMaxX=%d)',
+        [GreenMaxX, RedMaxX]));
   finally
     bmp.Free;
   end;

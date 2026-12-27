@@ -331,6 +331,9 @@ type
     procedure RenderTextPathData(ATarget: TCustomBitmap32; const APathPoints: TArrayOfArrayOfFloatPoint; ANode: TSvgNode;
       const AUserObjectBounds: PFloatRect = nil);
     procedure RenderTextAreaNode(ATarget: TCustomBitmap32; ATextAreaNode: TSvgTextAreaNode);
+    function LayoutAndRenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode; AMeasureOnly: Boolean; out AMeasuredBounds: TFloatRect): Boolean;
+    function MeasureTextObjectBoundingBox(ATextNode: TSvgTextNode; out ABounds: TFloatRect): Boolean;
+    function GetNodeObjectBoundingBox(ANode: TSvgNode): TFloatRect;
     procedure RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
     procedure RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSvgCustomGroupNode);
     procedure RenderClipPathNode(AMaskBmp: TCustomBitmap32; AClipNode: TSvgClipPathNode; const AUserObjectBounds: TFloatRect; const ARoiRect: TRect);
@@ -4006,7 +4009,9 @@ begin
   // ensuring offscreen surfaces are allocated properly
   // rather than disappearing.
   // See identical logic in TSvgRenderer.RenderNode & TSvgRenderer.RenderGroupNode
-  NodeBounds := ANode.GetObjectBoundingBox(FViewportRect);
+  // Use GetNodeObjectBoundingBox so <text> (and groups containing <text>) use
+  // measured typographic font bounds instead of the parser's heuristic estimate.
+  NodeBounds := GetNodeObjectBoundingBox(ANode);
   OrigNodeBoundsEmpty := NodeBounds.IsEmpty;
   if (OrigNodeBoundsEmpty) then
     NodeBounds := FViewportRect;
@@ -5803,7 +5808,7 @@ begin
   end;
 end;
 
-procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
+function TSvgRenderer.LayoutAndRenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode; AMeasureOnly: Boolean; out AMeasuredBounds: TFloatRect): Boolean;
 type
   TLastGlyphState = record
     Valid: Boolean;
@@ -6610,7 +6615,7 @@ var
         Canvas.Font.Height := -Max(1, FontInfo.Size);
         Canvas.Font.Style := FontInfo.Style;
 
-        if CurrentNode.Visible and (not IsRenderingClipPath) then
+        if (not AMeasureOnly) and CurrentNode.Visible and (not IsRenderingClipPath) then
         begin
           UnderlineStyler := CurrentNode.GetTextDecorationStyler(tdUnderline, ATextNode);
           OverlineStyler := CurrentNode.GetTextDecorationStyler(tdOverline, ATextNode);
@@ -6732,7 +6737,7 @@ var
                     -NaturalClusterWidth * 0.5, CellTop,
                     -NaturalClusterWidth * 0.5 + Cluster.AdvanceX, CellBottom));
 
-                if CurrentNode.Visible then
+                if (not AMeasureOnly) and CurrentNode.Visible then
                 begin
                   // Paint order (SVG 1.1 §10.10): underline, overline, glyph, line-through
                   if (UnderlineStyler <> nil) then
@@ -7063,7 +7068,7 @@ var
           UnderlineStyler := nil;
           OverlineStyler := nil;
           LineThroughStyler := nil;
-          if ANode.Visible and (not IsRenderingClipPath) then
+          if (not AMeasureOnly) and ANode.Visible and (not IsRenderingClipPath) then
           begin
             UnderlineStyler := ANode.GetTextDecorationStyler(tdUnderline, ATextNode);
             OverlineStyler := ANode.GetTextDecorationStyler(tdOverline, ATextNode);
@@ -7234,7 +7239,7 @@ var
                     DrawPoint.X, DrawPoint.Y + CellTop,
                     DrawPoint.X + Cluster.AdvanceX, DrawPoint.Y + CellBottom));
 
-                if (not Cluster.IsWhitespace) and ANode.Visible then
+                if (not AMeasureOnly) and (not Cluster.IsWhitespace) and ANode.Visible then
                 begin
                   // Batch consecutive untransformed glyphs into a single polypolygon
                   if (not BatchOpen) then
@@ -7280,7 +7285,7 @@ var
                       DrawPoint.X, DrawPoint.Y + CellTop,
                       DrawPoint.X + Cluster.AdvanceX, DrawPoint.Y + CellBottom));
 
-                  if (not Cluster.IsWhitespace) and ANode.Visible then
+                  if (not AMeasureOnly) and (not Cluster.IsWhitespace) and ANode.Visible then
                   begin
                     Canvas.Clear;
                     Canvas.BeginUpdate;
@@ -7370,22 +7375,32 @@ var
   OffscreenBmp: TCustomBitmap32;
   GlyphIdx: Integer;
 begin
-  // RenderTextNode decomposes <text> and <tspan> elements into vector path outlines using TCanvas32.
-  // It applies font properties, measures text width for text-anchor alignment, updates cursor positions,
-  // and paints vector glyph geometry with solid/gradient/pattern fills and strokes.
+  // LayoutAndRenderTextNode decomposes <text> and <tspan> elements into shaped glyph
+  // runs using TCanvas32. It applies font properties, measures text width for text-anchor
+  // alignment, updates cursor positions, and either records the enclosing <text>
+  // element's typographic objectBoundingBox (AMeasureOnly = True) or paints vector
+  // glyph geometry with solid/gradient/pattern fills and strokes.
+  Result := False;
+  AMeasuredBounds := FloatRect(0, 0, 0, 0);
 
   if (ATextNode = nil) or ATextNode.IsDisplayNone then
     Exit;
 
-  if (ATarget = nil) then
+  if (not AMeasureOnly) and (ATarget = nil) then
     exit;
 
   if (not FCanRasterizeText) then
     exit;
 
-  NeedsOffscreen := NeedsOffscreenSurface(ATextNode, EffectiveBlendMode);
-
-  CollectGlyphs := NeedsOffscreen or ((not IsRenderingClipPath) and SubtreeUsesPaintServer(ATextNode));
+  if AMeasureOnly then
+  begin
+    NeedsOffscreen := False;
+    CollectGlyphs := True;
+  end else
+  begin
+    NeedsOffscreen := NeedsOffscreenSurface(ATextNode, EffectiveBlendMode);
+    CollectGlyphs := NeedsOffscreen or ((not IsRenderingClipPath) and SubtreeUsesPaintServer(ATextNode));
+  end;
   CollectedGlyphs := nil;
   CollectedCount := 0;
   HasObjectBounds := False;
@@ -7398,7 +7413,7 @@ begin
   // then we create a temporary bitmap that does.
   TempBitmap := nil;
   try
-    if CanRasterizeText(ATarget) then
+    if (ATarget <> nil) and CanRasterizeText(ATarget) then
       BitmapWithFont := ATarget
     else
     if (FTarget <> nil) and CanRasterizeText(FTarget) then
@@ -7442,6 +7457,15 @@ begin
     end;
   finally
     TempBitmap.Free;
+  end;
+
+  if AMeasureOnly then
+  begin
+    // Return the measured typographic character-cell bounding box in ATextNode's
+    // local user space without rasterizing any glyph outlines.
+    AMeasuredBounds := ObjectBounds;
+    Result := HasObjectBounds;
+    Exit;
   end;
 
   if (not CollectGlyphs) or (CollectedCount = 0) then
@@ -7513,6 +7537,108 @@ begin
   finally
     ReleaseOffscreenBitmap(OffscreenBmp);
   end;
+  Result := True;
+end;
+
+function TSvgRenderer.MeasureTextObjectBoundingBox(ATextNode: TSvgTextNode; out ABounds: TFloatRect): Boolean;
+begin
+  Result := LayoutAndRenderTextNode(FTarget, ATextNode, True, ABounds);
+end;
+
+function TSvgRenderer.GetNodeObjectBoundingBox(ANode: TSvgNode): TFloatRect;
+
+  function SubtreeContainsTextNode(N: TSvgNode): Boolean;
+  var
+    i: Integer;
+    Child: TSvgNode;
+  begin
+    if (N = nil) or (not N.IsRenderable) or N.IsDisplayNone then
+      Exit(False);
+
+    if N is TSvgTextNode then
+      Exit(True);
+
+    if N is TSvgSwitchNode then
+      Exit(SubtreeContainsTextNode(TSvgSwitchNode(N).SelectedChild));
+
+    if (N is TSvgCustomGroupNode) and (not (N is TSvgTextPositioningNode)) then
+      for i := 0 to TSvgCustomGroupNode(N).Children.Count - 1 do
+      begin
+        Child := TSvgCustomGroupNode(N).Children[i];
+
+        if SubtreeContainsTextNode(Child) then
+          Exit(True);
+      end;
+    Result := False;
+  end;
+
+var
+  i: Integer;
+  Child: TSvgNode;
+  ChildBox: TFloatRect;
+  First: Boolean;
+begin
+  // Returns the node's local user-space objectBoundingBox, using renderer-side
+  // typographic measurement for <text> elements (and containers with <text>
+  // descendants) because the parser has no access to font metrics or text shaping.
+  if (ANode = nil) then
+    Exit(FloatRect(0, 0, 0, 0));
+
+  if (ANode is TSvgTextNode) then
+  begin
+    if not MeasureTextObjectBoundingBox(TSvgTextNode(ANode), Result) then
+      Result := ANode.GetObjectBoundingBox(FViewportRect);
+    Exit;
+  end;
+
+  if (ANode is TSvgSwitchNode) then
+  begin
+    if (TSvgSwitchNode(ANode).SelectedChild <> nil) then
+      Result := GetNodeObjectBoundingBox(TSvgSwitchNode(ANode).SelectedChild)
+    else
+      Result := ANode.GetObjectBoundingBox(FViewportRect);
+    Exit;
+  end;
+
+  if (ANode is TSvgCustomGroupNode) and (not (ANode is TSvgTextPositioningNode)) and SubtreeContainsTextNode(ANode) then
+  begin
+    First := True;
+    Result := FloatRect(0, 0, 0, 0);
+    for i := 0 to TSvgCustomGroupNode(ANode).Children.Count - 1 do
+    begin
+      Child := TSvgCustomGroupNode(ANode).Children[i];
+      if (not Child.IsRenderable) or Child.IsDisplayNone then
+        Continue;
+
+      ChildBox := GetNodeObjectBoundingBox(Child);
+      if (ChildBox.Right <= ChildBox.Left) and (ChildBox.Bottom <= ChildBox.Top) then
+        Continue;
+
+      if not IsIdentityMatrix(Child.Transform) then
+        ChildBox := TFloatMatrixHelper(Child.Transform).TransformRect(ChildBox);
+
+      if First then
+        Result := ChildBox
+      else
+      begin
+        if ChildBox.Left < Result.Left then Result.Left := ChildBox.Left;
+        if ChildBox.Right > Result.Right then Result.Right := ChildBox.Right;
+        if ChildBox.Top < Result.Top then Result.Top := ChildBox.Top;
+        if ChildBox.Bottom > Result.Bottom then Result.Bottom := ChildBox.Bottom;
+      end;
+      First := False;
+    end;
+    Exit;
+  end;
+
+  Result := ANode.GetObjectBoundingBox(FViewportRect);
+end;
+
+procedure TSvgRenderer.RenderTextNode(ATarget: TCustomBitmap32; ATextNode: TSvgTextNode);
+var
+  DummyBounds: TFloatRect;
+begin
+  LayoutAndRenderTextNode(ATarget, ATextNode, False, DummyBounds);
 end;
 
 procedure TSvgRenderer.RenderNodeContent(ATarget: TCustomBitmap32; ANode: TSvgNode);
@@ -7664,7 +7790,8 @@ begin
           // Apply ClipPath, Alpha Mask, Opacity, and Blend
           if (ANode.HasClipPath) or ((not IsRenderingClipPath) and (ANode.ResolvedMask <> nil)) then
           begin
-            MaskObjectBounds := ANode.GetObjectBoundingBox(FViewportRect);
+            // Use measured typographic bounds for groups containing <text>.
+            MaskObjectBounds := GetNodeObjectBoundingBox(ANode);
             if MaskObjectBounds.IsEmpty then
               MaskObjectBounds := NodeBounds;
           end else
