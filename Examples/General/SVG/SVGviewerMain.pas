@@ -46,7 +46,7 @@ uses
 {$ENDIF}
   Messages,
   SysUtils, Classes, Graphics, Controls, Forms, Dialogs, StdCtrls, ExtCtrls, ComCtrls,
-  Buttons, ActnList,
+  Buttons, ActnList, Menus,
   ShellCtrls,
 {$IFNDEF FPC}
   Actions,
@@ -116,6 +116,22 @@ type
 {$ifend}
 
 type
+  TSidecarBitmapLayer = class(TBitmapLayer)
+  private
+    FSvgLayer: TSvgLayer;
+    procedure SetSvgLayer(Value: TSvgLayer);
+    function ShouldClipToTarget: Boolean;
+    function GetBitmapRect(const ATargetRect: TFloatRect): TFloatRect;
+  protected
+    procedure FreeNotification(ALayer: TCustomLayer); override;
+    procedure Paint(Buffer: TBitmap32); override;
+    function DoGetUpdateRect: TRect; override;
+  public
+    destructor Destroy; override;
+    property SvgLayer: TSvgLayer read FSvgLayer write SetSvgLayer;
+  end;
+
+type
   TFormSVGviewer = class(TForm)
     PnlLeft: TPanel;
     DirectoryListBox: TDirectoryListBox;
@@ -144,12 +160,24 @@ type
     ActionTheme: TAction;
     ActionBackground: TAction;
     ActionReload: TAction;
+    ActionSidecarOnly: TAction;
     ActionAllowExternal: TAction;
     ActionSave: TAction;
     Bitmap32List: TBitmap32List;
     ActionCopy: TAction;
     ButtonSave: TSpeedButton;
     ButtonCopy: TSpeedButton;
+    ActionSidecar: TAction;
+    SpeedButtonSidecar: TSpeedButton;
+    PopupMenuSidecar: TPopupMenu;
+    MenuItemSidecarAbove: TMenuItem;
+    MenuItemSidecarBelow: TMenuItem;
+    ActionSidecarTransparent: TAction;
+    MenuItemSidecarTransparent: TMenuItem;
+    ActionSidecarAbove: TAction;
+    ActionSidecarBelow: TAction;
+    N1: TMenuItem;
+    Onlysidecarimage1: TMenuItem;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure MemoSourceChange(Sender: TObject);
@@ -167,6 +195,13 @@ type
     procedure ActionBackgroundUpdate(Sender: TObject);
     procedure ActionCopyExecute(Sender: TObject);
     procedure ActionHasDocumentUpdate(Sender: TObject);
+    procedure ActionSidecarExecute(Sender: TObject);
+    procedure ActionSidecarUpdate(Sender: TObject);
+    procedure ActionSidecarTransparentExecute(Sender: TObject);
+    procedure ActionSidecarAboveExecute(Sender: TObject);
+    procedure ActionSidecarBelowExecute(Sender: TObject);
+    procedure ActionSidecarOnlyExecute(Sender: TObject);
+    procedure ActionSidecarActionsUpdate(Sender: TObject);
   private
     FDocNode: TSvgDocumentNode;
     FLockUpdate: integer;
@@ -175,6 +210,7 @@ type
     FFilename: string;
     FLayer: TSvgLayer;
     FRubberbandLayer: TRubberbandLayer;
+    FBitmapLayer: TSidecarBitmapLayer;
     FStopWatchLayer: TStopWatch;
 
 {$if defined(IMAGE32)}
@@ -189,6 +225,8 @@ type
     procedure SetBackground(Value: TBackgroundCheckerboardStyle);
     procedure ApplyColorTheme(Renderer: TSvgRenderer);
     procedure RenderToBitmap(Bitmap: TBitmap32);
+
+    procedure LayerChanged(Sender: TObject);
 
     procedure SplitterClicked(Sender: TObject);
     procedure SplitterMemoBeforeResize(Sender: TObject);
@@ -228,7 +266,9 @@ uses
 {$ifend}
   GR32.ImageFormats.PNG32,
   GR32.Platform,
-  GR32.SVG.Types;
+  GR32.SVG.Types,
+  GR32_Resamplers,
+  GR32_Transforms;
 
 {$R *.dfm}
 
@@ -238,6 +278,113 @@ const
 
 type
   TControlCracker = class(TCustomControl);
+  TCustomLayerCracker = class(TCustomLayer);
+
+{ TSidecarBitmapLayer }
+
+destructor TSidecarBitmapLayer.Destroy;
+begin
+  SetSvgLayer(nil);
+  inherited;
+end;
+
+procedure TSidecarBitmapLayer.FreeNotification(ALayer: TCustomLayer);
+begin
+  if ALayer = FSvgLayer then
+    FSvgLayer := nil;
+  inherited;
+end;
+
+procedure TSidecarBitmapLayer.SetSvgLayer(Value: TSvgLayer);
+begin
+  if Value = FSvgLayer then
+    Exit;
+
+  if FSvgLayer <> nil then
+    TCustomLayerCracker(FSvgLayer).RemoveFreeNotification(Self);
+
+  FSvgLayer := Value;
+
+  if FSvgLayer <> nil then
+    TCustomLayerCracker(FSvgLayer).AddFreeNotification(Self);
+
+  Changed;
+end;
+
+function TSidecarBitmapLayer.ShouldClipToTarget: Boolean;
+begin
+  Result := (FSvgLayer = nil) or (FSvgLayer.SvgDocument = nil) or (FSvgLayer.SvgDocument.Overflow <> ofVisible);
+end;
+
+function TSidecarBitmapLayer.GetBitmapRect(const ATargetRect: TFloatRect): TFloatRect;
+var
+  Aspect: TSvgPreserveAspectRatio;
+  BitmapViewBox: TSvgViewBox;
+  Matrix: TFloatMatrix;
+begin
+  if (Bitmap = nil) or (Bitmap.Empty) or (ATargetRect.Width <= 0) or (ATargetRect.Height <= 0) then
+    Exit(ATargetRect);
+
+  if (FSvgLayer <> nil) and (FSvgLayer.SvgDocument <> nil) then
+  begin
+    if FSvgLayer.Renderer.OverridePreserveAspectRatio then
+      Aspect := FSvgLayer.Renderer.PreserveAspectRatioOverride
+    else
+      Aspect := FSvgLayer.SvgDocument.PreserveAspectRatio;
+  end else
+    Aspect := TSvgPreserveAspectRatio.Default;
+
+  BitmapViewBox := TSvgViewBox.Create(0, 0, Bitmap.Width, Bitmap.Height);
+  Matrix := BitmapViewBox.GetTransform(ATargetRect, Aspect);
+  Result := TFloatMatrixHelper(Matrix).TransformRect(FloatRect(0, 0, Bitmap.Width, Bitmap.Height));
+end;
+
+function TSidecarBitmapLayer.DoGetUpdateRect: TRect;
+var
+  TargetRect, DstFloatRect: TFloatRect;
+begin
+  if (Bitmap = nil) or (Bitmap.Empty) then
+    Exit(inherited DoGetUpdateRect);
+
+  TargetRect := GetAdjustedLocation;
+  if (TargetRect.Width <= 0) or (TargetRect.Height <= 0) then
+    Exit(inherited DoGetUpdateRect);
+
+  DstFloatRect := GetBitmapRect(TargetRect);
+  Result := MakeRect(DstFloatRect, rrOutside);
+
+  if ShouldClipToTarget then
+    if not GR32.IntersectRect(Result, Result, MakeRect(TargetRect, rrOutside)) then
+      Result := MakeRect(0, 0, 0, 0);
+end;
+
+procedure TSidecarBitmapLayer.Paint(Buffer: TBitmap32);
+var
+  TargetRect, DstFloatRect: TFloatRect;
+  SrcRect, DstRect, ClipRect, TempRect: TRect;
+begin
+  if (Bitmap = nil) or (Bitmap.Empty) then
+    Exit;
+
+  TargetRect := GetAdjustedLocation;
+  if (TargetRect.Width <= 0) or (TargetRect.Height <= 0) then
+    Exit;
+
+  DstFloatRect := GetBitmapRect(TargetRect);
+  DstRect := MakeRect(DstFloatRect);
+  ClipRect := Buffer.ClipRect;
+
+  if ShouldClipToTarget then
+    if not GR32.IntersectRect(ClipRect, ClipRect, MakeRect(TargetRect, rrOutside)) then
+      Exit;
+
+  GR32.IntersectRect(TempRect, ClipRect, DstRect);
+  if GR32.IsRectEmpty(TempRect) then
+    Exit;
+
+  SrcRect := MakeRect(0, 0, Bitmap.Width, Bitmap.Height);
+  StretchTransfer(Buffer, DstRect, ClipRect, Bitmap, SrcRect, Bitmap.Resampler, Bitmap.DrawMode, Bitmap.OnPixelCombine);
+end;
 
 procedure TFormSVGviewer.FormCreate(Sender: TObject);
 var
@@ -265,6 +412,14 @@ begin
       break;
     end;
 
+  // Bitmap below SVG
+  FBitmapLayer := TSidecarBitmapLayer.Create(Image32.Layers);
+  FBitmapLayer.Visible := False;
+  FBitmapLayer.Scaled := True;
+  FBitmapLayer.MouseEvents := False;
+  FBitmapLayer.Bitmap.DrawMode := dmBlend;
+  FBitmapLayer.Bitmap.CombineMode := cmBlend;
+
   FLayer := TSvgLayer.Create(Image32.Layers);
   FLayer.Scaled := True;
   FLayer.MouseEvents := True;
@@ -273,6 +428,7 @@ begin
     FLayer.Renderer.ProcessingMode := pmStatic
   else
     FLayer.Renderer.ProcessingMode := pmSecureStatic;
+  FBitmapLayer.SvgLayer := FLayer;
 
   FRubberbandLayer := TRubberbandLayer.Create(Image32.Layers);
   FRubberbandLayer.ChildLayer := FLayer;
@@ -282,6 +438,7 @@ begin
   FRubberbandLayer.HandleFrameSize := 2.0;
   FRubberbandLayer.HandleFrame := clCornFlowerBlue32;
   FRubberbandLayer.HandleFill := clTrWhite32;
+  FRubberbandLayer.OnChange := LayerChanged;
 
   TControlCracker(SplitterMemo).OnClick := SplitterClicked;
 
@@ -421,10 +578,21 @@ begin
   end;
 end;
 
+procedure TFormSVGviewer.LayerChanged(Sender: TObject);
+begin
+  if (FBitmapLayer = nil) then
+    exit;
+  FBitmapLayer.Location := FLayer.Location;
+end;
+
 procedure TFormSVGviewer.LoadAndRenderSvg(const AFileName: string);
 var
   Stream: TStringStream;
+  CompareFilename: string;
 begin
+  FBitmapLayer.Visible := False; // Hide bitmap so repaint of it doesn't affect performance measurement
+  Image32.ForceFullInvalidate; // TODO : Required; There's something wrong with the buffer invalidation
+
   StatusBar.Panels[4].Text := 'Loading'; StatusBar.Update;
   Stream := TStringStream.Create('', TEncoding.UTF8);
   try
@@ -435,6 +603,18 @@ begin
 
   finally
     Stream.Free;
+  end;
+
+  CompareFilename := ChangeFileExt(FFilename, '.png');
+  if TFile.Exists(CompareFilename) then
+  begin
+    FBitmapLayer.Bitmap.LoadFromFile(CompareFilename);
+    FBitmapLayer.Location := FLayer.Location;
+    FBitmapLayer.Visible := ActionSidecar.Checked;
+  end else
+  begin
+    FBitmapLayer.Visible := False;
+    FBitmapLayer.Bitmap.Assign(nil);
   end;
 end;
 
@@ -645,8 +825,8 @@ begin
       end;
 
       // Convert width and height presentation attributes to pixels
-      NaturalWidth := FDocNode.Width.ToPixels(ViewportRect.Width, Self.Monitor.PixelsPerInch);
-      NaturalHeight := FDocNode.Height.ToPixels(ViewportRect.Height, Self.Monitor.PixelsPerInch);
+      NaturalWidth := FDocNode.GetSizePx(FDocNode.Width, ViewportRect.Width);
+      NaturalHeight := FDocNode.GetSizePx(FDocNode.Height, ViewportRect.Height);
 
       // Fall back to ViewBox dimensions if width or height are unspecified (0 or %)
       if (NaturalWidth <= 0) and FDocNode.ViewBox.IsValid then
@@ -665,13 +845,17 @@ begin
       ** Setup svg layer
       *)
       // Scale to TImage32 viewport...
-      Scale := Min((ViewportRect.Width - Margin) / NaturalWidth, (ViewportRect.Height - Margin) / NaturalHeight);
+      if (NaturalWidth > 0) and (NaturalHeight > 0) then
+      begin
+        Scale := Max(0, Min((ViewportRect.Width - Margin) / NaturalWidth, (ViewportRect.Height - Margin) / NaturalHeight));
 
-      // ...and center svg viewport in TImage32 viewport
-      LayerRect := FloatRect(0, 0, NaturalWidth * Scale, NaturalHeight * Scale);
-      GR32.OffsetRect(LayerRect, (ViewportRect.Width - LayerRect.Width) / 2, (ViewportRect.Height - LayerRect.Height) / 2);
+        // ...and center svg viewport in TImage32 viewport
+        LayerRect := FloatRect(0, 0, NaturalWidth * Scale, NaturalHeight * Scale);
+        GR32.OffsetRect(LayerRect, (ViewportRect.Width - LayerRect.Width) / 2, (ViewportRect.Height - LayerRect.Height) / 2);
+      end else
+        LayerRect := FloatRect(0, 0, 0, 0);
       FRubberbandLayer.Location := LayerRect;
-      FRubberbandLayer.Visible := True;
+      FRubberbandLayer.Visible := (not LayerRect.IsEmpty);
 
       (*
       ** Render svg
@@ -753,8 +937,8 @@ const
   DefaultHeight = 200;
 begin
   // Convert width and height presentation attributes to pixels
-  NaturalWidth := FDocNode.Width.ToPixels(DefaultWidth, Self.Monitor.PixelsPerInch);
-  NaturalHeight := FDocNode.Height.ToPixels(DefaultHeight, Self.Monitor.PixelsPerInch);
+  NaturalWidth := FDocNode.GetSizePx(FDocNode.Width, DefaultWidth);
+  NaturalHeight := FDocNode.GetSizePx(FDocNode.Height, DefaultHeight);
 
   // Fall back to ViewBox dimensions if width or height are unspecified (0 or %)
   if (NaturalWidth <= 0) then
@@ -911,6 +1095,58 @@ end;
 procedure TFormSVGviewer.ActionHasDocumentUpdate(Sender: TObject);
 begin
   TAction(Sender).Enabled := (FDocNode <> nil);
+end;
+
+procedure TFormSVGviewer.ActionSidecarAboveExecute(Sender: TObject);
+begin
+  FLayer.Visible := True;
+
+  if (FBitmapLayer.Index < FLayer.Index) then
+    FBitmapLayer.Index := FLayer.Index
+  else
+    FBitmapLayer.Index := FLayer.Index + 1;
+end;
+
+procedure TFormSVGviewer.ActionSidecarBelowExecute(Sender: TObject);
+begin
+  FLayer.Visible := True;
+
+  if (FBitmapLayer.Index > FLayer.Index) then
+    FBitmapLayer.Index := FLayer.Index
+  else
+    FBitmapLayer.Index := FLayer.Index - 1;
+end;
+
+procedure TFormSVGviewer.ActionSidecarExecute(Sender: TObject);
+begin
+  FBitmapLayer.Visible := (not FBitmapLayer.Visible) and (not FBitmapLayer.Bitmap.Empty);
+  FLayer.Visible := (not FBitmapLayer.Visible) or (not ActionSidecarOnly.Checked);
+end;
+
+procedure TFormSVGviewer.ActionSidecarOnlyExecute(Sender: TObject);
+begin
+  if (not FBitmapLayer.Visible) then
+    exit;
+  FLayer.Visible := (not TAction(Sender).Checked);
+end;
+
+procedure TFormSVGviewer.ActionSidecarTransparentExecute(Sender: TObject);
+begin
+  if (TAction(Sender).Checked) then
+    FBitmapLayer.Bitmap.MasterAlpha := 128
+  else
+    FBitmapLayer.Bitmap.MasterAlpha := 255;
+end;
+
+procedure TFormSVGviewer.ActionSidecarActionsUpdate(Sender: TObject);
+begin
+  TAction(Sender).Enabled := (FBitmapLayer.Visible) and (not FBitmapLayer.Bitmap.Empty);
+end;
+
+procedure TFormSVGviewer.ActionSidecarUpdate(Sender: TObject);
+begin
+  TAction(Sender).Enabled := (not FBitmapLayer.Bitmap.Empty);
+  TAction(Sender).Checked := FBitmapLayer.Visible;
 end;
 
 procedure TFormSVGviewer.ActionThemeExecute(Sender: TObject);
