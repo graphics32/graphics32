@@ -17,6 +17,7 @@ type
     procedure TestDraftBlur32Equivalence;
     procedure TestDraftAlphaBlur32Equivalence;
     procedure TestDraftBlur8Equivalence;
+    procedure TestDraftBlur32SigmaAccuracy;
   end;
 
 implementation
@@ -202,6 +203,39 @@ begin
   end;
 
   Rebind;
+end;
+
+procedure TTestDraftBlur.TestDraftBlur32SigmaAccuracy;
+var
+  bmp: TBitmap32;
+  x, y, LeftVal, RightVal: Integer;
+begin
+  // Step edge at x=100 blurred with requested sigma=10.0:
+  // At x=90 (d = -1*sigma), Phi(-1) ≈ 0.1587 -> ~40
+  // At x=110 (d = +1*sigma), Phi(+1) ≈ 0.8413 -> ~215
+  // (With the previous 1/sqrt(2) sigma bug these were ~20 and ~239.)
+  bmp := TBitmap32.Create;
+  try
+    bmp.SetSize(201, 32);
+    for y := 0 to bmp.Height - 1 do
+      for x := 0 to bmp.Width - 1 do
+        if x < 100 then
+          bmp.Pixel[x, y] := 0
+        else
+          bmp.Pixel[x, y] := $FFFFFFFF;
+
+    DraftBlur32(bmp, 10.0 * GaussianSigmaToRadius);
+
+    LeftVal := RedComponent(bmp.Pixel[90, 16]);
+    RightVal := RedComponent(bmp.Pixel[110, 16]);
+
+    Check((LeftVal >= 30) and (LeftVal <= 50),
+      Format('Expected step-edge value at -1*sigma in [30..50], got %d', [LeftVal]));
+    Check((RightVal >= 205) and (RightVal <= 225),
+      Format('Expected step-edge value at +1*sigma in [205..225], got %d', [RightVal]));
+  finally
+    bmp.Free;
+  end;
 end;
 
 initialization

@@ -121,9 +121,10 @@ procedure ComputeCoefficientsAlvarezMazorra(Sigma: TFloat; var iK, i2Q, iQ2, QSc
 var
   Gamma, q, k: Double;
 begin
-  // Scale Sigma by 1/sqrt(2) so that 2nd-order causal + 2nd-order anti-causal pass
-  // produces exact variance sigma^2 and matches the requested blur radius
-  Sigma := Sigma * 0.7071067811865475244;
+  // Solving q = 1 + 1/Gamma - Sqrt(Sqr(1/Gamma) + 2/Gamma) yields (1 - q)^2 = (2 / Gamma) * q,
+  // so each 1st-order IIR pass has variance q / (1 - q)^2 = Gamma / 2.
+  // With a 2nd-order causal pass plus a 2nd-order anti-causal pass (4 first-order passes total),
+  // total variance is 4 * (Gamma / 2) = 2 * Gamma, so Gamma = Sqr(Sigma) * 0.5 matches Sigma^2.
   if Sigma < 0.01 then
     Sigma := 0.01;
 
