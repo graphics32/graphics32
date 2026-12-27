@@ -170,6 +170,7 @@ type
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
     procedure TestTspanAndTextPathTransformIgnored;
+    procedure TestFilterTransformIgnoredAndBlurSigma;
   end;
 
 implementation
@@ -8221,6 +8222,74 @@ begin
       '  <text><textPath href="#p1" transform="skewX(30)">Text</textPath></text>' +
       '</svg>', TestBmp, 200, 200);
     CheckBitmapsEqual(RefBmp, TestBmp, '<textPath transform="skewX(30)"> should match untransformed <textPath>');
+  finally
+    TestBmp.Free;
+    RefBmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestFilterTransformIgnoredAndBlurSigma;
+
+  procedure RenderXml(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'docNode should not be nil');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+var
+  RefBmp, TestBmp: TBitmap32;
+  i, DiffCount, EdgeRed: Integer;
+  CenterPx: TColor32;
+begin
+  RefBmp := TBitmap32.Create;
+  TestBmp := TBitmap32.Create;
+  try
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <filter id="f1"><feGaussianBlur stdDeviation="4"/></filter>' +
+      '  <rect x="20" y="20" width="160" height="160" fill="seagreen" filter="url(#f1)"/>' +
+      '</svg>', RefBmp, 200, 200);
+
+    RenderXml(
+      '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <filter id="f1" transform="translate(10 10)"><feGaussianBlur stdDeviation="4"/></filter>' +
+      '  <rect x="20" y="20" width="160" height="160" fill="seagreen" filter="url(#f1)"/>' +
+      '</svg>', TestBmp, 200, 200);
+
+    // 1. transform on <filter> must produce pixel-identical output
+    DiffCount := 0;
+    for i := 0 to RefBmp.Width * RefBmp.Height - 1 do
+      if RefBmp.Bits[i] <> TestBmp.Bits[i] then
+        Inc(DiffCount);
+    CheckEquals(0, DiffCount, Format('<filter transform="translate(10 10)"> should match untransformed <filter> (%d differing pixels)', [DiffCount]));
+
+    // 2. Center of rect should remain opaque seagreen (46, 139, 87)
+    CenterPx := RefBmp.Pixel[100, 100];
+    CheckEquals(46, RedComponent(CenterPx), 'Center red channel should be seagreen');
+    CheckEquals(139, GreenComponent(CenterPx), 'Center green channel should be seagreen');
+    CheckEquals(87, BlueComponent(CenterPx), 'Center blue channel should be seagreen');
+
+    // 3. At 1*sigma (4px) outside the left edge x=20, Phi(-1) ≈ 0.159 gives R ≈ 255 - (255-46)*0.159 ≈ 222
+    //    (with the previous sigma/sqrt(2) bug, Phi(-1.414) ≈ 0.079 gave ~239)
+    EdgeRed := RedComponent(RefBmp.Pixel[16, 100]);
+    CheckTrue((EdgeRed >= 212) and (EdgeRed <= 232),
+      Format('Expected blurred edge red at (16,100) in [212..232] for sigma=4, got %d', [EdgeRed]));
   finally
     TestBmp.Free;
     RefBmp.Free;

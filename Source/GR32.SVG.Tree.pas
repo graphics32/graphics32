@@ -7208,6 +7208,10 @@ var
   Val: TValuePUtf8Char;
 begin
   case AKeyword of
+    attrTransform:
+      // Per SVG 1.1 §14.4 and CSS Transforms 1 §2, <mask> is not transformable.
+      ;
+
     attrX:
       begin
         FX := TSvgLength.Parse(AValue);
@@ -8231,6 +8235,10 @@ end;
 procedure TSvgFilterNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
 begin
   case AKeyword of
+    attrTransform:
+      // Per SVG 1.1 §15.3 and CSS Transforms 1 §2, <filter> is not transformable.
+      ;
+
     attrX:
       FX := TSvgLength.Parse(AValue);
 

@@ -106,6 +106,7 @@ type
     procedure TestClipPathPathParsing;
     procedure TestTextDecorationParsingAndResolution;
     procedure TestTextChildTransformIgnored;
+    procedure TestFilterAndMaskTransformIgnored;
   end;
 
 implementation
@@ -3187,6 +3188,41 @@ begin
     CheckTrue(IsIdentityMatrix(tsStyle.Transform), '<tspan style="transform: ..."> must be ignored');
     CheckTrue(IsIdentityMatrix(tsCss.Transform), '<tspan> CSS transform rule must be ignored');
     CheckTrue(IsIdentityMatrix(tp1.Transform), '<textPath transform="..."> must be ignored');
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgTree.TestFilterAndMaskTransformIgnored;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  f1, f2, m1: TSvgNode;
+begin
+  // Per SVG 1.1 §14.4/§15.3 and CSS Transforms 1 §2, <filter> and <mask> are
+  // not transformable elements; transform attributes and CSS properties must be ignored.
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <filter id="f1" transform="translate(10 10)"><feGaussianBlur stdDeviation="4"/></filter>' +
+         '  <filter id="f2" style="transform: skewX(30)"><feGaussianBlur stdDeviation="4"/></filter>' +
+         '  <mask id="m1" transform="skewX(30)"><rect x="0" y="0" width="100" height="100" fill="white"/></mask>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  CheckNotNull(docNode, 'docNode should not be nil');
+  try
+    docNode.Resolve;
+
+    f1 := docNode.FindNodeById('f1');
+    f2 := docNode.FindNodeById('f2');
+    m1 := docNode.FindNodeById('m1');
+
+    CheckNotNull(f1, 'f1 should exist');
+    CheckNotNull(f2, 'f2 should exist');
+    CheckNotNull(m1, 'm1 should exist');
+
+    CheckTrue(IsIdentityMatrix(f1.Transform), '<filter transform="..."> must be ignored');
+    CheckTrue(IsIdentityMatrix(f2.Transform), '<filter style="transform: ..."> must be ignored');
+    CheckTrue(IsIdentityMatrix(m1.Transform), '<mask transform="..."> must be ignored');
   finally
     docNode.Free;
   end;
