@@ -971,7 +971,7 @@ begin
         // - Blur will call SetSize on Temp but since the pixel count stays the
         //   same, no reallocation is actually done.
         // - Do not change this unless the SetSize behavior changes!
-        FastHorizontalBlur32(Transposed, Temp, RadiusY);
+        FastHorizontalAlphaBlur32(Transposed, Temp, RadiusY);
 
         // Transpose: Temp (H x W) -> Output (W x H)
         Transpose32(Temp.Bits, Output.Bits, Input.Height, Input.Width);
