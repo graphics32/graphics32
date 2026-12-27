@@ -8545,7 +8545,7 @@ begin
     DocW := AViewport.Width
   else
     DocW := GetSizePx(FWidth, AViewport.Width);
-  if (FWidth.IsAuto) then
+  if (FHeight.IsAuto) then
     DocH := AViewport.Height
   else
     DocH := GetSizePx(FHeight, AViewport.Height);
