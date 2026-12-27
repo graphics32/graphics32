@@ -269,6 +269,7 @@ type
   private
     FTarget: TCustomBitmap32;
     FViewportRect: TFloatRect;
+    FDocumentTargetRect: TFloatRect;
     FDocumentRoot: TSvgDocumentNode;
     FBitmapPool: TSvgBitmapPool;
     FPolyRenderer: TPolygonRenderer32;
@@ -357,6 +358,7 @@ type
     function GetEffectiveColor(ANode: TSvgNode; AColor: TSvgColor; AThemeColor: TThemeColor = tcFill): TSvgColor; // protected to be accesible by TFilterContext
     function GetEffectiveFontWeight(ANode: TSvgNode): Integer;
     function ResolveDocumentViewBox(ADoc: TSvgDocumentNode; AViewportWidth, AViewportHeight: Single): TSvgViewBox;
+    procedure PaintDocumentBackground(ATargetSurface: TCustomBitmap32; ADocNode: TSvgDocumentNode; const ARect: TFloatRect; ATransformRect: Boolean);
     procedure VerticalBlur32(ASource, ADest: TCustomBitmap32; ARadius: TFloat);
     procedure ResolveFont(ANode: TSvgNode; ASize: integer; var AFontInfo: TFontInfo); overload;
     procedure ResolveFont(const AFontFamily, AWeightStr, AStyleStr: UTF8String; ASize: integer; var AFontInfo: TFontInfo); overload;
@@ -3553,7 +3555,7 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
     DocW, DocH, DocX, DocY, UseX, UseY: Single;
     DocViewBox: TSvgViewBox;
     DocVpMat, ViewMat, TranslateMat: TFloatMatrix;
-    DocTargetRect, SavedViewport, TransformedRect: TFloatRect;
+    DocTargetRect, RawDocTargetRect, SavedViewport, TransformedRect: TFloatRect;
     SymbolViewport, SymbolTargetRect, ClipBounds: TFloatRect;
     SavedClipRect, ClipRect, Roi: TRect;
     HasViewport, IsAxisAligned: Boolean;
@@ -3757,6 +3759,7 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
       DocY := DocNode.GetSizePx(DocNode.Y, FViewportRect.Height);
 
       DocTargetRect := FloatRect(DocX, DocY, DocX + DocW, DocY + DocH);
+      RawDocTargetRect := DocTargetRect;
 
       DocViewBox := DocNode.ViewBox;
       if not DocViewBox.IsValid then
@@ -3789,6 +3792,8 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
             ATargetSurface.ClipRect := ClipRect;
           end;
 
+          PaintDocumentBackground(ATargetSurface, DocNode, RawDocTargetRect, True);
+
           ApplyMatrix(DocVpMat);
 
           DoRenderChildren(ATargetSurface, DocNode);
@@ -3808,6 +3813,11 @@ procedure TSvgRenderer.RenderGroupNode(ATarget: TCustomBitmap32; AGroupNode: TSv
       if (TSvgSwitchNode(AGroupNode).SelectedChild <> nil) then
         RenderNode(ATargetSurface, TSvgSwitchNode(AGroupNode).SelectedChild);
 
+    end else
+    if (AGroupNode is TSvgDocumentNode) and (AGroupNode = FDocumentRoot) then
+    begin
+      PaintDocumentBackground(ATargetSurface, TSvgDocumentNode(AGroupNode), FDocumentTargetRect, False);
+      DoRenderChildren(ATargetSurface, AGroupNode);
     end else
       DoRenderChildren(ATargetSurface, AGroupNode);
   end;
@@ -4890,7 +4900,7 @@ var
   SubRenderer: TSvgRenderer;
   Bitmap: TBitmap32;
   AspectMat, TotalMat: TFloatMatrixHelper;
-  DestBounds, SubViewportRect: TFloatRect;
+  DestBounds, SubViewportRect, SubTargetBounds: TFloatRect;
   DestRect, DestClip, SaveTargetClipRect, ImageClipRect: TRect;
   SourceViewBox: TSvgViewBox;
   UTF8Bytes: UTF8String;
@@ -5019,6 +5029,7 @@ begin
 
         FTransformation.Push;
         try
+          SubTargetBounds := FTransformation.GetTransformedBounds(TargetRect);
           ApplyMatrix(AspectMat.Matrix);
 
           ATarget.ClipRect := ImageClipRect;
@@ -5030,6 +5041,7 @@ begin
             // Set FDocumentRoot so SubDoc is recognized as the root document of the sub-renderer
             // rather than a nested <svg> element, preventing duplicate viewBox transform applications.
             SubRenderer.FDocumentRoot := SubDoc;
+            SubRenderer.FDocumentTargetRect := SubTargetBounds;
             SubRenderer.Transformation.Clear(FTransformation.Matrix);
             SubRenderer.ViewportRect := SubViewportRect;
             // SVG2 section 2.3. Processing modes for SVG sub-resource documents
@@ -7692,6 +7704,11 @@ begin
         end else
           TargetWorldBounds := FTransformation.GetTransformedBounds(NodeBounds);
 
+        // Ensure root <svg> background-color covers the entire document target viewport
+        // even when children or letterboxed viewBox occupy a smaller area.
+        if (ANode = FDocumentRoot) and ANode.Visible and FDocumentRoot.HasVisibleBackground and (not FDocumentTargetRect.IsEmpty) then
+          GR32.UnionRect(TargetWorldBounds, TargetWorldBounds, FDocumentTargetRect);
+
         UnclippedWorldBounds := TargetWorldBounds;
         if not GR32.IntersectRect(TargetWorldBounds, TargetWorldBounds, FloatRect(ATarget.ClipRect)) then
           Exit;
@@ -7761,6 +7778,51 @@ begin
   end;
 end;
 
+procedure TSvgRenderer.PaintDocumentBackground(ATargetSurface: TCustomBitmap32; ADocNode: TSvgDocumentNode; const ARect: TFloatRect; ATransformRect: Boolean);
+var
+  BgColor: TColor32;
+  Quad: TArrayOfFloatPoint;
+begin
+  if (ATargetSurface = nil) or (ADocNode = nil) or IsRenderingClipPath or
+     (not ADocNode.Visible) or (not ADocNode.HasVisibleBackground) or ARect.IsEmpty then
+    Exit;
+
+  if ADocNode.BackgroundColor.IsCurrentColor then
+  begin
+    if FCurrentColor.IsSet then
+      BgColor := FCurrentColor.ToColor32
+    else
+      BgColor := ADocNode.CurrentColor32;
+  end else
+    BgColor := ADocNode.BackgroundColor.Color;
+
+  if (AlphaComponent(BgColor) = 0) then
+    Exit;
+
+  SetLength(Quad, 4);
+  if ATransformRect then
+  begin
+    Quad[0] := FTransformation.Transform(FloatPoint(ARect.Left, ARect.Top));
+    Quad[1] := FTransformation.Transform(FloatPoint(ARect.Right, ARect.Top));
+    Quad[2] := FTransformation.Transform(FloatPoint(ARect.Right, ARect.Bottom));
+    Quad[3] := FTransformation.Transform(FloatPoint(ARect.Left, ARect.Bottom));
+  end else
+  begin
+    Quad[0] := FloatPoint(ARect.Left - FOffscreenOffset.X, ARect.Top - FOffscreenOffset.Y);
+    Quad[1] := FloatPoint(ARect.Right - FOffscreenOffset.X, ARect.Top - FOffscreenOffset.Y);
+    Quad[2] := FloatPoint(ARect.Right - FOffscreenOffset.X, ARect.Bottom - FOffscreenOffset.Y);
+    Quad[3] := FloatPoint(ARect.Left - FOffscreenOffset.X, ARect.Bottom - FOffscreenOffset.Y);
+  end;
+
+  if (FPolyRenderer = nil) then
+    FPolyRenderer := DefaultPolygonRendererClass.Create(ATargetSurface);
+
+  FPolyRenderer.Bitmap := ATargetSurface;
+  FPolyRenderer.Color := BgColor;
+  FPolyRenderer.FillMode := pfWinding;
+  FPolyRenderer.PolygonFS(Quad);
+end;
+
 function TSvgRenderer.GetDocumentBounds(ADoc: TSvgDocumentNode; const ATargetRect: TFloatRect; AViewportWidth, AViewportHeight: Single): TFloatRect;
 var
   vpMat: TFloatMatrix;
@@ -7827,6 +7889,7 @@ begin
     Exit;
 
   FDocumentRoot := ADoc;
+  FDocumentTargetRect := ATargetRect;
   FViewportRect := ATargetRect;
 
   if FOverridePreserveAspectRatio then

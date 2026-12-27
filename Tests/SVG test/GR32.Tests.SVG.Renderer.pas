@@ -171,6 +171,7 @@ type
     procedure TestGroupWithNestedTspanNotCulledOnPan;
     procedure TestTspanAndTextPathTransformIgnored;
     procedure TestFilterTransformIgnoredAndBlurSigma;
+    procedure TestSvgBackgroundColor;
   end;
 
 implementation
@@ -8293,6 +8294,89 @@ begin
   finally
     TestBmp.Free;
     RefBmp.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestSvgBackgroundColor;
+
+  procedure RenderXml(const AXml: UTF8String; ABmp: TBitmap32; AWidth, AHeight: Integer; AClearColor: TColor32);
+  var
+    docNode: TSvgDocumentNode;
+    renderer: TSvgRenderer;
+  begin
+    docNode := ParseSvgXml(AXml);
+    CheckNotNull(docNode, 'SVG should parse');
+    try
+      docNode.Resolve;
+      ABmp.SetSize(AWidth, AHeight);
+      ABmp.Clear(AClearColor);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(ABmp, docNode);
+      finally
+        renderer.Free;
+      end;
+    finally
+      docNode.Free;
+    end;
+  end;
+
+var
+  Bmp1, Bmp2: TBitmap32;
+  i, DiffCount: Integer;
+  BgPx, RectPx: TColor32;
+begin
+  Bmp1 := TBitmap32.Create;
+  Bmp2 := TBitmap32.Create;
+  try
+    // 1. Simple case: viewBox="0 0 200 200" with semi-transparent background-color: #0000ff80
+    RenderXml(
+      '<svg id="svg1" style="background-color: #0000ff80;" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <rect id="rect1" x="20" y="20" width="160" height="160" fill="green"/>' +
+      '  <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>' +
+      '</svg>', Bmp1, 200, 200, clNone32);
+
+    BgPx := Bmp1.Pixel[10, 10];
+    CheckColor(Color32(0, 0, 255, $80), BgPx, 1, 'Background pixel should be #0000ff80 on transparent canvas');
+    RectPx := Bmp1.Pixel[100, 100];
+    CheckColor(Color32(0, 128, 0, 255), RectPx, 1, 'Center rect should be opaque green');
+
+    // 2. Negative viewBox origin: viewBox="-100 -100 200 200" must render identically to case 1
+    RenderXml(
+      '<svg id="svg1" style="background-color: #0000ff80;" viewBox="-100 -100 200 200" xmlns="http://www.w3.org/2000/svg">' +
+      '  <rect id="rect1" x="-80" y="-80" width="160" height="160" fill="green"/>' +
+      '  <rect id="frame" x="-99" y="-99" width="198" height="198" fill="none" stroke="black"/>' +
+      '</svg>', Bmp2, 200, 200, clNone32);
+
+    DiffCount := 0;
+    for i := 0 to Bmp1.Width * Bmp1.Height - 1 do
+      if Bmp1.Bits[i] <> Bmp2.Bits[i] then
+        Inc(DiffCount);
+    CheckEquals(0, DiffCount, Format('Negative viewBox background-color should match (0,0) viewBox (%d differing pixels)', [DiffCount]));
+
+    // 3. CSS stylesheet rule on opaque white canvas blends #0000ff80 over white -> ~(127, 127, 255, 255)
+    RenderXml(
+      '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">' +
+      '  <style>svg { background-color: #0000ff80; }</style>' +
+      '</svg>', Bmp1, 100, 100, clWhite32);
+    CheckColor(Color32(127, 127, 255, 255), Bmp1.Pixel[50, 50], 2, 'Stylesheet background-color should blend over white');
+
+    // 4. Nested <svg> with negative viewBox and background-color: currentColor
+    RenderXml(
+      '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">' +
+      '  <svg x="20" y="20" width="60" height="60" viewBox="-50 -50 100 100" color="red" style="background-color: currentColor;"/>' +
+      '</svg>', Bmp1, 100, 100, clNone32);
+    CheckColor(clNone32, Bmp1.Pixel[10, 10], 0, 'Outside nested svg should remain transparent');
+    CheckColor(clRed32, Bmp1.Pixel[50, 50], 1, 'Inside nested svg should be red via currentColor');
+
+    // 5. XML presentation attribute background-color (not CSS) must be ignored
+    RenderXml(
+      '<svg background-color="red" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"/>',
+      Bmp1, 100, 100, clNone32);
+    CheckColor(clNone32, Bmp1.Pixel[50, 50], 0, 'XML presentation attribute background-color should be ignored');
+  finally
+    Bmp2.Free;
+    Bmp1.Free;
   end;
 end;
 

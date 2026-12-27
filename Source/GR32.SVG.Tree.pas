@@ -303,6 +303,7 @@ type
     attrVisibility,
     attrOverflow,
     attrColor,
+    attrBackgroundColor,
     attrFill,
     attrFillOpacity,
     attrFillRule,
@@ -1605,6 +1606,7 @@ type
     FHeight: TSvgLength;
     FViewBox: TSvgViewBox;
     FPreserveAspectRatio: TSvgPreserveAspectRatio;
+    FBackgroundColor: TSvgColor;
     FNodes: TSvgNodeDictionary;
     FTitle: string;
     function GetNestedDocumentBounds(const AViewport: TFloatRect; AVisual: Boolean): TFloatRect;
@@ -1631,6 +1633,7 @@ type
 
     function Clone(AParent: TSvgNode = nil): TSvgNode; override;
     function CanCull: boolean; override;
+    function HasVisibleBackground: Boolean;
     function GetObjectBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     function GetVisualBoundingBox(const AViewport: TFloatRect): TFloatRect; override;
     procedure ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean = False); overload; override;
@@ -1642,6 +1645,7 @@ type
     property Height: TSvgLength read FHeight write FHeight;
     property ViewBox: TSvgViewBox read FViewBox write FViewBox;
     property PreserveAspectRatio: TSvgPreserveAspectRatio read FPreserveAspectRatio write FPreserveAspectRatio;
+    property BackgroundColor: TSvgColor read FBackgroundColor write FBackgroundColor;
     property Title: string read FTitle write FTitle;
     property CurrentColor: TSvgColor read GetColor write SetColor;
     property CurrentColor32: TColor32 read GetColor32 write SetColor32;
@@ -2902,6 +2906,7 @@ const
     'visibility',
     'overflow',
     'color',
+    'background-color',
     'fill',
     'fill-opacity',
     'fill-rule',
@@ -8525,6 +8530,7 @@ begin
   FHeight := TSvgLength.Create(100.0, suPercent);
   FViewBox.IsDefined := False;
   FPreserveAspectRatio := TSvgPreserveAspectRatio.Default;
+  FBackgroundColor := TSvgColor.None;
 
   FNodes := TSvgNodeDictionary.Create(TValuePUtf8CharComparer.Ordinal);
 end;
@@ -8543,6 +8549,16 @@ begin
   // accurately calculated parent-space visual bounding box provided all
   // renderable descendants are cullable.
   Result := (FParent <> nil) and inherited CanCull;
+end;
+
+function TSvgDocumentNode.HasVisibleBackground: Boolean;
+begin
+  if FBackgroundColor.IsNone or (not FBackgroundColor.IsSet) then
+    Exit(False);
+  if FBackgroundColor.IsCurrentColor then
+    Result := (AlphaComponent(GetColor32) > 0)
+  else
+    Result := FBackgroundColor.IsVisible;
 end;
 
 function TSvgDocumentNode.GetNestedDocumentBounds(const AViewport: TFloatRect; AVisual: Boolean): TFloatRect;
@@ -8590,15 +8606,32 @@ begin
     ChildrenBox := inherited GetObjectBoundingBox(InnerViewport);
 
   if (ChildrenBox.Right <= ChildrenBox.Left) and (ChildrenBox.Bottom <= ChildrenBox.Top) then
-    Exit(FloatRect(0, 0, 0, 0));
-
-  // Transform child bounding box from inner viewBox space to parent space using DocVpMat
-  TransformedBox := TFloatMatrixHelper(DocVpMat).TransformRect(ChildrenBox);
-
-  // Clip to nested document viewport bounds when overflow is not visible
-  if (FOverflow <> ofVisible) then
   begin
-    if not GR32.IntersectRect(TransformedBox, TransformedBox, DocTargetRect) then
+    if AVisual and Visible and HasVisibleBackground and (not DocTargetRect.IsEmpty) then
+      TransformedBox := DocTargetRect
+    else
+      Exit(FloatRect(0, 0, 0, 0));
+  end else
+  begin
+    // Transform child bounding box from inner viewBox space to parent space using DocVpMat
+    TransformedBox := TFloatMatrixHelper(DocVpMat).TransformRect(ChildrenBox);
+
+    // Clip to nested document viewport bounds when overflow is not visible
+    if (FOverflow <> ofVisible) then
+    begin
+      if not GR32.IntersectRect(TransformedBox, TransformedBox, DocTargetRect) then
+        TransformedBox := FloatRect(0, 0, 0, 0);
+    end;
+
+    if AVisual and Visible and HasVisibleBackground and (not DocTargetRect.IsEmpty) then
+    begin
+      if TransformedBox.IsEmpty then
+        TransformedBox := DocTargetRect
+      else
+        GR32.UnionRect(TransformedBox, TransformedBox, DocTargetRect);
+    end;
+
+    if TransformedBox.IsEmpty then
       Exit(FloatRect(0, 0, 0, 0));
   end;
 
@@ -8645,7 +8678,17 @@ function TSvgDocumentNode.GetVisualBoundingBox(const AViewport: TFloatRect): TFl
 begin
   // For the root document node (FParent = nil), coordinates are already in the root viewBox space.
   if (FParent = nil) then
-    Exit(inherited GetVisualBoundingBox(AViewport));
+  begin
+    Result := inherited GetVisualBoundingBox(AViewport);
+    if Visible and HasVisibleBackground and (not AViewport.IsEmpty) then
+    begin
+      if Result.IsEmpty then
+        Result := AViewport
+      else
+        GR32.UnionRect(Result, Result, AViewport);
+    end;
+    Exit;
+  end;
 
   // For nested <svg> documents (FParent <> nil), calculate target rectangle in parent user space.
   Result := GetNestedDocumentBounds(AViewport, True);
@@ -8675,6 +8718,7 @@ begin
   end;
   DocRes.FViewBox := FViewBox;
   DocRes.FPreserveAspectRatio := FPreserveAspectRatio;
+  DocRes.FBackgroundColor := FBackgroundColor;
   Result := DocRes;
 end;
 
@@ -9327,6 +9371,8 @@ begin
 end;
 
 procedure TSvgDocumentNode.ParseAttribute(AKeyword: TSvgAttributeKeyword; const AValue: TValuePUtf8Char; AFromCss: Boolean);
+var
+  Val: TValuePUtf8Char;
 begin
   case AKeyword of
     attrX:
@@ -9346,6 +9392,26 @@ begin
 
     attrPreserveAspectRatio:
       FPreserveAspectRatio := TSvgPreserveAspectRatio.Parse(AValue);
+
+    attrBackgroundColor:
+      // CSS Backgrounds and Borders: background-color is a CSS property (not an SVG presentation attribute).
+      if AFromCss then
+      begin
+        Val := AValue;
+        Val.Trim;
+        Val.TrimEnd;
+        if Val.CompareText('inherit') then
+        begin
+          if (FParent is TSvgDocumentNode) then
+            FBackgroundColor := TSvgDocumentNode(FParent).BackgroundColor
+          else
+            FBackgroundColor := TSvgColor.None;
+        end else
+        if Val.CompareText('initial') or Val.CompareText('unset') or Val.CompareText('transparent') then
+          FBackgroundColor := TSvgColor.None
+        else
+          FBackgroundColor := TSvgColor.Parse(Val);
+      end;
 
   else
     inherited;
@@ -13154,6 +13220,16 @@ begin
 
           if (Parser.Kind <> xtError) and (Result <> nil) then
           begin
+            // Apply collected <style> stylesheet rules to the root <svg> node, which was
+            // opened before any child <style> blocks were parsed. Re-apply inline style="..."
+            // afterwards so inline declarations keep higher specificity.
+            if (not cssStyleSheet.IsEmpty) then
+            begin
+              cssStyleSheet.ApplyToNode(Result);
+              if (Result.StyleAttr <> '') then
+                Result.ParseStyleAttribute(Result.StyleAttr);
+            end;
+
             Result.Resolve(cssStyleSheet);
             Exit;
           end;
