@@ -220,6 +220,8 @@ procedure UnpremultiplyLine_SSE41(Src, Dst: PColor32Entry; Count: Integer);
 {$if not defined(FPC)}
 procedure PremultiplyMem_SSE2_Sanyin(Pixels: PColor32Entry; Count: Integer);
 procedure UnpremultiplyMem_SSE2_Sanyin(Pixels: PColor32Entry; Count: Integer);
+procedure PremultiplyLine_SSE2_Sanyin(Src, Dst: PColor32Entry; Count: Integer);
+procedure UnpremultiplyLine_SSE2_Sanyin(Src, Dst: PColor32Entry; Count: Integer);
 {$ifend}
 
 
@@ -20529,6 +20531,372 @@ asm
 
 {$ifend}
 end;
+
+//------------------------------------------------------------------------------
+// PremultiplyLine_SSE2_Sanyin
+//
+// - Same as PremultiplyMem_SSE2_Sanyin, with separate Src and Dst. Src and Dst can be
+//   the same line.
+//
+// - FPC is not supported.
+//------------------------------------------------------------------------------
+procedure PremultiplyLine_SSE2_Sanyin(Src, Dst: PColor32Entry; Count: Integer);
+asm
+{$if defined(TARGET_x86)}
+        // EAX = Src, EDX = Dst, ECX = Count
+        MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM3
+        PSLLD     XMM4, 16              // XMM4 <- 4 x $00FF0000
+        MOVDQA    XMM5, DQWORD PTR [SSE_01010101_ALIGNED]
+        SUB       ECX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [EAX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVDQU    [EDX], XMM0
+        ADD       EAX, 16
+        ADD       EDX, 16
+        SUB       ECX, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       ECX, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [EAX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVD      DWORD PTR [EDX], XMM0
+        ADD       EAX, 4
+        ADD       EDX, 4
+        DEC       ECX
+        JNZ       @Loop1
+
+@Exit:
+
+{$elseif defined(TARGET_x64)}
+        // RCX = Src, RDX = Dst, R8D = Count
+        MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM3
+        PSLLD     XMM4, 16              // XMM4 <- 4 x $00FF0000
+        MOVDQA    XMM5, DQWORD PTR [SSE_01010101_ALIGNED]
+        SUB       R8D, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [RCX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVDQU    [RDX], XMM0
+        ADD       RCX, 16
+        ADD       RDX, 16
+        SUB       R8D, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       R8D, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [RCX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVD      DWORD PTR [RDX], XMM0
+        ADD       RCX, 4
+        ADD       RDX, 4
+        DEC       R8D
+        JNZ       @Loop1
+
+@Exit:
+
+{$ifend}
+end;
+
+//------------------------------------------------------------------------------
+// UnpremultiplyLine_SSE2_Sanyin
+//
+// - Same as UnpremultiplyMem_SSE2_Sanyin, with separate Src and Dst. Src and Dst can
+//   be the same line.
+//
+// - Blocks of 4 pixels which are all 0, or all opaque, are copied.
+//
+// - FPC is not supported.
+//------------------------------------------------------------------------------
+procedure UnpremultiplyLine_SSE2_Sanyin(Src, Dst: PColor32Entry; Count: Integer);
+asm
+{$if defined(TARGET_x86)}
+        // EAX = Src, EDX = Dst, ECX = Count
+        PUSH      EBX
+        PUSH      ESI
+        MOV       EBX, UnpremultiplyScale
+        MOV       ESI, $3F002000        // 0.5 + 1/2048
+        MOVD      XMM3, ESI
+        PSHUFD    XMM3, XMM3, 0
+        PXOR      XMM5, XMM5
+        SUB       ECX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOV       ESI, [EAX]
+        MOVDQU    XMM0, [EAX]
+        ADD       ESI, $01000000        // Alpha 255 -> 0, alpha 0 -> 1
+        CMP       ESI, $02000000        // Below: alpha of the first pixel is 0 or 255
+        JB        @Special
+
+@Convert:
+        MOVDQA    XMM2, XMM0
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKHBW XMM2, XMM5
+
+        // Pixels 0 and 1
+        MOVDQA    XMM4, XMM0
+        PUNPCKLWD XMM0, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     ESI, BYTE PTR [EAX + 3]
+        SHL       ESI, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [EBX + ESI]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        MOVZX     ESI, BYTE PTR [EAX + 7]
+        SHL       ESI, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [EBX + ESI]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM0, XMM4
+
+        // Pixels 2 and 3
+        MOVDQA    XMM4, XMM2
+        PUNPCKLWD XMM2, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     ESI, BYTE PTR [EAX + 11]
+        SHL       ESI, 4
+        CVTDQ2PS  XMM2, XMM2
+        MULPS     XMM2, [EBX + ESI]
+        ADDPS     XMM2, XMM3
+        CVTTPS2DQ XMM2, XMM2
+        MOVZX     ESI, BYTE PTR [EAX + 15]
+        SHL       ESI, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [EBX + ESI]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM2, XMM4
+
+        PACKUSWB  XMM0, XMM2
+
+@Store4:
+        MOVDQU    [EDX], XMM0
+        ADD       EAX, 16
+        ADD       EDX, 16
+        SUB       ECX, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       ECX, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [EAX]
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKLWD XMM0, XMM5
+        MOVZX     ESI, BYTE PTR [EAX + 3]
+        SHL       ESI, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [EBX + ESI]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        PACKSSDW  XMM0, XMM0
+        PACKUSWB  XMM0, XMM0
+        MOVD      DWORD PTR [EDX], XMM0
+        ADD       EAX, 4
+        ADD       EDX, 4
+        DEC       ECX
+        JNZ       @Loop1
+
+@Exit:
+        POP       ESI
+        POP       EBX
+        RET
+
+@Special: // First pixel is transparent or opaque: check all 4
+        PXOR      XMM2, XMM2
+        PCMPEQD   XMM2, XMM0
+        PMOVMSKB  ESI, XMM2
+        CMP       ESI, $FFFF
+        JE        @Store4               // All 4 pixels are 0: copy
+        PCMPEQD   XMM1, XMM1
+        PCMPEQD   XMM2, XMM2
+        PSRLD     XMM1, 8               // XMM1 <- 4 x $00FFFFFF
+        POR       XMM1, XMM0
+        PCMPEQD   XMM1, XMM2
+        PMOVMSKB  ESI, XMM1
+        CMP       ESI, $FFFF
+        JE        @Store4               // All 4 pixels are opaque: copy
+        JMP       @Convert
+
+{$elseif defined(TARGET_x64)}
+        // RCX = Src, RDX = Dst, R8D = Count
+        MOV       R9, UnpremultiplyScale
+        MOV       EAX, $3F002000        // 0.5 + 1/2048
+        MOVD      XMM3, EAX
+        PSHUFD    XMM3, XMM3, 0
+        PXOR      XMM5, XMM5
+        SUB       R8D, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOV       EAX, [RCX]
+        MOVDQU    XMM0, [RCX]
+        ADD       EAX, $01000000        // Alpha 255 -> 0, alpha 0 -> 1
+        CMP       EAX, $02000000        // Below: alpha of the first pixel is 0 or 255
+        JB        @Special
+
+@Convert:
+        MOVDQA    XMM2, XMM0
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKHBW XMM2, XMM5
+
+        // Pixels 0 and 1
+        MOVDQA    XMM4, XMM0
+        PUNPCKLWD XMM0, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     EAX, BYTE PTR [RCX + 3]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [R9 + RAX]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        MOVZX     EAX, BYTE PTR [RCX + 7]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [R9 + RAX]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM0, XMM4
+
+        // Pixels 2 and 3
+        MOVDQA    XMM4, XMM2
+        PUNPCKLWD XMM2, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     EAX, BYTE PTR [RCX + 11]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM2, XMM2
+        MULPS     XMM2, [R9 + RAX]
+        ADDPS     XMM2, XMM3
+        CVTTPS2DQ XMM2, XMM2
+        MOVZX     EAX, BYTE PTR [RCX + 15]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [R9 + RAX]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM2, XMM4
+
+        PACKUSWB  XMM0, XMM2
+
+@Store4:
+        MOVDQU    [RDX], XMM0
+        ADD       RCX, 16
+        ADD       RDX, 16
+        SUB       R8D, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       R8D, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [RCX]
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKLWD XMM0, XMM5
+        MOVZX     EAX, BYTE PTR [RCX + 3]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [R9 + RAX]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        PACKSSDW  XMM0, XMM0
+        PACKUSWB  XMM0, XMM0
+        MOVD      DWORD PTR [RDX], XMM0
+        ADD       RCX, 4
+        ADD       RDX, 4
+        DEC       R8D
+        JNZ       @Loop1
+
+@Exit:
+        RET
+
+@Special: // First pixel is transparent or opaque: check all 4
+        PXOR      XMM2, XMM2
+        PCMPEQD   XMM2, XMM0
+        PMOVMSKB  EAX, XMM2
+        CMP       EAX, $FFFF
+        JE        @Store4               // All 4 pixels are 0: copy
+        PCMPEQD   XMM1, XMM1
+        PCMPEQD   XMM2, XMM2
+        PSRLD     XMM1, 8               // XMM1 <- 4 x $00FFFFFF
+        POR       XMM1, XMM0
+        PCMPEQD   XMM1, XMM2
+        PMOVMSKB  EAX, XMM1
+        CMP       EAX, $FFFF
+        JE        @Store4               // All 4 pixels are opaque: copy
+        JMP       @Convert
+
+{$ifend}
+end;
 {$ifend}
 
 
@@ -20724,6 +21092,8 @@ begin
   // Better priority: exact, and faster than the SSE4.1 versions
   BlendRegistry[@@PremultiplyMem].Add(@PremultiplyMem_SSE2_Sanyin, [isSSE2], BindingPriorityBetter).Name := 'PremultiplyMem_SSE2_Sanyin';
   BlendRegistry[@@UnpremultiplyMem].Add(@UnpremultiplyMem_SSE2_Sanyin, [isSSE2], BindingPriorityBetter).Name := 'UnpremultiplyMem_SSE2_Sanyin';
+  BlendRegistry[@@PremultiplyLine].Add(@PremultiplyLine_SSE2_Sanyin, [isSSE2], BindingPriorityBetter).Name := 'PremultiplyLine_SSE2_Sanyin';
+  BlendRegistry[@@UnpremultiplyLine].Add(@UnpremultiplyLine_SSE2_Sanyin, [isSSE2], BindingPriorityBetter).Name := 'UnpremultiplyLine_SSE2_Sanyin';
 {$ifend}
 
 {$ifend}
