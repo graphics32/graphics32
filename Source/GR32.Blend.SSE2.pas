@@ -217,6 +217,10 @@ procedure PremultiplyMem_SSE41(Pixels: PColor32Entry; Count: Integer);
 procedure UnpremultiplyMem_SSE41(Pixels: PColor32Entry; Count: Integer);
 procedure PremultiplyLine_SSE41(Src, Dst: PColor32Entry; Count: Integer);
 procedure UnpremultiplyLine_SSE41(Src, Dst: PColor32Entry; Count: Integer);
+{$if not defined(FPC)}
+procedure PremultiplyMem_SSE2_Sanyin(Pixels: PColor32Entry; Count: Integer);
+procedure UnpremultiplyMem_SSE2_Sanyin(Pixels: PColor32Entry; Count: Integer);
+{$ifend}
 
 
 {$ifend}
@@ -7706,28 +7710,28 @@ end;
 //------------------------------------------------------------------------------
 (*
   This is an implementation of the merge formula, as described
-  in a paper by Bruce Wallace in 1981. Merging is associative,
-  that is, A over (B over C) = (A over B) over C. The formula is,
+    in a paper by Bruce Wallace in 1981. Merging is associative,
+    that is, A over (B over C) = (A over B) over C. The formula is,
 
-    Ra = Fa + Ba * (1 - Fa)
-    Rc = (Fa * (Fc - Bc * Ba) + Bc * Ba) / Ra
+      Ra = Fa + Ba * (1 - Fa)
+      Rc = (Fa * (Fc - Bc * Ba) + Bc * Ba) / Ra
 
-  where
+    where
 
-    Rc is the resultant color,
-    Ra is the resultant alpha,
-    Fc is the foreground color,
-    Fa is the foreground alpha,
-    Bc is the background color,
-    Ba is the background alpha.
+      Rc is the resultant color,
+      Ra is the resultant alpha,
+      Fc is the foreground color,
+      Fa is the foreground alpha,
+      Bc is the background color,
+      Ba is the background alpha.
 
-  Implementation:
+    Implementation:
 
-    Ra := 1 - (1 - Fa) * (1 - Ba);
-    Wa := Fa / Ra;
-    Rc := Bc + Wa * (Fc - Bc);
+      Ra := 1 - (1 - Fa) * (1 - Ba);
+      Wa := Fa / Ra;
+      Rc := Bc + Wa * (Fc - Bc);
 
-    (1 - Fa) * (1 - Ba) = 1 - Fa - Ba + Fa * Ba = (1 - Ra)
+      (1 - Fa) * (1 - Ba) = 1 - Fa - Ba + Fa * Ba = (1 - Ra)
 *)
 //------------------------------------------------------------------------------
 
@@ -9924,7 +9928,7 @@ end;
 function MergeReg_SSE41(F, B: TColor32): TColor32;
 asm
 {$if defined(TARGET_X86)}
-//
+  //
   // Parameters (x86):
   //   EAX <- F (Foreground)
   //   EDX <- B (Background)
@@ -20125,6 +20129,408 @@ asm
 {$ENDIF}
 end;
 
+{$if not defined(FPC)}
+//------------------------------------------------------------------------------
+// PremultiplyMem_SSE2_Sanyin
+//
+// - Rc = Round(Cc * Ca / 255), exact for R, G and B. Ra = Ca.
+//
+// - Calculates x div 255 as ((x + 128) * 257) shr 16, which is exact.
+//
+// - Transparent and opaque pixels are not checked, the formula handles them and
+//   the check costs as much as the calculation.
+//
+// - Processes 4 pixels per iteration.
+//
+// - FPC is not supported.
+//------------------------------------------------------------------------------
+procedure PremultiplyMem_SSE2_Sanyin(Pixels: PColor32Entry; Count: Integer);
+asm
+{$if defined(TARGET_x86)}
+        // EAX = Pixels, EDX = Count
+        MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM3
+        PSLLD     XMM4, 16              // XMM4 <- 4 x $00FF0000
+        MOVDQA    XMM5, DQWORD PTR [SSE_01010101_ALIGNED]
+        SUB       EDX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [EAX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVDQU    [EAX], XMM0
+        ADD       EAX, 16
+        SUB       EDX, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       EDX, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [EAX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVD      DWORD PTR [EAX], XMM0
+        ADD       EAX, 4
+        DEC       EDX
+        JNZ       @Loop1
+
+@Exit:
+
+{$elseif defined(TARGET_x64)}
+        // RCX = Pixels, EDX = Count
+        MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM4, XMM3
+        PSLLD     XMM4, 16              // XMM4 <- 4 x $00FF0000
+        MOVDQA    XMM5, DQWORD PTR [SSE_01010101_ALIGNED]
+        SUB       EDX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOVDQU    XMM0, [RCX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVDQU    [RCX], XMM0
+        ADD       RCX, 16
+        SUB       EDX, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       EDX, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [RCX]
+        MOVDQA    XMM1, XMM0
+        PSRLW     XMM1, 8               // XMM1 <- [00Ca 00Cg] per pixel
+        PSHUFLW   XMM2, XMM1, $F5
+        PSHUFHW   XMM2, XMM2, $F5       // XMM2 <- [00Ca 00Ca]
+        PAND      XMM0, XMM3            // XMM0 <- [00Cr 00Cb]
+        POR       XMM1, XMM4            // XMM1 <- [00FF 00Cg], alpha * 255 / 255 = alpha
+        PMULLW    XMM0, XMM2
+        PMULLW    XMM1, XMM2
+        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
+        PADDW     XMM1, DQWORD PTR [SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, XMM5            // ((x + 128) * 257) shr 16
+        PMULHUW   XMM1, XMM5
+        PSLLW     XMM1, 8
+        POR       XMM0, XMM1
+        MOVD      DWORD PTR [RCX], XMM0
+        ADD       RCX, 4
+        DEC       EDX
+        JNZ       @Loop1
+
+@Exit:
+
+{$ifend}
+end;
+
+type
+  TUnpremultiplyScale = array[0..255, 0..3] of Single;
+  PUnpremultiplyScale = ^TUnpremultiplyScale;
+
+var
+  UnpremultiplyScaleData: array[0..SizeOf(TUnpremultiplyScale) + 15] of Byte;
+  UnpremultiplyScale: PUnpremultiplyScale; // 16-byte aligned, points into the array above
+
+// Scale of B, G, R and A for each alpha value: 255 / Alpha for the colors and 1 for
+// the alpha. All 0 for alpha = 0.
+procedure BuildUnpremultiplyScale;
+var
+  Alpha, i: Integer;
+begin
+  UnpremultiplyScale := PUnpremultiplyScale((NativeUInt(@UnpremultiplyScaleData) + 15) and not NativeUInt(15));
+
+  for i := 0 to 3 do
+    UnpremultiplyScale[0, i] := 0;
+
+  for Alpha := 1 to 255 do
+  begin
+    for i := 0 to 2 do
+      UnpremultiplyScale[Alpha, i] := 255 / Alpha;
+    UnpremultiplyScale[Alpha, 3] := 1;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// UnpremultiplyMem_SSE2_Sanyin
+//
+// - Rc = Round(Cc * 255 / Ca), exact for R, G and B. Ra = Ca.
+//
+// - Colors larger than alpha (not valid, but possible e.g. after a blur) give 255.
+//
+// - Rounds with Trunc(x + 0.5 + 1/2048), so it doesn't depend on the rounding mode.
+//   1/2048 is larger than the error of the single precision multiplication, and
+//   smaller than the distance of any other result to the next x.5 (1/510).
+//
+// - Blocks of 4 pixels which are all 0, or all opaque, are skipped. Only the alpha
+//   of the first pixel is checked in the main loop; all 4 are checked only if it is
+//   0 or 255.
+//
+// - Processes 4 pixels per iteration.
+//
+// - FPC is not supported.
+//------------------------------------------------------------------------------
+procedure UnpremultiplyMem_SSE2_Sanyin(Pixels: PColor32Entry; Count: Integer);
+asm
+{$if defined(TARGET_x86)}
+        // EAX = Pixels, EDX = Count
+        PUSH      EBX
+        MOV       EBX, UnpremultiplyScale
+        MOV       ECX, $3F002000        // 0.5 + 1/2048
+        MOVD      XMM3, ECX
+        PSHUFD    XMM3, XMM3, 0
+        PXOR      XMM5, XMM5
+        SUB       EDX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOV       ECX, [EAX]
+        ADD       ECX, $01000000        // Alpha 255 -> 0, alpha 0 -> 1
+        CMP       ECX, $02000000        // Below: alpha of the first pixel is 0 or 255
+        JB        @Special
+
+@Convert:
+        MOVDQU    XMM0, [EAX]
+        MOVDQA    XMM2, XMM0
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKHBW XMM2, XMM5
+
+        // Pixels 0 and 1
+        MOVDQA    XMM4, XMM0
+        PUNPCKLWD XMM0, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     ECX, BYTE PTR [EAX + 3]
+        SHL       ECX, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [EBX + ECX]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        MOVZX     ECX, BYTE PTR [EAX + 7]
+        SHL       ECX, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [EBX + ECX]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM0, XMM4
+
+        // Pixels 2 and 3
+        MOVDQA    XMM4, XMM2
+        PUNPCKLWD XMM2, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     ECX, BYTE PTR [EAX + 11]
+        SHL       ECX, 4
+        CVTDQ2PS  XMM2, XMM2
+        MULPS     XMM2, [EBX + ECX]
+        ADDPS     XMM2, XMM3
+        CVTTPS2DQ XMM2, XMM2
+        MOVZX     ECX, BYTE PTR [EAX + 15]
+        SHL       ECX, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [EBX + ECX]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM2, XMM4
+
+        PACKUSWB  XMM0, XMM2
+        MOVDQU    [EAX], XMM0
+
+@Next4:
+        ADD       EAX, 16
+        SUB       EDX, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       EDX, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [EAX]
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKLWD XMM0, XMM5
+        MOVZX     ECX, BYTE PTR [EAX + 3]
+        SHL       ECX, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [EBX + ECX]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        PACKSSDW  XMM0, XMM0
+        PACKUSWB  XMM0, XMM0
+        MOVD      DWORD PTR [EAX], XMM0
+        ADD       EAX, 4
+        DEC       EDX
+        JNZ       @Loop1
+
+@Exit:
+        POP       EBX
+        RET
+
+@Special: // First pixel is transparent or opaque: check all 4
+        MOVDQU    XMM0, [EAX]
+        PXOR      XMM2, XMM2
+        PCMPEQD   XMM2, XMM0
+        PMOVMSKB  ECX, XMM2
+        CMP       ECX, $FFFF
+        JE        @Next4                // All 4 pixels are 0
+        PCMPEQD   XMM1, XMM1
+        PSRLD     XMM1, 8               // XMM1 <- 4 x $00FFFFFF
+        PCMPEQD   XMM2, XMM2
+        POR       XMM0, XMM1
+        PCMPEQD   XMM0, XMM2
+        PMOVMSKB  ECX, XMM0
+        CMP       ECX, $FFFF
+        JE        @Next4                // All 4 pixels are opaque
+        JMP       @Convert
+
+{$elseif defined(TARGET_x64)}
+        // RCX = Pixels, EDX = Count
+        MOV       R8, UnpremultiplyScale
+        MOV       EAX, $3F002000        // 0.5 + 1/2048
+        MOVD      XMM3, EAX
+        PSHUFD    XMM3, XMM3, 0
+        PXOR      XMM5, XMM5
+        SUB       EDX, 4
+        JL        @Tail
+
+@Loop4: // 4 pixels per iteration
+        MOV       EAX, [RCX]
+        ADD       EAX, $01000000        // Alpha 255 -> 0, alpha 0 -> 1
+        CMP       EAX, $02000000        // Below: alpha of the first pixel is 0 or 255
+        JB        @Special
+
+@Convert:
+        MOVDQU    XMM0, [RCX]
+        MOVDQA    XMM2, XMM0
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKHBW XMM2, XMM5
+
+        // Pixels 0 and 1
+        MOVDQA    XMM4, XMM0
+        PUNPCKLWD XMM0, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     EAX, BYTE PTR [RCX + 3]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [R8 + RAX]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        MOVZX     EAX, BYTE PTR [RCX + 7]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [R8 + RAX]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM0, XMM4
+
+        // Pixels 2 and 3
+        MOVDQA    XMM4, XMM2
+        PUNPCKLWD XMM2, XMM5
+        PUNPCKHWD XMM4, XMM5
+        MOVZX     EAX, BYTE PTR [RCX + 11]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM2, XMM2
+        MULPS     XMM2, [R8 + RAX]
+        ADDPS     XMM2, XMM3
+        CVTTPS2DQ XMM2, XMM2
+        MOVZX     EAX, BYTE PTR [RCX + 15]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM4, XMM4
+        MULPS     XMM4, [R8 + RAX]
+        ADDPS     XMM4, XMM3
+        CVTTPS2DQ XMM4, XMM4
+        PACKSSDW  XMM2, XMM4
+
+        PACKUSWB  XMM0, XMM2
+        MOVDQU    [RCX], XMM0
+
+@Next4:
+        ADD       RCX, 16
+        SUB       EDX, 4
+        JGE       @Loop4
+
+@Tail:
+        ADD       EDX, 4                // Remaining pixels: 0..3
+        JLE       @Exit
+
+@Loop1:
+        MOVD      XMM0, DWORD PTR [RCX]
+        PUNPCKLBW XMM0, XMM5
+        PUNPCKLWD XMM0, XMM5
+        MOVZX     EAX, BYTE PTR [RCX + 3]
+        SHL       EAX, 4
+        CVTDQ2PS  XMM0, XMM0
+        MULPS     XMM0, [R8 + RAX]
+        ADDPS     XMM0, XMM3
+        CVTTPS2DQ XMM0, XMM0
+        PACKSSDW  XMM0, XMM0
+        PACKUSWB  XMM0, XMM0
+        MOVD      DWORD PTR [RCX], XMM0
+        ADD       RCX, 4
+        DEC       EDX
+        JNZ       @Loop1
+
+@Exit:
+        RET
+
+@Special: // First pixel is transparent or opaque: check all 4
+        MOVDQU    XMM0, [RCX]
+        PXOR      XMM2, XMM2
+        PCMPEQD   XMM2, XMM0
+        PMOVMSKB  EAX, XMM2
+        CMP       EAX, $FFFF
+        JE        @Next4                // All 4 pixels are 0
+        PCMPEQD   XMM1, XMM1
+        PSRLD     XMM1, 8               // XMM1 <- 4 x $00FFFFFF
+        PCMPEQD   XMM2, XMM2
+        POR       XMM0, XMM1
+        PCMPEQD   XMM0, XMM2
+        PMOVMSKB  EAX, XMM0
+        CMP       EAX, $FFFF
+        JE        @Next4                // All 4 pixels are opaque
+        JMP       @Convert
+
+{$ifend}
+end;
+{$ifend}
+
 
 
 {$ifend}
@@ -20314,6 +20720,11 @@ begin
 {$if declared(UnpremultiplyMem_SSE2)}
   BlendRegistry[@@UnpremultiplyMem].Add(@UnpremultiplyMem_SSE2, [isSSE2]).Name := 'UnpremultiplyMem_SSE2';
 {$ifend}
+{$if not defined(FPC)}
+  // Better priority: exact, and faster than the SSE4.1 versions
+  BlendRegistry[@@PremultiplyMem].Add(@PremultiplyMem_SSE2_Sanyin, [isSSE2], BindingPriorityBetter).Name := 'PremultiplyMem_SSE2_Sanyin';
+  BlendRegistry[@@UnpremultiplyMem].Add(@UnpremultiplyMem_SSE2_Sanyin, [isSSE2], BindingPriorityBetter).Name := 'UnpremultiplyMem_SSE2_Sanyin';
+{$ifend}
 
 {$ifend}
 end;
@@ -20367,5 +20778,8 @@ initialization
   BuildMergeWeightTable14;
 {$if not defined(PUREPASCAL)}
   InitUnpremultiplyTable;
+{$if not defined(FPC)}
+  BuildUnpremultiplyScale;
+{$ifend}
 {$ifend}
 end.
