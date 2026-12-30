@@ -10,7 +10,10 @@ uses
   GR32,
   GR32_LowLevel,
   GR32_Blurs,
-  GR32.Blur;
+  GR32.Blur,
+  GR32.Blur.DraftBlur,
+  GR32.Blur.HogenauerCIC,
+  GR32.Blur.FastBox;
 
 //------------------------------------------------------------------------------
 
@@ -40,7 +43,7 @@ end;
 type
   TBitmap32Cracker = class(TCustomBitmap32);
 
-procedure BenchmarkBlur(Blur: TBlurInplace32Proc; const state: TState); overload;
+procedure BenchmarkInplaceBlur(Blur: TBlurInplace32Proc; const state: TState); overload;
 begin
   var Width: integer:= state[0];
   var Height: integer := state[1];
@@ -62,7 +65,7 @@ end;
 
 //------------------------------------------------------------------------------
 
-procedure NoBlur(ASource, ADest: TBitmap32; Radius: TFloat);
+procedure NoBlur(ASource, ADest: TCustomBitmap32; Radius: TFloat);
 begin
   TBitmap32Cracker(ASource).CopyMapTo(ADest);
 end;
@@ -80,19 +83,34 @@ begin
     BenchmarkBlur(Blur32Proc, state)
   else
   if (Assigned(BlurInplace32Proc)) then
-    BenchmarkBlur(BlurInplace32Proc, state)
+    BenchmarkInplaceBlur(BlurInplace32Proc, state)
   else
     raise Exception.Create('Missing Blur32 implementation');
 end;
 
+procedure BenchmarkDraftBlur32(const state: TState);
+begin
+  BenchmarkBlur(DraftBlur32, state);
+end;
+
+procedure BenchmarkHogenauerBlur32(const state: TState);
+begin
+  BenchmarkBlur(HogenauerBlur32, state);
+end;
+
+procedure BenchmarkFastBoxBlur32(const state: TState);
+begin
+  BenchmarkBlur(FastBoxBlur32, state);
+end;
+
 procedure BenchmarkOldGaussianBlur(const state: TState);
 begin
-  BenchmarkBlur(GaussianBlur, state);
+  BenchmarkInplaceBlur(GaussianBlur, state);
 end;
 
 procedure BenchmarkOldFastBlur(const state: TState);
 begin
-  BenchmarkBlur(FastBlur, state);
+  BenchmarkInplaceBlur(FastBlur, state);
 end;
 
 //------------------------------------------------------------------------------
@@ -100,7 +118,7 @@ end;
 const
   Sizes: array of integer = [256, 1024, 4096, 8192];
   Radii: array of integer = [2, 8, 32, 64];
-  Implementations: array[0..3] of
+  Implementations: array[0..6] of
     record
       Proc: TFunction;
       Name: string;
@@ -108,6 +126,9 @@ const
     end = (
       (Proc: BenchmarkNoBlur32; Name: 'MemCopy (no blur)'; Slow: False),
       (Proc: BenchmarkBlur32; Name: 'Blur32'; Slow: False),
+      (Proc: BenchmarkDraftBlur32; Name: 'DraftBlur32'; Slow: False),
+      (Proc: BenchmarkHogenauerBlur32; Name: 'HogenauerBlur32'; Slow: False),
+      (Proc: BenchmarkFastBoxBlur32; Name: 'FastBoxBlur32'; Slow: False),
       (Proc: BenchmarkOldGaussianBlur; Name: 'GaussianBlur'; Slow: True),
       (Proc: BenchmarkOldFastBlur; Name: 'FastBlur'; Slow: False)
     );

@@ -58,9 +58,9 @@ https://web.archive.org/web/20200811093037/http://incubator.quasimondo.com/proce
 https://underdestruction.com/2004/02/25/stackblur-2004/
 
 *)
-procedure GaussianBlur(Bitmap32: TBitmap32; Radius: TFloat); overload; deprecated 'Use Blur32 in GR32.Blur instead';
-procedure GaussianBlur(Bitmap32: TBitmap32; Radius: TFloat; const Bounds: TRect); overload; deprecated 'Use Blur32 in GR32.Blur instead';
-procedure GaussianBlur(Bitmap32: TBitmap32; Radius: TFloat; const BlurRegion: TArrayOfFloatPoint); overload; deprecated 'Use Blur32 in GR32.Blur instead';
+procedure GaussianBlur(Bitmap32: TCustomBitmap32; Radius: TFloat); overload; deprecated 'Use Blur32 in GR32.Blur instead';
+procedure GaussianBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const Bounds: TRect); overload; deprecated 'Use Blur32 in GR32.Blur instead';
+procedure GaussianBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const BlurRegion: TArrayOfFloatPoint); overload; deprecated 'Use Blur32 in GR32.Blur instead';
 
 procedure GaussianBlurGamma(Bitmap32: TBitmap32; Radius: TFloat); overload; deprecated 'Use GammaBlur32 in GR32.Blur instead';
 procedure GaussianBlurGamma(Bitmap32: TBitmap32; Radius: TFloat; const Bounds: TRect); overload; deprecated 'Use Blur32 in GR32.Blur instead';
@@ -71,9 +71,9 @@ procedure GaussianBlurGamma(Bitmap32: TBitmap32; Radius: TFloat; const BlurRegio
 FastBlur: Three pass box blur
 
 *)
-procedure FastBlur(Bitmap32: TBitmap32; Radius: TFloat); overload; deprecated 'Use Blur32 in GR32.Blur instead';
-procedure FastBlur(Bitmap32: TBitmap32; Radius: TFloat; const Bounds: TRect); overload; deprecated 'Use Blur32 in GR32.Blur instead';
-procedure FastBlur(Bitmap32: TBitmap32; Radius: TFloat; const BlurRegion: TArrayOfFloatPoint); overload; deprecated 'Use Blur32 in GR32.Blur instead';
+procedure FastBlur(Bitmap32: TCustomBitmap32; Radius: TFloat); overload; deprecated 'Use Blur32 in GR32.Blur instead';
+procedure FastBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const Bounds: TRect); overload; deprecated 'Use Blur32 in GR32.Blur instead';
+procedure FastBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const BlurRegion: TArrayOfFloatPoint); overload; deprecated 'Use Blur32 in GR32.Blur instead';
 
 procedure FastBlurGamma(Bitmap32: TBitmap32; Radius: TFloat); overload; deprecated 'Use GammaBlur32 in GR32.Blur instead';
 procedure FastBlurGamma(Bitmap32: TBitmap32; Radius: TFloat; const Bounds: TRect); overload; deprecated 'Use GammaBlur32 in GR32.Blur instead';
@@ -174,12 +174,12 @@ end;
 
 {$R-}
 
-procedure GaussianBlur(Bitmap32: TBitmap32; Radius: TFloat);
+procedure GaussianBlur(Bitmap32: TCustomBitmap32; Radius: TFloat);
 begin
   GaussianBlur(Bitmap32, Radius, Bitmap32.BoundsRect);
 end;
 
-procedure GaussianBlur(Bitmap32: TBitmap32; Radius: TFloat; const Bounds: TRect);
+procedure GaussianBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const Bounds: TRect);
 var
   Q, I, J, X, Y, ImageWidth, RowOffset, RadiusI: Integer;
   RecLeft, RecTop, RecRight, RecBottom: Integer;
@@ -293,7 +293,7 @@ begin
   end;
 end;
 
-procedure GaussianBlur(Bitmap32: TBitmap32; Radius: TFloat;
+procedure GaussianBlur(Bitmap32: TCustomBitmap32; Radius: TFloat;
   const BlurRegion: TArrayOfFloatPoint);
 var
   Q, I, J, X, Y, ImageWidth, RowOffset, RadiusI: Integer;
@@ -719,12 +719,12 @@ end;
 
 { FastBlur }
 
-procedure FastBlur(Bitmap32: TBitmap32; Radius: TFloat);
+procedure FastBlur(Bitmap32: TCustomBitmap32; Radius: TFloat);
 begin
   FastBlur(Bitmap32, Radius, Bitmap32.BoundsRect);
 end;
 
-procedure FastBlur(Bitmap32: TBitmap32; Radius: TFloat; const Bounds: TRect);
+procedure FastBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const Bounds: TRect);
 var
   LL, RR, TT, BB, XX, YY, I, J, X, Y, RadiusI, Passes: Integer;
   RecLeft, RecTop, RecRight, RecBottom: Integer;
@@ -898,7 +898,7 @@ begin
   end;
 end;
 
-procedure FastBlur(Bitmap32: TBitmap32; Radius: TFloat; const BlurRegion: TArrayOfFloatPoint);
+procedure FastBlur(Bitmap32: TCustomBitmap32; Radius: TFloat; const BlurRegion: TArrayOfFloatPoint);
 var
   LL, RR, TT, BB, XX, YY, I, J, X, Y, RadiusI, Passes: Integer;
   RecLeft, RecTop, RecRight, RecBottom: Integer;
