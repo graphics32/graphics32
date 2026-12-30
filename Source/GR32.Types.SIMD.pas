@@ -124,8 +124,6 @@ const
 procedure SSE_FF00FF00_ALIGNED;
 // 8 x $00FF
 procedure SSE_00FF00FF_ALIGNED;
-// 4 x $000000FF
-procedure SSE_000000FF_ALIGNED;
 // 8 x 257 for use in x div 255 = ((x + 128) * 257) >> 16
 procedure SSE_01010101_ALIGNED;
 // 8 x 128 for use in x div 255 = ((x + 128) * 257) >> 16
@@ -184,17 +182,6 @@ asm
 {$endif}
   dw $00FF, $00FF, $00FF, $00FF
   dw $00FF, $00FF, $00FF, $00FF
-end;
-
-// 4 x $000000FF
-procedure SSE_000000FF_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
-asm
-{$ifdef FPC}
-  ALIGN 16
-{$else}
-  .ALIGN 16
-{$endif}
-  dd $000000FF, $000000FF, $000000FF, $000000FF
 end;
 
 // 8 x 257
