@@ -248,7 +248,8 @@ asm
 {$if defined(TARGET_x86)}
   // EAX - Color X
   // [EDX] - Color Y
-  // Result := W * (X - Y) + Y
+  // Result := W * (X - Y) + Y, with destination alpha forced to $FF
+  // (matching BlendMem_Pas and BlendReg_SSE2).
 
         TEST      EAX,$FF000000
         JZ        @1
@@ -270,14 +271,19 @@ asm
         PADDW     XMM2,XMM0
         PSRLW     XMM2,8
         PACKUSWB  XMM2,XMM3
-        MOVD      [EDX],XMM2
+        MOVD      EAX,XMM2
+        // Force opaque destination alpha; blending the alpha channel above
+        // would otherwise compute Fa*Fa + (1-Fa)*Ba and drop $FF to < $FF.
+        OR        EAX,$FF000000
+        MOV       [EDX],EAX
 
 @1:     RET
 @2:     MOV       [EDX], EAX
 {$elseif defined(TARGET_x64)}
   // ECX - Color X
-  // [EDX] - Color Y
-  // Result := W * (X - Y) + Y
+  // [RDX] - Color Y
+  // Result := W * (X - Y) + Y, with destination alpha forced to $FF
+  // (matching BlendMem_Pas and BlendReg_SSE2).
 
         TEST      ECX,$FF000000
         JZ        @1
@@ -303,7 +309,11 @@ asm
         PADDW     XMM2,XMM0
         PSRLW     XMM2,8
         PACKUSWB  XMM2,XMM3
-        MOVD      [RDX],XMM2
+        MOVD      EAX,XMM2
+        // Force opaque destination alpha; blending the alpha channel above
+        // would otherwise compute Fa*Fa + (1-Fa)*Ba and drop $FF to < $FF.
+        OR        EAX,$FF000000
+        MOV       [RDX],EAX
 
 @1:     RET
 @2:     MOV       [RDX], ECX
