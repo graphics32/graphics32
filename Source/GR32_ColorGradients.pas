@@ -532,10 +532,11 @@ type
 
     FDeltaCenter: TFloatPoint;
     FDeltaRadius: TFloat;
-    FPolynomA: TFloat;
-    FPolynomAInv: TFLoat;
-    FRadius12: TFloat;
-    FRadius1Sqr: TFloat;
+    FPolynomA: Double;
+    FPolynomAInv: Double;
+    FRadius12: Double;
+    FRadius1Sqr: Double;
+    FHasPolynomA: Boolean;
 
     procedure SetRadius1(const Value: TFloat);
     procedure SetRadius2(const Value: TFloat);
@@ -3521,7 +3522,7 @@ end;
 
 procedure TRadialExGradientSampler.SetRadius1(const Value: TFloat);
 begin
-  if (FRadius1 <> Value) and (Value > 0) then
+  if (FRadius1 <> Value) and (Value >= 0) then
   begin
     FRadius1 := Value;
     FInitialized := False;
@@ -3530,7 +3531,7 @@ end;
 
 procedure TRadialExGradientSampler.SetRadius2(const Value: TFloat);
 begin
-  if (FRadius2 <> Value) and (Value > 0) then
+  if (FRadius2 <> Value) and (Value >= 0) then
   begin
     FRadius2 := Value;
     FInitialized := False;
@@ -3548,56 +3549,92 @@ procedure TRadialExGradientSampler.UpdateInternals;
 begin
   inherited;
 
-  // Calculate difference between the two circles
+  // Calculate difference between the two circles:
+  //   C(t) = Center1 + t * DeltaCenter
+  //   r(t) = Radius1 + t * DeltaRadius
+  // A point p = P - Center1 lies on circle t when:
+  //   A * t^2 - 2 * B * t + C = 0
+  // where A = |DeltaCenter|^2 - DeltaRadius^2,
+  //       B = p . DeltaCenter + Radius1 * DeltaRadius,
+  //       C = |p|^2 - Radius1^2.
   FDeltaCenter := FCenter2 - FCenter1;
   FDeltaRadius := FRadius2 - FRadius1;
 
-  FPolynomA := Sqr(FDeltaCenter.x) + Sqr(FDeltaCenter.y) - Sqr(FDeltaRadius);
-  FPolynomAInv := 1 / FPolynomA;
-  FRadius12 := FRadius1 * FDeltaRadius;
-  FRadius1Sqr := Sqr(FRadius1);
+  FPolynomA := Double(FDeltaCenter.X) * Double(FDeltaCenter.X) +
+               Double(FDeltaCenter.Y) * Double(FDeltaCenter.Y) -
+               Double(FDeltaRadius) * Double(FDeltaRadius);
+  FHasPolynomA := Abs(FPolynomA) > 1e-12;
+  if FHasPolynomA then
+    FPolynomAInv := 1.0 / FPolynomA
+  else
+    FPolynomAInv := 0.0;
+  FRadius12 := Double(FRadius1) * Double(FDeltaRadius);
+  FRadius1Sqr := Double(FRadius1) * Double(FRadius1);
 end;
 
 function TRadialExGradientSampler.GetSampleFloat(X, Y: TFloat): TColor32;
 var
-  p: TFloatPoint;
-  B, C, D: TFloat;
-  Omega: TFloat;
-  SqrtD: TFloat;
-  Index: integer;
+  B, C, D, SqrtD: Double;
+  Omega, Omega2: Double;
+  Index: Integer;
 begin
   Transform(X, Y);
 
-  p := FloatPoint(X, Y);
-  B := Dot(p, FDeltaCenter) + FRadius12;
-  C := Dot(p, p) - FRadius1Sqr;
+  B := Double(X) * Double(FDeltaCenter.X) + Double(Y) * Double(FDeltaCenter.Y) + FRadius12;
+  C := Double(X) * Double(X) + Double(Y) * Double(Y) - FRadius1Sqr;
 
-  if (Abs(FPolynomA) > 0.0000001) then
+  if FHasPolynomA then
   begin
-    // Discriminant
-    D := Sqr(B) - (FPolynomA * C);
+    // Discriminant (divided by 4)
+    D := B * B - FPolynomA * C;
 
-    if (D < 0) then
-      Exit(FGradientLUT.Color32Ptr^[FLutMask]);
+    // Points outside the cone defined by the two circles are unpainted (transparent)
+    if D < 0.0 then
+      Exit(0);
 
     SqrtD := Sqrt(D);
+    // Ensure Omega is the larger root and Omega2 is the smaller root regardless of the sign of A
+    if FPolynomA < 0.0 then
+      SqrtD := -SqrtD;
 
-    // First root
     Omega := (B + SqrtD) * FPolynomAInv;
-
-    if (Omega < 0) or (Omega > 1) then
-      // Second root
-      Omega := (B - SqrtD) * FPolynomAInv;
+    // Per HTML5 Canvas / SVG 2 / COLRv1, pick the largest root t with r(t) >= 0
+    if Double(FRadius1) + Omega * Double(FDeltaRadius) < 0.0 then
+    begin
+      Omega2 := (B - SqrtD) * FPolynomAInv;
+      if Double(FRadius1) + Omega2 * Double(FDeltaRadius) < 0.0 then
+        Exit(0);
+      Omega := Omega2;
+    end;
   end else
   begin
+    // Tangent circles (|DeltaCenter| = |DeltaRadius|) or identical circles:
+    // linear equation -2 * B * t + C = 0
+    if Abs(B) <= 1e-12 then
+      Exit(0);
+
     Omega := 0.5 * C / B;
-    if (Omega < 0) or (Omega > 1) then
+    if Double(FRadius1) + Omega * Double(FDeltaRadius) < 0.0 then
       Exit(0);
   end;
 
-  Index := Round(Omega * FLutMask);
-
-  Result := FGradientLUT.Color32Ptr^[FWrapProc(Index, FLutMask)];
+  if WrapMode = wmClamp then
+  begin
+    if Omega <= 0.0 then
+      Exit(FLutPtr^[0]);
+    if Omega >= 1.0 then
+      Exit(FLutPtr^[FLutMask]);
+    Index := Round(Omega * FLutMask);
+    Result := FLutPtr^[Index];
+  end else
+  begin
+    // Reduce large parameter values modulo 2 to prevent Integer overflow in Round()
+    // while preserving both period-1 (wmRepeat) and period-2 (wmMirror/wmReflect) modes.
+    if Abs(Omega) > 1e4 then
+      Omega := Omega - 2.0 * Floor(Omega * 0.5);
+    Index := Round(Omega * FLutMask);
+    Result := FLutPtr^[FWrapProc(Index, FLutMask)];
+  end;
 end;
 
 { TCustomCenterRadiusAngleLutGradientSampler }
