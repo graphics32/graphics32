@@ -1,0 +1,25 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal point outside circle with gradientTransform and transform</title>
+    <!--
+        Combines an outside focal point radial gradient with both a non-uniform
+        gradientTransform and a skewed element transform.
+    -->
+    <defs>
+        <radialGradient id="rg1" gradientUnits="userSpaceOnUse"
+                        cx="95" cy="100" r="40" fx="155" fy="135"
+                        gradientTransform="rotate(25 100 100) scale(1.15 0.8)"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#ffe66d"/>
+            <stop offset="0.5" stop-color="#ff6b6b"/>
+            <stop offset="1" stop-color="#2b2d42"/>
+        </radialGradient>
+    </defs>
+
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#e8eef2"/>
+    <rect id="rect1" x="40" y="30" width="120" height="140"
+          fill="url(#rg1)" stroke="#333" stroke-width="1"
+          transform="translate(30 0) skewX(-15)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

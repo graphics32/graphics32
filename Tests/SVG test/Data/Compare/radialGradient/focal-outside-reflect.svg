@@ -1,0 +1,25 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal point outside circle (spreadMethod=reflect)</title>
+    <!--
+        SVG 2 two-circle radial gradient with focal point outside the end circle
+        (|F - C| > r) and spreadMethod="reflect".
+        Inside the tangent cone, t > 1 mirrors back and forth; outside the cone is transparent.
+    -->
+    <defs>
+        <radialGradient id="rg1" gradientUnits="userSpaceOnUse"
+                        cx="90" cy="90" r="45" fx="165" fy="140"
+                        spreadMethod="reflect">
+            <stop offset="0" stop-color="#fff700"/>
+            <stop offset="0.4" stop-color="#ff6a00"/>
+            <stop offset="0.8" stop-color="#1e64c8"/>
+            <stop offset="1" stop-color="#0b1a3d"/>
+        </radialGradient>
+    </defs>
+
+    <!-- Background to make transparent outside-cone region visible -->
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#e6edf5"/>
+    <rect id="rect1" x="10" y="10" width="180" height="180" fill="url(#rg1)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

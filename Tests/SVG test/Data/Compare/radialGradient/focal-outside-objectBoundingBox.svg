@@ -1,0 +1,24 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal point outside circle (objectBoundingBox non-square)</title>
+    <!--
+        SVG 2 two-circle radial gradient using gradientUnits="objectBoundingBox"
+        on a non-square rectangle (160x100).
+        In objectBoundingBox space: C=(0.5, 0.5), r=0.3, F=(0.95, 0.8),
+        so |F - C| = 0.5408 > 0.3. Non-uniform scaling maps the circles to ellipses.
+    -->
+    <defs>
+        <radialGradient id="rg1" gradientUnits="objectBoundingBox"
+                        cx="0.5" cy="0.5" r="0.3" fx="0.95" fy="0.8"
+                        spreadMethod="reflect">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.5" stop-color="#2980b9"/>
+            <stop offset="1" stop-color="#1a1a2e"/>
+        </radialGradient>
+    </defs>
+
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#f0ece2"/>
+    <rect id="rect1" x="20" y="50" width="160" height="100" fill="url(#rg1)" stroke="#444" stroke-width="1"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

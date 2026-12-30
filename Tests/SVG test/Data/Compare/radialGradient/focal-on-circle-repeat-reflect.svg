@@ -1,0 +1,32 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal point on circle boundary (repeat and reflect)</title>
+    <!--
+        Degenerate tangent-circle case (|F - C| == r, A == 0) with spreadMethod="repeat"
+        (top) and spreadMethod="reflect" (bottom).
+    -->
+    <defs>
+        <radialGradient id="rg-repeat" gradientUnits="userSpaceOnUse"
+                        cx="100" cy="55" r="25" fx="125" fy="55"
+                        spreadMethod="repeat">
+            <stop offset="0" stop-color="#fff04d"/>
+            <stop offset="0.5" stop-color="#d9381e"/>
+            <stop offset="1" stop-color="#221144"/>
+        </radialGradient>
+
+        <radialGradient id="rg-reflect" gradientUnits="userSpaceOnUse"
+                        cx="100" cy="145" r="25" fx="125" fy="145"
+                        spreadMethod="reflect">
+            <stop offset="0" stop-color="#fff04d"/>
+            <stop offset="0.5" stop-color="#d9381e"/>
+            <stop offset="1" stop-color="#221144"/>
+        </radialGradient>
+    </defs>
+
+    <!-- Background to make transparent half-plane visible -->
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#e6edf5"/>
+    <rect id="rect-top" x="10" y="10" width="180" height="85" fill="url(#rg-repeat)"/>
+    <rect id="rect-bottom" x="10" y="105" width="180" height="85" fill="url(#rg-reflect)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

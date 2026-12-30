@@ -54,6 +54,12 @@
 // (all four values are inward offsets from their respective viewport edges).
 {-$define SVG32_CSS21}
 
+// Define SVG32_SVG11_RADIAL_CLAMP to clamp radialGradient focal points (fx, fy)
+// that lie outside the outer circle (cx, cy, r) onto the circle boundary per
+// SVG 1.1 §13.2.3 (matching Inkscape). When not defined, SVG 2 two-circle
+// conical radial gradient semantics are used (matching Firefox, Chrome, resvg).
+{-$define SVG32_SVG11_RADIAL_CLAMP}
+
 // Define SVG32_FIREFOX to mimic Firefox's behavior in the cases where it differs
 // from the SVG1.1 or SVG2 specs.
 {-$define SVG32_FIREFOX}
@@ -64,6 +70,7 @@
 
 {$if defined(SVG32_INKSCAPE)}
 {$undef SVG32_FIREFOX}
+{$define SVG32_SVG11_RADIAL_CLAMP}
 {$ifend}
 
 

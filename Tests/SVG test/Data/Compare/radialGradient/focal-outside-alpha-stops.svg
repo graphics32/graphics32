@@ -1,0 +1,31 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal point outside circle with semi-transparent stops</title>
+    <!--
+        Exercises alpha blending of semi-transparent stops inside the cone
+        alongside full transparency outside the cone, rendered over a striped backdrop.
+    -->
+    <defs>
+        <radialGradient id="rg1" gradientUnits="userSpaceOnUse"
+                        cx="90" cy="95" r="45" fx="165" fy="140"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#ff0055" stop-opacity="0.95"/>
+            <stop offset="0.45" stop-color="#00cc88" stop-opacity="0.25"/>
+            <stop offset="1" stop-color="#0033aa" stop-opacity="0.85"/>
+        </radialGradient>
+    </defs>
+
+    <!-- Striped backdrop to clearly show alpha blending and outside-cone transparency -->
+    <rect x="0" y="0" width="200" height="200" fill="#ffffff"/>
+    <g fill="#cfd8e3">
+        <rect x="0" y="0" width="200" height="20"/>
+        <rect x="0" y="40" width="200" height="20"/>
+        <rect x="0" y="80" width="200" height="20"/>
+        <rect x="0" y="120" width="200" height="20"/>
+        <rect x="0" y="160" width="200" height="20"/>
+    </g>
+
+    <rect id="rect1" x="10" y="10" width="180" height="180" fill="url(#rg1)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

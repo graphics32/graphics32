@@ -1,0 +1,49 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal point transition across circle boundary</title>
+    <!--
+        Four quadrants comparing focal distance |F - C| relative to r = 30:
+        - Top-left:     |F - C| = 27.0 (0.90 * r, inside circle)
+        - Top-right:    |F - C| = 29.7 (0.99 * r, just inside circle)
+        - Bottom-left:  |F - C| = 30.0 (1.00 * r, on boundary / tangent circles)
+        - Bottom-right: |F - C| = 36.0 (1.20 * r, outside circle / cone)
+    -->
+    <defs>
+        <radialGradient id="rg-in-90" gradientUnits="userSpaceOnUse"
+                        cx="50" cy="50" r="30" fx="77" fy="50" spreadMethod="pad">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.5" stop-color="#3a86ff"/>
+            <stop offset="1" stop-color="#14213d"/>
+        </radialGradient>
+
+        <radialGradient id="rg-in-99" gradientUnits="userSpaceOnUse"
+                        cx="150" cy="50" r="30" fx="179.7" fy="50" spreadMethod="pad">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.5" stop-color="#3a86ff"/>
+            <stop offset="1" stop-color="#14213d"/>
+        </radialGradient>
+
+        <radialGradient id="rg-on-100" gradientUnits="userSpaceOnUse"
+                        cx="50" cy="150" r="30" fx="80" fy="150" spreadMethod="pad">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.5" stop-color="#3a86ff"/>
+            <stop offset="1" stop-color="#14213d"/>
+        </radialGradient>
+
+        <radialGradient id="rg-out-120" gradientUnits="userSpaceOnUse"
+                        cx="150" cy="150" r="30" fx="186" fy="150" spreadMethod="pad">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.5" stop-color="#3a86ff"/>
+            <stop offset="1" stop-color="#14213d"/>
+        </radialGradient>
+    </defs>
+
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#ececec"/>
+
+    <rect x="6" y="6" width="91" height="91" fill="url(#rg-in-90)" stroke="#888" stroke-width="0.5"/>
+    <rect x="103" y="6" width="91" height="91" fill="url(#rg-in-99)" stroke="#888" stroke-width="0.5"/>
+    <rect x="6" y="103" width="91" height="91" fill="url(#rg-on-100)" stroke="#888" stroke-width="0.5"/>
+    <rect x="103" y="103" width="91" height="91" fill="url(#rg-out-120)" stroke="#888" stroke-width="0.5"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

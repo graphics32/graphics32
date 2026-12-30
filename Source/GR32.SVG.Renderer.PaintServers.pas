@@ -33,6 +33,7 @@
 interface
 
 {$include GR32.inc}
+{$include GR32_SVG.inc}
 
 uses
   SysUtils, Classes, Math, Types,
@@ -494,6 +495,10 @@ var
   RadialNode: TSvgRadialGradientNode;
   cx, cy, r, fx, fy: Single;
   RadialFiller: TSVGRadialGradientPolygonFiller;
+{$if not defined(SVG32_SVG11_RADIAL_CLAMP)}
+  RadialExFiller: TRadialExGradientPolygonFiller;
+  FocalDistSqr: Double;
+{$ifend}
   Transform, TotalTransform, BboxMat: TFloatMatrixHelper;
   LUT: TColor32LookupTable;
 begin
@@ -540,6 +545,36 @@ begin
   end;
 
   LUT := GetCachedLUT(ARenderer, AGradNode, AOpacity);
+
+{$if not defined(SVG32_SVG11_RADIAL_CLAMP)}
+  // Per SVG 2 §13.2.3, when the focal point (fx, fy) lies on or outside the
+  // outer circle (cx, cy, r), render using the two-circle conical gradient
+  // filler instead of clamping the focal point inside the circle.
+  // Normal in-circle gradients continue using the faster TSVGRadialGradientPolygonFiller.
+  if (r > 0) then
+  begin
+    FocalDistSqr := Sqr(Double(fx) - Double(cx)) + Sqr(Double(fy) - Double(cy));
+    if (FocalDistSqr >= Sqr(Double(r))) then
+    begin
+      RadialExFiller := TRadialExGradientPolygonFiller.Create(LUT);
+      try
+        RadialExFiller.Center1 := FloatPoint(fx, fy);
+        RadialExFiller.Radius1 := 0;
+        RadialExFiller.Center2 := FloatPoint(cx, cy);
+        RadialExFiller.Radius2 := r;
+        RadialExFiller.TransformMatrix := TotalTransform.Matrix;
+        RadialExFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
+      except
+        RadialExFiller.Free;
+        raise;
+      end;
+
+      Result := RadialExFiller;
+      Exit;
+    end;
+  end;
+{$ifend}
+
   RadialFiller := TSVGRadialGradientPolygonFiller.Create(LUT);
   try
     // Pass the gradient-space circle and focal point along with TotalTransform so
