@@ -46,8 +46,8 @@ uses
 {$ifdef FPC}
   Graphics,
 {$else FPC}
-  Jpeg,
-  JConsts,
+  Vcl.Imaging.jpeg,
+  Vcl.Imaging.JConsts,
 {$endif FPC}
   GR32.ImageFormats,
   GR32.ImageFormats.TGraphic;

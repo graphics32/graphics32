@@ -55,7 +55,7 @@ uses
   SysUtils,
 {$ifend}
   Classes,
-  PngImage,
+  Vcl.Imaging.PngImage,
   Graphics,
   GR32,
   GR32.ImageFormats;

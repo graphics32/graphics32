@@ -45,8 +45,8 @@ uses
   Classes,
   Generics.Defaults,
   Generics.Collections,
-  GIFImg,
-  GIFConsts,
+  Vcl.Imaging.GIFImg,
+  Vcl.Imaging.GIFConsts,
   GR32,
 {$endif FPC}
   GR32.ImageFormats,
