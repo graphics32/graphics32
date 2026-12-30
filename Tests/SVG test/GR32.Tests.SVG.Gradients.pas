@@ -58,6 +58,7 @@ type
     procedure TestZeroDimensionsObjectBoundingBoxGradientFallback;
     procedure TestRadialGradientZeroRadius;
     procedure TestLinearGradientZeroLength;
+    procedure TestLinearGradientTransformAndSkew;
     procedure TestStopColorInherit;
   end;
 
@@ -524,6 +525,63 @@ begin
         // Rect 4: linearGradient collapsed to zero length by gradientTransform="scale(0)" fills solid purple
         CheckEquals(clPurple32, bmp.Pixel[80, 65], 'Collapsed-transform linearGradient should fill with last stop color (purple)');
         CheckEquals(clPurple32, bmp.Pixel[80, 95], 'Collapsed-transform linearGradient bottom should also be last stop color (purple)');
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgGradients.TestLinearGradientTransformAndSkew;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  cTopLeft, cBottomLeft, cTopRight, cBottomRight: TColor32;
+begin
+  // Combines gradientTransform="rotate(30)" (in objectBoundingBox space) with
+  // element transform="skewX(-30)".
+  // Expected normalized gradient parameter t at the four corners of the parallelogram:
+  //   top-left (76.9, 40)     -> t = 0.000 (white, ~255)
+  //   bottom-left (13.4, 150) -> t = 0.500 (mid gray, ~128)
+  //   top-right (186.9, 40)   -> t = 0.866 (dark gray, ~34)
+  //   bottom-right (123.4, 150) -> t = 1.366 -> clamped to 1.0 (black, 0)
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <linearGradient id="lg-test" gradientTransform="rotate(30)">' +
+         '    <stop offset="0" stop-color="white"/>' +
+         '    <stop offset="1" stop-color="black"/>' +
+         '  </linearGradient>' +
+         '  <rect x="100" y="40" width="110" height="110" fill="url(#lg-test)" transform="skewX(-30)"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        // Sample slightly inside each corner of the skewed parallelogram
+        cTopLeft := bmp.Pixel[79, 42];
+        cBottomLeft := bmp.Pixel[18, 148];
+        cTopRight := bmp.Pixel[183, 42];
+        cBottomRight := bmp.Pixel[121, 148];
+
+        Check(RedComponent(cTopLeft) > 235, Format('Top-left corner should be near white, got R=%d', [RedComponent(cTopLeft)]));
+        Check(Abs(Integer(RedComponent(cBottomLeft)) - 128) < 16, Format('Bottom-left corner should be near mid-gray (~128), got R=%d', [RedComponent(cBottomLeft)]));
+        Check(Abs(Integer(RedComponent(cTopRight)) - 34) < 16, Format('Top-right corner should be dark gray (~34), got R=%d', [RedComponent(cTopRight)]));
+        Check(RedComponent(cBottomRight) < 5, Format('Bottom-right corner should be clamped black, got R=%d', [RedComponent(cBottomRight)]));
       finally
         renderer.Free;
       end;

@@ -356,6 +356,8 @@ var
   LinearFiller: TLinearGradientPolygonFiller;
   Transform, TotalTransform, BboxMat: TFloatMatrixHelper;
   PointStart, PointEnd: TFloatPoint;
+  M: TFloatMatrix;
+  dx, dy, LenSq, Det, InvScale, a, b, GradLenSq: Double;
   LUT: TColor32LookupTable;
 begin
   BoundsWidth := ABounds.Width;
@@ -395,8 +397,38 @@ begin
 
   if (not TotalTransform.IsIdentity) then
   begin
+    // TLinearGradientPolygonFiller evaluates orthogonal projection onto (PointStart -> PointEnd),
+    // which assumes iso-color lines are perpendicular to the gradient vector.
+    // Under a non-conformal affine transform (skew, or rotation combined with non-uniform
+    // scaling such as a non-square objectBoundingBox), iso-color lines are sheared and are
+    // no longer perpendicular to M(PointEnd) - M(PointStart).
+    //
+    // Because the gradient parameter t(x, y) = a*x + b*y + c remains affine after applying M,
+    // we compute its exact device-space gradient vector (a, b) = (M^-1)^T * (d / |d|^2) and
+    // construct an equivalent orthogonal endpoint pair:
+    //   Q1 = M(PointStart)
+    //   Q2 = Q1 + (a, b) / (a^2 + b^2)
+    // When M is conformal, this reduces identically to Q2 = M(PointEnd).
+    dx := PointEnd.X - PointStart.X;
+    dy := PointEnd.Y - PointStart.Y;
+    LenSq := dx * dx + dy * dy;
+    M := TotalTransform.Matrix;
+    Det := M[0, 0] * M[1, 1] - M[1, 0] * M[0, 1];
+
     PointStart := TotalTransform.TransformPoint(PointStart);
-    PointEnd := TotalTransform.TransformPoint(PointEnd);
+
+    if (LenSq > 1e-12) and (Abs(Det) > 1e-12) then
+    begin
+      InvScale := 1.0 / (LenSq * Det);
+      a := ( dx * M[1, 1] - dy * M[0, 1]) * InvScale;
+      b := (-dx * M[1, 0] + dy * M[0, 0]) * InvScale;
+      GradLenSq := a * a + b * b;
+      if (GradLenSq > 1e-12) then
+        PointEnd := FloatPoint(PointStart.X + a / GradLenSq, PointStart.Y + b / GradLenSq)
+      else
+        PointEnd := PointStart;
+    end else
+      PointEnd := PointStart;
   end;
 
   LUT := GetCachedLUT(ARenderer, AGradNode, AOpacity);
