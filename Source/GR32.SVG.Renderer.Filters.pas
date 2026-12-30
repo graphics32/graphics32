@@ -589,7 +589,7 @@ begin
       try
         Renderer.Transformation.Translate(-ROI.Left, -ROI.Top);
 
-        TSvgRendererCracker(Renderer).RenderPolyPolygon(FFillPaint.Bitmap, FSourceNode.Fill.ResolvedPaintServer, FSourceNode.Fill.Opacity, Color);
+        TSvgRendererCracker(Renderer).RenderPolyPolygon(FFillPaint.Bitmap, FSourceNode.Fill.ResolvedPaintServer, FSourceNode.Fill.Opacity, Color, NodeBounds);
       finally
         TSvgRendererCracker(Renderer).AdjustOffscreenOffset(-ROI.Left, -ROI.Top);
         Renderer.Transformation.Pop;
@@ -623,7 +623,7 @@ begin
       try
         Renderer.Transformation.Translate(-ROI.Left, -ROI.Top);
 
-        TSvgRendererCracker(Renderer).RenderPolyPolygon(FStrokePaint.Bitmap, FSourceNode.Stroke.ResolvedPaintServer, FSourceNode.Stroke.Opacity, Color);
+        TSvgRendererCracker(Renderer).RenderPolyPolygon(FStrokePaint.Bitmap, FSourceNode.Stroke.ResolvedPaintServer, FSourceNode.Stroke.Opacity, Color, NodeBounds);
       finally
         TSvgRendererCracker(Renderer).AdjustOffscreenOffset(-ROI.Left, -ROI.Top);
         Renderer.Transformation.Pop;

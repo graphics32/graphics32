@@ -307,11 +307,17 @@ type
     procedure SetBitmapMaxOversize(const Value: integer);
     procedure SetBitmapPoolMaxSize(const Value: integer);
   protected
-    // Fill/stroke a polypolygon OR fill a bitmap
-    // If APoint=nil then ATarget is filled directly, otherwise the polypolygon is
+    // Fill/stroke a polypolygon OR fill a bitmap.
+    // If APoints=nil then ATarget is filled directly, otherwise the polypolygon is
     // rendered onto it using the fill/stroke.
+    // AObjectBounds is the element's untransformed user-space bounding box used by
+    // paint servers with objectBoundingBox units (gradients, patterns).
     procedure RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
-      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding; AUseContextPaint: Boolean = False);
+      const AObjectBounds: TFloatRect; const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding;
+      AUseContextPaint: Boolean = False); overload;
+    procedure RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
+      const APoints: TArrayOfArrayOfFloatPoint = nil; AFillMode: TPolyFillMode = pfWinding;
+      AUseContextPaint: Boolean = False); overload;
     procedure AdjustOffscreenOffset(X, Y: integer);
 
 
@@ -1883,6 +1889,12 @@ end;
 
 procedure TSvgRenderer.RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
   const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; AUseContextPaint: Boolean);
+begin
+  RenderPolyPolygon(ATarget, APaintServer, AOpacity, AColor, Default(TFloatRect), APoints, AFillMode, AUseContextPaint);
+end;
+
+procedure TSvgRenderer.RenderPolyPolygon(ATarget: TCustomBitmap32; APaintServer: TSvgPaintServerNode; AOpacity: Single; AColor: TSvgColor;
+  const AObjectBounds: TFloatRect; const APoints: TArrayOfArrayOfFloatPoint; AFillMode: TPolyFillMode; AUseContextPaint: Boolean);
 var
   Bounds: TFloatRect;
   Filler: TCustomPolygonFiller;
@@ -1913,13 +1925,14 @@ begin
       end else
       if AUseContextPaint and FPaintContext.Active then
       begin
-        // 1. Compute context element's world bounds adjusted for any nested offscreen ROI shift
-        OffscreenOffset := FloatPoint(FPaintContext.ContextOffscreenOffset - FOffscreenOffset);
-        Bounds := FPaintContext.TransformedContextBounds;
-        GR32.OffsetRect(Bounds, OffscreenOffset.X, OffscreenOffset.Y);
+        // 1. Use the context element's untransformed user-space bounding box.
+        //    Paint servers with objectBoundingBox units map [0..1] into this user-space
+        //    box and then apply the reconstructed context CTM below.
+        Bounds := FPaintContext.ContextBounds;
 
         // 2. Reconstruct the context element's transformation in the active RenderBmp space
         //    (removing marker rotation/translation and adjusting for any offscreen ROI shift)
+        OffscreenOffset := FloatPoint(FPaintContext.ContextOffscreenOffset - FOffscreenOffset);
         EffectiveMatrix.Matrix := FPaintContext.ContextMatrix;
         if (OffscreenOffset.X <> 0.0) or (OffscreenOffset.Y <> 0.0) then
           EffectiveMatrix.Translate(OffscreenOffset.X, OffscreenOffset.Y);
@@ -1934,7 +1947,13 @@ begin
         end;
       end else
       begin
-        Bounds := GetPathBounds(APoints);
+        // Use the element's untransformed user-space bounding box so paint servers with
+        // objectBoundingBox units compose: paintTransform * userBBoxTransform * CTM.
+        // Fall back to path bounds only if no user-space bounds were provided.
+        if (AObjectBounds.Width > 0) or (AObjectBounds.Height > 0) then
+          Bounds := AObjectBounds
+        else
+          Bounds := GetPathBounds(APoints);
         // ...and get a filler from it
         Filler := PaintServerRenderer.CreateFiller(Self, APaintServer, Bounds, AOpacity);
       end;
@@ -2273,6 +2292,7 @@ begin
               *)
               if (HasFill) then
               begin
+                BoundingBox := Default(TFloatRect);
                 if (FillPaintServer <> nil) then
                 begin
                   if UseContextFillBounds then
@@ -2283,7 +2303,7 @@ begin
                     FillPaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity * NodeOpacityFactor, FillColor, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
+                RenderPolyPolygon(RenderBmp, FillPaintServer, APathNode.Fill.Opacity * NodeOpacityFactor, FillColor, BoundingBox, TransformedPoints, APathNode.Fill.FillRule, UseContextFillBounds);
               end;
 
             poStroke:
@@ -2292,6 +2312,7 @@ begin
               *)
               if (StrokePoints <> nil) then
               begin
+                BoundingBox := Default(TFloatRect);
                 if (StrokePaintServer <> nil) then
                 begin
                   if UseContextStrokeBounds then
@@ -2302,7 +2323,7 @@ begin
                     StrokePaintServer := nil;
                 end;
 
-                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity * NodeOpacityFactor, StrokeColor, StrokePoints, pfWinding, UseContextStrokeBounds);
+                RenderPolyPolygon(RenderBmp, StrokePaintServer, APathNode.Stroke.Opacity * NodeOpacityFactor, StrokeColor, BoundingBox, StrokePoints, pfWinding, UseContextStrokeBounds);
               end;
 
             poMarkers:
@@ -5565,6 +5586,7 @@ begin
         // 1. Fill Rendering
         if (HasFill) then
         begin
+          BoundingBox := Default(TFloatRect);
           if (FillPaintServer <> nil) then
           begin
             if UseContextFillBounds then
@@ -5575,7 +5597,7 @@ begin
               FillPaintServer := nil;
           end;
 
-          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, TransformedPts, ANode.Fill.FillRule, UseContextFillBounds);
+          RenderPolyPolygon(ATarget, FillPaintServer, FillOpacity, FillColor, BoundingBox, TransformedPts, ANode.Fill.FillRule, UseContextFillBounds);
         end;
 
       poStroke:
@@ -5615,6 +5637,7 @@ begin
 
           if (StrokePts <> nil) then
           begin
+            BoundingBox := Default(TFloatRect);
             if (StrokePaintServer <> nil) then
             begin
               if UseContextStrokeBounds then
@@ -5625,7 +5648,7 @@ begin
                 StrokePaintServer := nil;
             end;
 
-            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, StrokePts, pfWinding, UseContextStrokeBounds);
+            RenderPolyPolygon(ATarget, StrokePaintServer, StrokeOpacity, StrokeColor, BoundingBox, StrokePts, pfWinding, UseContextStrokeBounds);
           end;
         end;
     end;

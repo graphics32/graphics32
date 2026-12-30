@@ -379,8 +379,11 @@ begin
     BboxMat.Matrix := IdentityMatrix;
     BboxMat.Scale(BoundsWidth, BoundsHeight);
     BboxMat.Translate(ABounds.Left, ABounds.Top);
-    // Transform gradient coordinates in normalized [0..1] space before mapping to bounding box
-    TotalTransform := Transform * BboxMat;
+    // Per SVG §13.2.2, objectBoundingBox maps normalized [0..1] gradient space into
+    // the element's untransformed user-space bounding box (ABounds), and then the
+    // element's CTM maps user space into device space:
+    //   gradientTransform * userBBoxTransform * CTM
+    TotalTransform := Transform * BboxMat * ARenderer.Transformation.Matrix;
   end else
   begin
     PointStart.X := LinearNode.GetSizePx(LinearNode.X1, ARenderer.ViewportRect.Width);
@@ -485,8 +488,9 @@ begin
     BboxMat.Matrix := IdentityMatrix;
     BboxMat.Scale(BoundsWidth, BoundsHeight);
     BboxMat.Translate(ABounds.Left, ABounds.Top);
-    // Transform gradient coordinates in normalized [0..1] space before mapping to bounding box
-    TotalTransform := Transform * BboxMat;
+    // Map normalized [0..1] gradient space into the element's untransformed user-space
+    // bounding box (ABounds), then apply the element's CTM into device space.
+    TotalTransform := Transform * BboxMat * ARenderer.Transformation.Matrix;
   end else
   begin
     cx := RadialNode.GetSizePx(RadialNode.Cx, ARenderer.ViewportRect.Width);
@@ -572,8 +576,9 @@ begin
     BboxMat.Matrix := IdentityMatrix;
     BboxMat.Scale(BoundsWidth, BoundsHeight);
     BboxMat.Translate(ABounds.Left, ABounds.Top);
-    // Transform gradient coordinates in normalized [0..1] space before mapping to bounding box
-    TotalTransform := Transform * BboxMat;
+    // Map normalized [0..1] gradient space into the element's untransformed user-space
+    // bounding box (ABounds), then apply the element's CTM into device space.
+    TotalTransform := Transform * BboxMat * ARenderer.Transformation.Matrix;
   end else
   begin
     cx := ConicalNode.GetSizePx(ConicalNode.Cx, ARenderer.ViewportRect.Width);
@@ -692,7 +697,6 @@ var
   i, BitmapWidth, BitmapHeight: Integer;
   SavedViewport: TFloatRect;
   ContentMat: TFloatMatrixHelper;
-  origPt: TFloatPoint;
   TileViewBox: TSvgViewBox;
   MatrixScaleX, MatrixScaleY: Single;
   PatternTransform: TFloatMatrixHelper;
@@ -725,33 +729,17 @@ begin
   PatternTransform.Matrix := PatternNode.PatternTransform;
   TotalTransform := PatternTransform * ARenderer.Transformation.Matrix;
 
-  // Calculates user-space dimensions of the target bounding box.
-  // ABounds is provided in screen/render coordinates, so dividing by the transformation
-  // scale yields the user-space bounding box dimensions.
-  MatrixScaleX := GR32_Math.Hypot(ARenderer.Transformation.Matrix[0, 0], ARenderer.Transformation.Matrix[0, 1]);
-  MatrixScaleY := GR32_Math.Hypot(ARenderer.Transformation.Matrix[1, 0], ARenderer.Transformation.Matrix[1, 1]);
-  if (MatrixScaleX <= 0) then MatrixScaleX := 1.0;
-  if (MatrixScaleY <= 0) then MatrixScaleY := 1.0;
-
-  TileRatioX := BoundsWidth / MatrixScaleX;
-  TileRatioY := BoundsHeight / MatrixScaleY;
-
-  // Calculates pattern tile origin and bounds in user space.
+  // ABounds is provided in the element's untransformed user-space coordinates.
   // When patternUnits = guObjectBoundingBox (default), tile attributes x, y, width, height
-  // are defined in normalized bounding box units [0..1] (or percentages) relative to target bounds in user space.
+  // are defined in normalized bounding box units [0..1] (or percentages) relative to ABounds.
   // Using PatternNode.<Attr>.ToPixels(1.0) correctly evaluates both percentages (50% -> 0.5)
   // and fractions/numbers (0.5 -> 0.5) against the 1.0 normalized reference size.
   if (PatternNode.PatternUnits = guObjectBoundingBox) then
   begin
-    InvMat := ARenderer.Transformation.Matrix;
-    GR32_Transforms.Invert(InvMat);
-
-    origPt := TFloatMatrixHelper(InvMat).TransformPoint(FloatPoint(ABounds.Left, ABounds.Top));
-
-    TileWidth := PatternNode.Width.ToPixels(1.0) * TileRatioX;
-    TileHeight := PatternNode.Height.ToPixels(1.0) * TileRatioY;
-    TileX := origPt.X + PatternNode.X.ToPixels(1.0) * TileRatioX;
-    TileY := origPt.Y + PatternNode.Y.ToPixels(1.0) * TileRatioY;
+    TileWidth := PatternNode.Width.ToPixels(1.0) * BoundsWidth;
+    TileHeight := PatternNode.Height.ToPixels(1.0) * BoundsHeight;
+    TileX := ABounds.Left + PatternNode.X.ToPixels(1.0) * BoundsWidth;
+    TileY := ABounds.Top + PatternNode.Y.ToPixels(1.0) * BoundsHeight;
   end else
   begin
     TileX := PatternNode.GetSizePx(PatternNode.X, ViewportWidth);
@@ -815,15 +803,13 @@ begin
       if PatternNode.PatternContentUnits = guObjectBoundingBox then
       begin
         // When patternContentUnits = guObjectBoundingBox, child geometry coordinates
-        // are defined in normalized [0..1] bounding box units relative to the object bounding box
-        // in user space (BoundsWidth / MatrixScaleX, BoundsHeight / MatrixScaleY).
+        // are defined in normalized [0..1] bounding box units relative to the element's
+        // untransformed user-space bounding box (BoundsWidth, BoundsHeight).
         // The tile's content coordinate system origin (0, 0) is at the top-left of the tile bitmap,
         // so content is scaled to the tile bitmap without translating by the pattern tile offset.
-        // Using user-space dimensions rather than screen-space BoundsWidth/BoundsHeight ensures
-        // the pattern content scale remains invariant to target resolution/viewBox scaling.
         TileRatioX := BitmapWidth / TileWidth;
         TileRatioY := BitmapHeight / TileHeight;
-        ContentMat.Scale((BoundsWidth / MatrixScaleX) * TileRatioX, (BoundsHeight / MatrixScaleY) * TileRatioY);
+        ContentMat.Scale(BoundsWidth * TileRatioX, BoundsHeight * TileRatioY);
       end else
       begin
         // When patternContentUnits = guUserSpaceOnUse, child geometry coordinates
