@@ -2801,6 +2801,10 @@ end;
 //
 // - Uses PMOVZXBW for unpacking of byte components to words.
 //
+// - Vectorizes Ra (16-bit exact div-255) and Wa (packed float DIVPS with
+//   MAXPS(Ra, 1.0) to avoid 0/0 NaNs) for all 4 pixels branchlessly, avoiding
+//   scalar GPR round-trips and 64 KB DivMul255Table cache thrashing.
+//
 // - Unrolls the main loop to process 4 pixels per iteration.
 //
 // - FPC is not supported.
@@ -2817,12 +2821,12 @@ asm
   // SSE register usage:
   //   XMM0: Loaded Src 4 pixels / Temp
   //   XMM1: Loaded Dst 4 pixels / Temp
-  //   XMM2: Unpacked pixels / Work
-  //   XMM3: Unpacked pixels / Work
-  //   XMM4: Multipliers / Work
+  //   XMM2: Fa / Wa (4 dwords) / Temp
+  //   XMM3: Ba / Unpacked Dst / Wa broadcast
+  //   XMM4: Ra (4 dwords)
   //   XMM5: Bias ($0080 per word)
   //   XMM6: Alpha Mask ($FF000000 per dword)
-  //   XMM7: Wa / Ra storage (word[0]=Wa1, word[1]=Ra1, word[2]=Wa2, word[3]=Ra2, ...)
+  //   XMM7: Unpacked Src 1&2 / Result 1&2 / Temp
   //
 
         TEST      ECX, ECX
@@ -2833,168 +2837,79 @@ asm
         PUSH      EDI
         PUSH      EBP
 
-        MOV       ESI, [bias_ptr]
-        MOVDQA    XMM5, [ESI]
-
-        PXOR      XMM4, XMM4
+        MOVDQA    XMM5, DQWORD PTR [SSE_00800080_ALIGNED] // Bias = 128 per word
         PCMPEQD   XMM6, XMM6
-        PSLLD     XMM6, 24
+        PSLLD     XMM6, 24                                // Alpha mask = $FF000000 per dword
 
         SUB       ECX, 4
         JL        @Tail
 
 @Loop4:
-        MOVDQU    XMM0, [EAX]      // Load 4 source pixels
+        MOVDQU    XMM0, [EAX]                             // Load 4 source pixels
         PTEST     XMM0, XMM6
-        JZ        @Next4           // All source transparent
+        JZ        @Next4                                  // All 4 source pixels transparent -> skip
 
-        MOVDQU    XMM1, [EDX]      // Load 4 destination pixels
-        JC        @Opaque4         // All source opaque
+        MOVDQU    XMM1, [EDX]                             // Load 4 destination pixels
+        JC        @Opaque4                                // All 4 source pixels opaque -> direct copy
 
-        // Save pointers and count for scalar operations
-        PUSH      EAX
-        PUSH      EDX
-        PUSH      ECX
+        // --- 1. Vectorized Ra for all 4 pixels ---
+        // Ra = 255 - (((255 - Fa) * (255 - Ba) + 128) * 257) >> 16
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24                                // XMM2 = [Fa4, Fa3, Fa2, Fa1] (dwords 0..255)
+        MOVDQA    XMM3, XMM1
+        PSRLD     XMM3, 24                                // XMM3 = [Ba4, Ba3, Ba2, Ba1] (dwords 0..255)
 
-        LEA       EBP, [DivMul255Table]
+        MOVDQA    XMM4, XMM2
+        PXOR      XMM4, DQWORD PTR [SSE_000000FF_ALIGNED] // 255 - Fa
+        PXOR      XMM3, DQWORD PTR [SSE_000000FF_ALIGNED] // 255 - Ba
+        PMULLW    XMM4, XMM3                              // (255 - Fa) * (255 - Ba) in low 16 bits of each dword
+        PADDW     XMM4, XMM5                              // + 128
+        PMULHUW   XMM4, DQWORD PTR [SSE_01010101_ALIGNED] // * 257 >> 16 = exact Round(x / 255)
+        PXOR      XMM4, DQWORD PTR [SSE_000000FF_ALIGNED] // XMM4 = [Ra4, Ra3, Ra2, Ra1] (dwords 0..255)
 
-        // --- Calculate Ra/Wa for all 4 pixels ---
-        // Pixel 1
-        PMOVZXBW  XMM2, XMM0
-        PMOVZXBW  XMM3, XMM1
-        PEXTRW    EAX, XMM2, 3     // Fa1
-        PEXTRW    EDX, XMM3, 3     // Ba1
-        MOV       EBX, EAX         // Save Fa1
-        XOR       EAX, $FF
-        XOR       EDX, $FF
-        IMUL      EAX, EDX
-        ADD       EAX, 128
-        MOV       EDX, EAX
-        SHR       EDX, 8
-        ADD       EAX, EDX
-        SHR       EAX, 8
-        XOR       EAX, $FF         // Ra1
-        MOV       ESI, EAX         // Save Ra1
-        SHL       EAX, 8
-        ADD       EAX, EBX         // Index
-        MOVZX     EAX, BYTE PTR [EBP + EAX] // Wa1
-        PINSRW    XMM7, EAX, 0
-        PINSRW    XMM7, ESI, 1
+        // --- 2. Vectorized Wa = Round(Fa * 256 / max(Ra, 1)) in [0..256] ---
+        // Clamping Ra to >= 1.0 prevents 0/0 NaN when Fa = Ba = 0 (producing Wa = 0).
+        CVTDQ2PS  XMM2, XMM2                              // float(Fa)
+        CVTDQ2PS  XMM7, XMM4                              // float(Ra)
+        MULPS     XMM2, DQWORD PTR [SSE_Float256_ALIGNED] // Fa * 256.0
+        MAXPS     XMM7, DQWORD PTR [SSE_FloatOne_ALIGNED] // max(Ra, 1.0)
+        DIVPS     XMM2, XMM7                              // Fa * 256.0 / Ra
+        CVTPS2DQ  XMM2, XMM2                              // XMM2 = [Wa4, Wa3, Wa2, Wa1] (dwords 0..256)
 
-        // Pixel 2
-        PEXTRW    EAX, XMM2, 7     // Fa2
-        PEXTRW    EDX, XMM3, 7     // Ba2
-        MOV       EBX, EAX
-        XOR       EAX, $FF
-        XOR       EDX, $FF
-        IMUL      EAX, EDX
-        ADD       EAX, 128
-        MOV       EDX, EAX
-        SHR       EDX, 8
-        ADD       EAX, EDX
-        SHR       EAX, 8
-        XOR       EAX, $FF         // Ra2
-        MOV       ESI, EAX
-        SHL       EAX, 8
-        ADD       EAX, EBX
-        MOVZX     EAX, BYTE PTR [EBP + EAX] // Wa2
-        PINSRW    XMM7, EAX, 2
-        PINSRW    XMM7, ESI, 3
+        // --- 3. Blend Pixels 1 & 2: ((F - B) * Wa + B * 256 + 128) >> 8 ---
+        // Modular 16-bit arithmetic stays exact because the sum is always in [128..65408].
+        PMOVZXBW  XMM7, XMM0                              // Unpack Src 1&2 to 16-bit words
+        PMOVZXBW  XMM3, XMM1                              // Unpack Dst 1&2 to 16-bit words
+        PSUBW     XMM7, XMM3                              // F - B
+        MOVDQA    XMM3, XMM2
+        PSHUFB    XMM3, DQWORD PTR [SSE_BroadcastWord01_ALIGNED] // Broadcast [Wa2 | Wa1] to 4 words each
+        PMULLW    XMM7, XMM3                              // (F - B) * Wa
+        PMOVZXBW  XMM3, XMM1                              // Reload Dst 1&2 words from XMM1 (register-only)
+        PSLLW     XMM3, 8                                 // B * 256
+        PADDW     XMM3, XMM5                              // B * 256 + 128
+        PADDW     XMM7, XMM3                              // (F - B) * Wa + B * 256 + 128
+        PSRLW     XMM7, 8                                 // Result 1&2 RGB (words)
 
-        // Pixels 3 & 4
-        PSHUFD    XMM2, XMM0, $EE
-        PMOVZXBW  XMM2, XMM2
-        PSHUFD    XMM3, XMM1, $EE
-        PMOVZXBW  XMM3, XMM3
+        // --- 4. Blend Pixels 3 & 4 ---
+        PSHUFD    XMM0, XMM0, $EE                         // Move Src 3&4 to low 64 bits
+        PSHUFD    XMM1, XMM1, $EE                         // Move Dst 3&4 to low 64 bits
+        PMOVZXBW  XMM0, XMM0                              // Unpack Src 3&4 to 16-bit words
+        PMOVZXBW  XMM3, XMM1                              // Unpack Dst 3&4 to 16-bit words
+        PSHUFB    XMM2, DQWORD PTR [SSE_BroadcastWord23_ALIGNED] // Broadcast [Wa4 | Wa3] to 4 words each
+        PSUBW     XMM0, XMM3                              // F - B
+        PMULLW    XMM0, XMM2                              // (F - B) * Wa
+        PSLLW     XMM3, 8                                 // B * 256
+        PADDW     XMM3, XMM5                              // B * 256 + 128
+        PADDW     XMM0, XMM3                              // (F - B) * Wa + B * 256 + 128
+        PSRLW     XMM0, 8                                 // Result 3&4 RGB (words)
 
-        // Pixel 3
-        PEXTRW    EAX, XMM2, 3
-        PEXTRW    EDX, XMM3, 3
-        MOV       EBX, EAX
-        XOR       EAX, $FF
-        XOR       EDX, $FF
-        IMUL      EAX, EDX
-        ADD       EAX, 128
-        MOV       EDX, EAX
-        SHR       EDX, 8
-        ADD       EAX, EDX
-        SHR       EAX, 8
-        XOR       EAX, $FF         // Ra3
-        MOV       ESI, EAX
-        SHL       EAX, 8
-        ADD       EAX, EBX
-        MOVZX     EAX, BYTE PTR [EBP + EAX] // Wa3
-        PINSRW    XMM7, EAX, 4
-        PINSRW    XMM7, ESI, 5
-
-        // Pixel 4
-        PEXTRW    EAX, XMM2, 7
-        PEXTRW    EDX, XMM3, 7
-        MOV       EBX, EAX
-        XOR       EAX, $FF
-        XOR       EDX, $FF
-        IMUL      EAX, EDX
-        ADD       EAX, 128
-        MOV       EDX, EAX
-        SHR       EDX, 8
-        ADD       EAX, EDX
-        SHR       EAX, 8
-        XOR       EAX, $FF         // Ra4
-        MOV       ESI, EAX
-        SHL       EAX, 8
-        ADD       EAX, EBX
-        MOVZX     EAX, BYTE PTR [EBP + EAX] // Wa4
-        PINSRW    XMM7, EAX, 6
-        PINSRW    XMM7, ESI, 7
-
-        // Restore pointers and count
-        POP       ECX
-        POP       EDX
-        POP       EAX
-
-        // --- Merge step ---
-        // 1 & 2
-        PMOVZXBW  XMM2, XMM0
-        PMOVZXBW  XMM3, XMM1
-        PSHUFLW   XMM4, XMM7, $00
-        MOVDQA    XMM0, XMM7
-        PSHUFLW   XMM0, XMM0, $AA
-        PUNPCKLQDQ XMM4, XMM0      // Wa 1&2 multipliers
-        PSUBW     XMM2, XMM3
-        PMULLW    XMM2, XMM4
-        PSLLW     XMM3, 8
-        PADDW     XMM3, XMM5
-        PADDW     XMM2, XMM3
-        PSRLW     XMM2, 8
-        PEXTRW    ESI, XMM7, 1
-        PINSRW    XMM2, ESI, 3
-        PEXTRW    ESI, XMM7, 3
-        PINSRW    XMM2, ESI, 7
-        MOVDQA    XMM4, XMM2       // Result 1&2 in XMM4
-
-        // 3 & 4
-        MOVDQU    XMM0, [EAX]      // Reload Src for shuffles
-        PSHUFD    XMM2, XMM0, $EE
-        PMOVZXBW  XMM2, XMM2
-        PSHUFD    XMM3, XMM1, $EE
-        PMOVZXBW  XMM3, XMM3
-        PSHUFHW   XMM0, XMM7, $00
-        PSHUFHW   XMM1, XMM7, $AA
-        PUNPCKHQDQ XMM0, XMM1      // Wa 3&4 multipliers
-        PSUBW     XMM2, XMM3
-        PMULLW    XMM2, XMM0
-        PSLLW     XMM3, 8
-        PADDW     XMM3, XMM5
-        PADDW     XMM2, XMM3
-        PSRLW     XMM2, 8
-        PEXTRW    ESI, XMM7, 5
-        PINSRW    XMM2, ESI, 3
-        PEXTRW    ESI, XMM7, 7
-        PINSRW    XMM2, ESI, 7
-
-        PACKUSWB  XMM4, XMM2
-        MOVDQU    [EDX], XMM4
-        MOVDQU    XMM0, [EAX]      // Reset XMM0 for Next4 check
+        // --- 5. Pack 4 pixels and splice in the 4 computed Ra values ---
+        PACKUSWB  XMM7, XMM0                              // Pack 4 pixels RGB (alpha bytes discarded below)
+        PSLLD     XMM4, 24                                // Shift [Ra4, Ra3, Ra2, Ra1] into alpha bytes
+        MOVDQA    XMM0, XMM6                              // Copy $FF000000 mask (preserve XMM6)
+        PANDN     XMM0, XMM7                              // Clear alpha bytes of packed RGB
+        POR       XMM0, XMM4                              // Combine RGB with Ra
+        MOVDQU    [EDX], XMM0                             // Store 4 merged pixels
 
 @Next4:
         ADD       EAX, 16
@@ -3087,181 +3002,118 @@ asm
   //   R8D <- Count
   //
   // SSE register usage:
-  //   XMM0: Loaded Src / Temp / Merged Result
-  //   XMM1: Loaded Dst / Temp
-  //   XMM2: Work register
-  //   XMM3: Work / Mask
-  //   XMM4: Wa / Ra storage (8 words)
-  //   XMM5: Bias ($0080 per word)
+  //   XMM0:  Loaded Src 4 pixels / Temp
+  //   XMM1:  Loaded Dst 4 pixels / Temp
+  //   XMM2:  Fa / Wa (4 dwords)
+  //   XMM3:  Ba / Wa broadcast
+  //   XMM4:  Ra (4 dwords)
+  //   XMM5:  Bias ($0080 per word)
+  //   XMM6:  Alpha Mask ($FF000000 per dword)
+  //   XMM7:  Unpacked Src 1&2 / Result 1&2 / float(Ra)
+  //   XMM8:  Unpacked Dst 1&2 and 3&4
+  //   XMM9:  255 per dword (SSE_000000FF_ALIGNED)
+  //   XMM10: 257 per word (SSE_01010101_ALIGNED)
+  //   XMM11: 256.0f per lane (SSE_Float256_ALIGNED)
+  //   XMM12: 1.0f per lane (SSE_FloatOne_ALIGNED)
+  //   XMM13: PSHUFB mask for Wa 1&2 (SSE_BroadcastWord01_ALIGNED)
+  //   XMM14: PSHUFB mask for Wa 3&4 (SSE_BroadcastWord23_ALIGNED)
   //
   // Volatile GPRs: RAX, RCX, RDX, R8, R9, R10, R11
   //
 {$IFNDEF FPC}
-  .SAVENV XMM4
-  .SAVENV XMM5
+  .SAVENV XMM6
+  .SAVENV XMM7
+  .SAVENV XMM8
+  .SAVENV XMM9
+  .SAVENV XMM10
+  .SAVENV XMM11
+  .SAVENV XMM12
+  .SAVENV XMM13
+  .SAVENV XMM14
 {$ENDIF}
 
         TEST      R8D, R8D
         JLE       @Done
 
-        PXOR      XMM4, XMM4
-        MOV       RAX, [bias_ptr]
-        MOVDQA    XMM5, [RAX]
+        // Preload loop-invariant SIMD constants into registers
+        MOVDQA    XMM5, DQWORD PTR [RIP + SSE_00800080_ALIGNED] // Bias = 128 per word
+        PCMPEQD   XMM6, XMM6
+        PSLLD     XMM6, 24                                      // Alpha mask = $FF000000 per dword
+        MOVDQA    XMM9, DQWORD PTR [RIP + SSE_000000FF_ALIGNED] // 255 per dword
+        MOVDQA    XMM10, DQWORD PTR [RIP + SSE_01010101_ALIGNED]// 257 per word
+        MOVDQA    XMM11, DQWORD PTR [RIP + SSE_Float256_ALIGNED]// 256.0f per lane
+        MOVDQA    XMM12, DQWORD PTR [RIP + SSE_FloatOne_ALIGNED]// 1.0f per lane
+        MOVDQA    XMM13, DQWORD PTR [RIP + SSE_BroadcastWord01_ALIGNED]// Broadcast mask for Wa 1&2
+        MOVDQA    XMM14, DQWORD PTR [RIP + SSE_BroadcastWord23_ALIGNED]// Broadcast mask for Wa 3&4
 
         SUB       R8D, 4
         JL        @Tail
 
 @Loop4:
         MOVDQU    XMM0, [RCX]      // Load 4 source pixels
-        PCMPEQD   XMM3, XMM3
-        PSLLD     XMM3, 24         // Alpha Mask = $FF000000
-        PTEST     XMM0, XMM3
-        JZ        @Next4           // All source transparent
+        PTEST     XMM0, XMM6
+        JZ        @Next4           // All 4 source pixels transparent -> skip
 
         MOVDQU    XMM1, [RDX]      // Load 4 destination pixels
-        JC        @Opaque4         // All source opaque
+        JC        @Opaque4         // All 4 source pixels opaque -> direct copy
 
-        // --- Calculate Ra/Wa for all 4 pixels ---
-        LEA       R10, [DivMul255Table]
+        // --- 1. Vectorized Ra for all 4 pixels ---
+        // Ra = 255 - (((255 - Fa) * (255 - Ba) + 128) * 257) >> 16
+        MOVDQA    XMM2, XMM0
+        PSRLD     XMM2, 24         // XMM2 = [Fa4, Fa3, Fa2, Fa1] (dwords 0..255)
+        MOVDQA    XMM3, XMM1
+        PSRLD     XMM3, 24         // XMM3 = [Ba4, Ba3, Ba2, Ba1] (dwords 0..255)
 
-        // Pixel 1
-        PEXTRB    EAX, XMM0, 3     // Fa1
-        PEXTRB    R9D, XMM1, 3     // Ba1
-        MOV       R11D, EAX        // Fa1 save
-        XOR       EAX, 255
-        XOR       R9D, 255
-        IMUL      EAX, R9D
-        ADD       EAX, 128
-        MOV       R9D, EAX
-        SHR       R9D, 8
-        ADD       EAX, R9D
-        SHR       EAX, 8
-        XOR       EAX, 255         // Ra1
-        MOV       R9D, EAX         // Ra1 save
-        SHL       RAX, 8
-        ADD       RAX, R11         // Ra1 * 256 + Fa1
-        MOVZX     EAX, BYTE PTR [R10 + RAX] // Wa1
-        PINSRW    XMM4, EAX, 0
-        PINSRW    XMM4, R9D, 1
+        MOVDQA    XMM4, XMM2
+        PXOR      XMM4, XMM9       // 255 - Fa
+        PXOR      XMM3, XMM9       // 255 - Ba
+        PMULLW    XMM4, XMM3       // (255 - Fa) * (255 - Ba) in low 16 bits of each dword
+        PADDW     XMM4, XMM5       // + 128
+        PMULHUW   XMM4, XMM10      // * 257 >> 16 = exact Round(x / 255)
+        PXOR      XMM4, XMM9       // XMM4 = [Ra4, Ra3, Ra2, Ra1] (dwords 0..255)
 
-        // Pixel 2
-        PEXTRB    EAX, XMM0, 7     // Fa2
-        PEXTRB    R9D, XMM1, 7     // Ba2
-        MOV       R11D, EAX        // Fa2 save
-        XOR       EAX, 255
-        XOR       R9D, 255
-        IMUL      EAX, R9D
-        ADD       EAX, 128
-        MOV       R9D, EAX
-        SHR       R9D, 8
-        ADD       EAX, R9D
-        SHR       EAX, 8
-        XOR       EAX, 255         // Ra2
-        MOV       R9D, EAX         // Ra2 save
-        SHL       RAX, 8
-        ADD       RAX, R11
-        MOVZX     EAX, BYTE PTR [R10 + RAX] // Wa2
-        PINSRW    XMM4, EAX, 2
-        PINSRW    XMM4, R9D, 3
+        // --- 2. Vectorized Wa = Round(Fa * 256 / max(Ra, 1)) in [0..256] ---
+        // Clamping Ra to >= 1.0 prevents 0/0 NaN when Fa = Ba = 0 (producing Wa = 0).
+        CVTDQ2PS  XMM2, XMM2       // float(Fa)
+        CVTDQ2PS  XMM7, XMM4       // float(Ra)
+        MULPS     XMM2, XMM11      // Fa * 256.0
+        MAXPS     XMM7, XMM12      // max(Ra, 1.0)
+        DIVPS     XMM2, XMM7       // Fa * 256.0 / Ra
+        CVTPS2DQ  XMM2, XMM2       // XMM2 = [Wa4, Wa3, Wa2, Wa1] (dwords 0..256)
 
-        // Pixel 3
-        PEXTRB    EAX, XMM0, 11    // Fa3
-        PEXTRB    R9D, XMM1, 11    // Ba3
-        MOV       R11D, EAX
-        XOR       EAX, 255
-        XOR       R9D, 255
-        IMUL      EAX, R9D
-        ADD       EAX, 128
-        MOV       R9D, EAX
-        SHR       R9D, 8
-        ADD       EAX, R9D
-        SHR       EAX, 8
-        XOR       EAX, 255         // Ra3
-        MOV       R9D, EAX
-        SHL       RAX, 8
-        ADD       RAX, R11
-        MOVZX     EAX, BYTE PTR [R10 + RAX] // Wa3
-        PINSRW    XMM4, EAX, 4
-        PINSRW    XMM4, R9D, 5
+        // --- 3. Blend Pixels 1 & 2: ((F - B) * Wa + B * 256 + 128) >> 8 ---
+        // Modular 16-bit arithmetic stays exact because the sum is always in [128..65408].
+        PMOVZXBW  XMM7, XMM0       // Unpack Src 1&2 to 16-bit words
+        PMOVZXBW  XMM8, XMM1       // Unpack Dst 1&2 to 16-bit words
+        MOVDQA    XMM3, XMM2
+        PSHUFB    XMM3, XMM13      // Broadcast [Wa2 | Wa1] to 4 words each
+        PSUBW     XMM7, XMM8       // F - B
+        PMULLW    XMM7, XMM3       // (F - B) * Wa
+        PSLLW     XMM8, 8          // B * 256
+        PADDW     XMM8, XMM5       // B * 256 + 128
+        PADDW     XMM7, XMM8       // (F - B) * Wa + B * 256 + 128
+        PSRLW     XMM7, 8          // Result 1&2 RGB (words)
 
-        // Pixel 4
-        PEXTRB    EAX, XMM0, 15    // Fa4
-        PEXTRB    R9D, XMM1, 15    // Ba4
-        MOV       R11D, EAX
-        XOR       EAX, 255
-        XOR       R9D, 255
-        IMUL      EAX, R9D
-        ADD       EAX, 128
-        MOV       R9D, EAX
-        SHR       R9D, 8
-        ADD       EAX, R9D
-        SHR       EAX, 8
-        XOR       EAX, 255         // Ra4
-        MOV       R9D, EAX
-        SHL       RAX, 8
-        ADD       RAX, R11
-        MOVZX     EAX, BYTE PTR [R10 + RAX] // Wa4
-        PINSRW    XMM4, EAX, 6
-        PINSRW    XMM4, R9D, 7
+        // --- 4. Blend Pixels 3 & 4 ---
+        PSHUFD    XMM0, XMM0, $EE  // Move Src 3&4 to low 64 bits
+        PSHUFD    XMM1, XMM1, $EE  // Move Dst 3&4 to low 64 bits
+        PMOVZXBW  XMM0, XMM0       // Unpack Src 3&4 to 16-bit words
+        PMOVZXBW  XMM8, XMM1       // Unpack Dst 3&4 to 16-bit words
+        PSHUFB    XMM2, XMM14      // Broadcast [Wa4 | Wa3] to 4 words each
+        PSUBW     XMM0, XMM8       // F - B
+        PMULLW    XMM0, XMM2       // (F - B) * Wa
+        PSLLW     XMM8, 8          // B * 256
+        PADDW     XMM8, XMM5       // B * 256 + 128
+        PADDW     XMM0, XMM8       // (F - B) * Wa + B * 256 + 128
+        PSRLW     XMM0, 8          // Result 3&4 RGB (words)
 
-        // --- Merge step ---
-        // Merge 1&2
-        PMOVZXBW  XMM2, XMM0       // Unpack Src 1&2
-        PMOVZXBW  XMM3, XMM1       // Unpack Dst 1&2
-        PEXTRW    EAX, XMM4, 0     // Wa1
-        MOVD      XMM0, EAX
-        PSHUFLW   XMM0, XMM0, 0
-        PEXTRW    EAX, XMM4, 2     // Wa2
-        MOVD      XMM1, EAX
-        PSHUFLW   XMM1, XMM1, 0
-        PUNPCKLQDQ XMM0, XMM1      // Wa 1&2 multipliers in XMM0
-        PSUBW     XMM2, XMM3
-        PMULLW    XMM2, XMM0
-        PSLLW     XMM3, 8
-        PADDW     XMM3, XMM5
-        PADDW     XMM2, XMM3
-        PSRLW     XMM2, 8
-        PEXTRW    EAX, XMM4, 1
-        PINSRW    XMM2, EAX, 3
-        PEXTRW    EAX, XMM4, 3
-        PINSRW    XMM2, EAX, 7
-        // Result 1&2 now in XMM2. Save it to XMM1.
-        MOVDQA    XMM1, XMM2
-
-        // Merge 3&4
-        MOVDQU    XMM0, [RCX]
-        PSHUFD    XMM0, XMM0, $EE
-        PMOVZXBW  XMM0, XMM0       // Unpack Src 3&4
-        MOVDQU    XMM2, [RDX]
-        PSHUFD    XMM2, XMM2, $EE
-        PMOVZXBW  XMM3, XMM2       // Unpack Dst 3&4
-        PEXTRW    EAX, XMM4, 4     // Wa3
-        MOVD      XMM2, EAX
-        PSHUFLW   XMM2, XMM2, 0
-        PEXTRW    EAX, XMM4, 6     // Wa4
-        // Use R9D as temp
-        MOV       R9D, EAX
-        PEXTRW    R10D, XMM4, 5    // Ra3
-        PEXTRW    R11D, XMM4, 7    // Ra4
-        MOVD      XMM4, R9D
-        PSHUFLW   XMM4, XMM4, 0
-        PUNPCKLQDQ XMM2, XMM4      // Wa 3&4 multipliers in XMM2
-
-        PSUBW     XMM0, XMM3
-        PMULLW    XMM0, XMM2
-        PSLLW     XMM3, 8
-        PADDW     XMM3, XMM5
-        PADDW     XMM0, XMM3
-        PSRLW     XMM0, 8
-        // Insert Ra3, Ra4
-        PINSRW    XMM0, R10D, 3
-        PINSRW    XMM0, R11D, 7
-        // Result 3&4 in XMM0. Result 1&2 in XMM1.
-
-        PACKUSWB  XMM1, XMM0
-        MOVDQU    [RDX], XMM1
-
-        PXOR      XMM4, XMM4       // Reset XMM4 for next iteration
+        // --- 5. Pack 4 pixels and splice in the 4 computed Ra values ---
+        PACKUSWB  XMM7, XMM0       // Pack 4 pixels RGB (alpha bytes discarded below)
+        PSLLD     XMM4, 24         // Shift [Ra4, Ra3, Ra2, Ra1] into alpha bytes
+        MOVDQA    XMM0, XMM6       // Copy $FF000000 mask (preserve XMM6)
+        PANDN     XMM0, XMM7       // Clear alpha bytes of packed RGB
+        POR       XMM0, XMM4       // Combine RGB with Ra
+        MOVDQU    [RDX], XMM0      // Store 4 merged pixels
 
 @Next4:
         ADD       RCX, 16

@@ -124,6 +124,8 @@ const
 procedure SSE_FF00FF00_ALIGNED;
 // 8 x $00FF
 procedure SSE_00FF00FF_ALIGNED;
+// 4 x $000000FF
+procedure SSE_000000FF_ALIGNED;
 // 8 x 257 for use in x div 255 = ((x + 128) * 257) >> 16
 procedure SSE_01010101_ALIGNED;
 // 8 x 128 for use in x div 255 = ((x + 128) * 257) >> 16
@@ -135,11 +137,20 @@ procedure SSE_003FFF7F_ALIGNED;
 // Aligned pack table for PSHUFB: Picks low byte of 4 dwords
 procedure SSE_0C080400_ALIGNED;
 
+// Aligned broadcast tables for PSHUFB: Broadcasts low 16-bit word of two dwords to 4 words each
+//   SSE_BroadcastWord01_ALIGNED: [word(dword1) x4 | word(dword0) x4]
+//   SSE_BroadcastWord23_ALIGNED: [word(dword3) x4 | word(dword2) x4]
+procedure SSE_BroadcastWord01_ALIGNED;
+procedure SSE_BroadcastWord23_ALIGNED;
+
 // Four aligned 0.5 floats
 procedure SSE_FloatHalf_ALIGNED;
 
 // Four aligned 1.0 floats
 procedure SSE_FloatOne_ALIGNED;
+
+// Four aligned 256.0 floats
+procedure SSE_Float256_ALIGNED;
 
 // 1 x $80000000
 procedure SSE_80000000_ALIGNED;
@@ -173,6 +184,17 @@ asm
 {$endif}
   dw $00FF, $00FF, $00FF, $00FF
   dw $00FF, $00FF, $00FF, $00FF
+end;
+
+// 4 x $000000FF
+procedure SSE_000000FF_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dd $000000FF, $000000FF, $000000FF, $000000FF
 end;
 
 // 8 x 257
@@ -227,6 +249,30 @@ asm
   db $00, $04, $08, $0C
 end;
 
+// Aligned broadcast table for PSHUFB: [word(dword1) x4 | word(dword0) x4]
+procedure SSE_BroadcastWord01_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db $00, $01, $00, $01, $00, $01, $00, $01
+  db $04, $05, $04, $05, $04, $05, $04, $05
+end;
+
+// Aligned broadcast table for PSHUFB: [word(dword3) x4 | word(dword2) x4]
+procedure SSE_BroadcastWord23_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  db $08, $09, $08, $09, $08, $09, $08, $09
+  db $0C, $0D, $0C, $0D, $0C, $0D, $0C, $0D
+end;
+
 // Four aligned 0.5 floats
 procedure SSE_FloatHalf_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
@@ -253,6 +299,17 @@ asm
   db $00, $00, $80, $3F
   db $00, $00, $80, $3F
   db $00, $00, $80, $3F
+end;
+
+// Four aligned 256.0 floats
+procedure SSE_Float256_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+  {$IFDEF FPC}
+  ALIGN 16
+  {$ELSE}
+  .ALIGN 16
+  {$ENDIF}
+  dd $43800000, $43800000, $43800000, $43800000
 end;
 
 // 1 x $80000000
