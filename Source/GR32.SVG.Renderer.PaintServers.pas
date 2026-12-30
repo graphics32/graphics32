@@ -492,10 +492,9 @@ class function TPaintServerRendererRadialGradient.DoCreateFiller(ARenderer: TSvg
 var
   BoundsWidth, BoundsHeight: Single;
   RadialNode: TSvgRadialGradientNode;
-  cx, cy, r, fx, fy, rx, ry, ScaleX, ScaleY: Single;
+  cx, cy, r, fx, fy: Single;
   RadialFiller: TSVGRadialGradientPolygonFiller;
   Transform, TotalTransform, BboxMat: TFloatMatrixHelper;
-  PointC, PointF: TFloatPoint;
   LUT: TColor32LookupTable;
 begin
   BoundsWidth := ABounds.Width;
@@ -540,30 +539,15 @@ begin
     Exit;
   end;
 
-  PointC := FloatPoint(cx, cy);
-  PointF := FloatPoint(fx, fy);
-
-  rx := r;
-  ry := r;
-
-  if (not TotalTransform.IsIdentity) then
-  begin
-    PointC := TotalTransform.TransformPoint(PointC);
-    PointF := TotalTransform.TransformPoint(PointF);
-
-    ScaleX := GR32_Math.Hypot(TotalTransform.Matrix[0, 0], TotalTransform.Matrix[0, 1]);
-    ScaleY := GR32_Math.Hypot(TotalTransform.Matrix[1, 0], TotalTransform.Matrix[1, 1]);
-    if (ScaleX > 0) then
-      rx := rx * ScaleX;
-    if (ScaleY > 0) then
-      ry := ry * ScaleY;
-  end;
-
   LUT := GetCachedLUT(ARenderer, AGradNode, AOpacity);
   RadialFiller := TSVGRadialGradientPolygonFiller.Create(LUT);
   try
-    RadialFiller.EllipseBounds := FloatRect(PointC.X - rx, PointC.Y - ry, PointC.X + rx, PointC.Y + ry);
-    RadialFiller.FocalPoint := PointF;
+    // Pass the gradient-space circle and focal point along with TotalTransform so
+    // arbitrary affine transforms (rotation, skew, non-uniform scale) are evaluated
+    // accurately per pixel by mapping device coordinates back into gradient space.
+    RadialFiller.EllipseBounds := FloatRect(cx - r, cy - r, cx + r, cy + r);
+    RadialFiller.FocalPoint := FloatPoint(fx, fy);
+    RadialFiller.TransformMatrix := TotalTransform.Matrix;
     RadialFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
   except
     RadialFiller.Free;

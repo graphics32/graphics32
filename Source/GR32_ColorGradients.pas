@@ -995,12 +995,20 @@ type
 
     FFocalPointNative: TFloatPoint;
 
+    FTransformMatrix: TFloatMatrix;
+    FInvMatrix: TFloatMatrix;
+    FHasTransform: Boolean;
+    FTransformSingular: Boolean;
+
     procedure SetFocalPoint(const Value: TFloatPoint);
+    procedure SetTransformMatrix(const Value: TFloatMatrix);
     procedure InitMembers;
   protected
     function GetFillLine: TFillLineEvent; override;
     procedure EllipseBoundsChanged; override;
     procedure FillLineEllipse(Dst: PColor32; DstX, DstY, Length: Integer;
+      AlphaValues: PColor32; CombineMode: TCombineMode);
+    procedure FillLineEllipseTransformed(Dst: PColor32; DstX, DstY, Length: Integer;
       AlphaValues: PColor32; CombineMode: TCombineMode);
   public
     constructor Create(EllipseBounds: TFloatRect); overload;
@@ -1011,6 +1019,7 @@ type
     procedure SetParameters(EllipseBounds: TFloatRect; FocalPoint: TFloatPoint); overload;
 
     property FocalPoint: TFloatPoint read FFocalPointNative write SetFocalPoint;
+    property TransformMatrix: TFloatMatrix read FTransformMatrix write SetTransformMatrix;
   end;
 
 
@@ -5466,6 +5475,13 @@ begin
   end;
 end;
 
+procedure TSVGRadialGradientPolygonFiller.SetTransformMatrix(const Value: TFloatMatrix);
+begin
+  FTransformMatrix := Value;
+  FHasTransform := not IsIdentityMatrix(Value);
+  GradientFillerChanged;
+end;
+
 procedure TSVGRadialGradientPolygonFiller.SetParameters(
   EllipseBounds: TFloatRect);
 begin
@@ -5487,6 +5503,7 @@ end;
 procedure TSVGRadialGradientPolygonFiller.InitMembers;
 var
   FocalDistSqr, Scale: TFloat;
+  Det, InvDet: Double;
 begin
   FRadius.X := (FEllipseBounds.Right - FEllipseBounds.Left) * 0.5;
   FRadius.Y := (FEllipseBounds.Bottom - FEllipseBounds.Top) * 0.5;
@@ -5494,6 +5511,29 @@ begin
   FCenter.Y := (FEllipseBounds.Bottom + FEllipseBounds.Top) * 0.5;
   FOffset.X := FEllipseBounds.Left;
   FOffset.Y := FEllipseBounds.Top;
+
+  // Precompute the inverse of the 2D affine transform mapping device pixels back
+  // into gradient space. Computing the 2x2 inverse in double precision avoids the
+  // 1e-5 determinant cutoff in GR32_Transforms.Invert for small objectBoundingBox scales.
+  FTransformSingular := False;
+  if FHasTransform then
+  begin
+    Det := Double(FTransformMatrix[0, 0]) * Double(FTransformMatrix[1, 1]) -
+           Double(FTransformMatrix[1, 0]) * Double(FTransformMatrix[0, 1]);
+    if Abs(Det) <= 1e-12 then
+      FTransformSingular := True
+    else
+    begin
+      InvDet := 1.0 / Det;
+      FInvMatrix := IdentityMatrix;
+      FInvMatrix[0, 0] :=  FTransformMatrix[1, 1] * InvDet;
+      FInvMatrix[1, 0] := -FTransformMatrix[1, 0] * InvDet;
+      FInvMatrix[0, 1] := -FTransformMatrix[0, 1] * InvDet;
+      FInvMatrix[1, 1] :=  FTransformMatrix[0, 0] * InvDet;
+      FInvMatrix[2, 0] := -(FTransformMatrix[2, 0] * FInvMatrix[0, 0] + FTransformMatrix[2, 1] * FInvMatrix[1, 0]);
+      FInvMatrix[2, 1] := -(FTransformMatrix[2, 0] * FInvMatrix[0, 1] + FTransformMatrix[2, 1] * FInvMatrix[1, 1]);
+    end;
+  end;
 
   // make FFocalPoint relative to the ellipse midpoint ...
   FFocalPt.X := FFocalPointNative.X - FCenter.X;
@@ -5557,7 +5597,171 @@ end;
 
 function TSVGRadialGradientPolygonFiller.GetFillLine: TFillLineEvent;
 begin
-  Result := FillLineEllipse;
+  if FHasTransform then
+    Result := FillLineEllipseTransformed
+  else
+    Result := FillLineEllipse;
+end;
+
+procedure TSVGRadialGradientPolygonFiller.FillLineEllipseTransformed(Dst: PColor32;
+  DstX, DstY, Length: Integer; AlphaValues: PColor32;
+  CombineMode: TCombineMode);
+var
+  X, Mask, Index: Integer;
+  ColorLUT: PColor32Array;
+  gx, gy, du, dv, duStep, dvStep, DistSqr, A, B, K, MaskF, MaskInvK, t: Double;
+  Color32, Alpha: TColor32;
+  BlendMemEx: TBlendMemEx;
+  WrapProc: TWrapProc;
+begin
+  ColorLUT := FGradientLUT.Color32Ptr;
+  Mask := Integer(FGradientLUT.Mask);
+
+  if (FRadius.X <= 0) or (FRadius.Y <= 0) or FTransformSingular then
+  begin
+    // Per SVG specification, a zero-radius (or collapsed-transform) radial gradient
+    // fills the area with the color and opacity of the last gradient stop.
+    FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
+    Exit;
+  end;
+
+  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
+  MaskF := Mask;
+
+  case FWrapMode of
+    wmClamp: WrapProc := nil;
+    wmRepeat: WrapProc := GetOptimalWrap(Mask);
+    wmMirror: WrapProc := Mirror;
+{$ifdef GR32_WRAPMODE_REFLECT}
+    wmReflect: WrapProc := GetOptimalReflect(Mask);
+{$endif}
+  else
+    WrapProc := nil;
+  end;
+
+  // Transform scanline start (DstX, DstY) from device space into gradient space,
+  // then normalize into unit-circle space. Each horizontal pixel step advances
+  // (du, dv) linearly by the first column of FInvMatrix scaled by (FInvRadiusX, FInvRadiusY).
+  gx := FInvMatrix[0, 0] * DstX + FInvMatrix[1, 0] * DstY + FInvMatrix[2, 0];
+  gy := FInvMatrix[0, 1] * DstX + FInvMatrix[1, 1] * DstY + FInvMatrix[2, 1];
+  duStep := FInvMatrix[0, 0] * FInvRadiusX;
+  dvStep := FInvMatrix[0, 1] * FInvRadiusY;
+
+  if FFocalIsCenter then
+  begin
+    du := (gx - FCenter.X) * FInvRadiusX;
+    dv := (gy - FCenter.Y) * FInvRadiusY;
+
+    if (FWrapMode = wmClamp) or (not Assigned(WrapProc)) then
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        DistSqr := du * du + dv * dv;
+        if DistSqr >= 1.0 then
+          Color32 := ColorLUT^[Mask]
+        else
+        begin
+          Index := Trunc(MaskF * Sqrt(DistSqr) + 0.5);
+          if Index > Mask then
+            Index := Mask;
+          Color32 := ColorLUT^[Index];
+        end;
+
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        dv := dv + dvStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end else
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        DistSqr := du * du + dv * dv;
+        Index := WrapProc(Round(MaskF * Sqrt(DistSqr)), Mask);
+        Color32 := ColorLUT^[Index];
+
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        dv := dv + dvStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end;
+  end else
+  begin
+    // General focal-point path in unit-circle space:
+    //   D = P - F, A = |D|^2, B = F.D, K = 1 - |F|^2 > 0
+    //   t = (B + Sqrt(B^2 + A*K)) / K
+    du := (gx - FCenter.X) * FInvRadiusX - FFocalNormX;
+    dv := (gy - FCenter.Y) * FInvRadiusY - FFocalNormY;
+    K := FOneMinusFocalSqr;
+    MaskInvK := MaskF * FInvOneMinusFocalSqr;
+
+    if (FWrapMode = wmClamp) or (not Assigned(WrapProc)) then
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        A := du * du + dv * dv;
+        B := FFocalNormX * du + FFocalNormY * dv;
+        t := (B + Sqrt(B * B + A * K)) * MaskInvK;
+        if t >= MaskF then
+          Index := Mask
+        else
+        if t <= 0 then
+          Index := 0
+        else
+          Index := Trunc(t + 0.5);
+
+        Color32 := ColorLUT^[Index];
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        dv := dv + dvStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end else
+    begin
+      for X := 0 to Length - 1 do
+      begin
+        A := du * du + dv * dv;
+        B := FFocalNormX * du + FFocalNormY * dv;
+        t := (B + Sqrt(B * B + A * K)) * MaskInvK;
+        Index := WrapProc(Round(t), Mask);
+
+        Color32 := ColorLUT^[Index];
+        Alpha := AlphaValues^;
+        if (Alpha = 255) and (Color32 >= $FF000000) then
+          Dst^ := Color32
+        else
+        if Alpha <> 0 then
+          BlendMemEx(Color32, Dst^, Alpha);
+
+        du := du + duStep;
+        dv := dv + dvStep;
+        Inc(Dst);
+        Inc(AlphaValues);
+      end;
+    end;
+  end;
 end;
 
 procedure TSVGRadialGradientPolygonFiller.FillLineEllipse(Dst: PColor32;

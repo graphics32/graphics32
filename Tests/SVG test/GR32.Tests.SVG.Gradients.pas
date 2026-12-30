@@ -59,6 +59,7 @@ type
     procedure TestRadialGradientZeroRadius;
     procedure TestLinearGradientZeroLength;
     procedure TestLinearGradientTransformAndSkew;
+    procedure TestRadialGradientTransformAndSkew;
     procedure TestStopColorInherit;
   end;
 
@@ -582,6 +583,59 @@ begin
         Check(Abs(Integer(RedComponent(cBottomLeft)) - 128) < 16, Format('Bottom-left corner should be near mid-gray (~128), got R=%d', [RedComponent(cBottomLeft)]));
         Check(Abs(Integer(RedComponent(cTopRight)) - 34) < 16, Format('Top-right corner should be dark gray (~34), got R=%d', [RedComponent(cTopRight)]));
         Check(RedComponent(cBottomRight) < 5, Format('Bottom-right corner should be clamped black, got R=%d', [RedComponent(cBottomRight)]));
+      finally
+        renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgGradients.TestRadialGradientTransformAndSkew;
+var
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  cCenter, cDiagInside, cDiagOutside: TColor32;
+begin
+  // A radial gradient stretched along X (scale(2, 0.5)) and rotated 45 deg around (100, 100)
+  // in userSpaceOnUse forms a 45-degree tilted ellipse with semi-axes 80 (along +45 deg)
+  // and 20 (along -45 deg).
+  // At distance 40 along the major axis (+45 deg): (100+28, 100+28) -> t = 0.5 (mid gray ~128)
+  // At distance 40 along the minor axis (-45 deg): (100+28, 100-28) -> t = 2.0 -> clamped black (0)
+  xml := '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">' +
+         '  <radialGradient id="rg-test" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="40"' +
+         '      gradientTransform="translate(100, 100) rotate(45) scale(2, 0.5)">' +
+         '    <stop offset="0" stop-color="white"/>' +
+         '    <stop offset="1" stop-color="black"/>' +
+         '  </radialGradient>' +
+         '  <rect x="0" y="0" width="200" height="200" fill="url(#rg-test)"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    docNode.Resolve;
+
+    bmp := TBitmap32.Create;
+    try
+      bmp.SetSize(200, 200);
+      bmp.Clear(clWhite32);
+      renderer := TSvgRenderer.Create;
+      try
+        renderer.RenderDocument(bmp, docNode);
+
+        cCenter := bmp.Pixel[100, 100];
+        cDiagInside := bmp.Pixel[128, 128];
+        cDiagOutside := bmp.Pixel[128, 72];
+
+        Check(RedComponent(cCenter) > 250, Format('Center should be white, got R=%d', [RedComponent(cCenter)]));
+        Check(Abs(Integer(RedComponent(cDiagInside)) - 128) < 16, Format('Point along rotated major axis should be mid-gray (~128), got R=%d', [RedComponent(cDiagInside)]));
+        Check(RedComponent(cDiagOutside) < 5, Format('Point outside rotated minor axis should be black, got R=%d', [RedComponent(cDiagOutside)]));
       finally
         renderer.Free;
       end;
