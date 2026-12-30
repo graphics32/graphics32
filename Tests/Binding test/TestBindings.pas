@@ -9,12 +9,19 @@ uses
   Classes, Types,
   TestFramework,
   GR32,
-  GR32_Bindings;
+  GR32_Bindings,
+  GR32.Bindings.Profiler;
 
 type
   TTestBindings = class(TTestCase)
   private
     FRegistry: TFunctionRegistry;
+    FTempCacheDir: string;
+    FSaveCachePath: string;
+    FSaveEnabled: Boolean;
+    FSaveProfileDebugBuilds: Boolean;
+    FSaveNoiseThreshold: Double;
+    FSaveTimeBudgetMs: Cardinal;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -23,6 +30,19 @@ type
     procedure TestAddByID;
     procedure TestAddByRef;
     procedure TestRebindTiebreak;
+    procedure TestSetEnabled;
+    procedure TestInstructionSetNames;
+    procedure TestProfilerSelectsFastest;
+    procedure TestProfilerNoiseTiebreak;
+    procedure TestProfilerDisableWinnerFallsBack;
+    procedure TestProfilerCustomPriorityCallbackOverrides;
+    procedure TestProfilerPersistenceAndCacheHit;
+    procedure TestProfilerInvalidatesOnNewVariantSameISA;
+    procedure TestProfilerInvalidatesOnBenchmarkVersion;
+    procedure TestProfilerSkipsUnnamedVariants;
+    procedure TestProfilerPauseResume;
+    procedure TestProfilerExceptionSafety;
+    procedure TestProfilerDeferredTriggerOnBitmapCreate;
   end;
 
 implementation
@@ -31,6 +51,7 @@ uses
   GR32_System,
   GR32.CPUID,
   SysUtils,
+  IOUtils,
   Math;
 
 {$RANGECHECKS OFF}
@@ -80,10 +101,29 @@ procedure TTestBindings.SetUp;
 begin
   inherited;
 
+  FSaveCachePath := TBindingProfiler.CachePath;
+  FSaveEnabled := TBindingProfiler.Enabled;
+  FSaveProfileDebugBuilds := TBindingProfiler.ProfileDebugBuilds;
+  FSaveNoiseThreshold := TBindingProfiler.NoiseThreshold;
+  FSaveTimeBudgetMs := TBindingProfiler.TimeBudgetMs;
+
+  FTempCacheDir := TPath.Combine(TPath.GetTempPath, 'GR32_BindingProfilerTest_' + IntToHex(Random(MaxInt), 8));
+  TDirectory.CreateDirectory(FTempCacheDir);
+
+  TBindingProfiler.CachePath := FTempCacheDir;
+  TBindingProfiler.Enabled := True;
+  TBindingProfiler.ProfileDebugBuilds := True;
+  TBindingProfiler.NoiseThreshold := 0.03;
+  TBindingProfiler.TimeBudgetMs := 12;
+  TBindingProfiler.ClearCache;
+
   if (FRegistry = nil) then
-    FRegistry := NewRegistry
+    FRegistry := NewRegistry('TestRegistry')
   else
+  begin
     FRegistry.Clear;
+    FRegistry.Name := 'TestRegistry';
+  end;
 end;
 
 procedure TTestBindings.TearDown;
@@ -92,6 +132,16 @@ begin
 
   if (FRegistry <> nil) then
     FRegistry.Clear;
+
+  TBindingProfiler.ClearCache;
+  TBindingProfiler.CachePath := FSaveCachePath;
+  TBindingProfiler.Enabled := FSaveEnabled;
+  TBindingProfiler.ProfileDebugBuilds := FSaveProfileDebugBuilds;
+  TBindingProfiler.NoiseThreshold := FSaveNoiseThreshold;
+  TBindingProfiler.TimeBudgetMs := FSaveTimeBudgetMs;
+
+  if (FTempCacheDir <> '') and TDirectory.Exists(FTempCacheDir) then
+    TDirectory.Delete(FTempCacheDir, True);
 end;
 
 procedure TTestBindings.TestNewRegistry;
@@ -240,6 +290,472 @@ begin
     // All have same priority; Always select best CPU feature (SSE2 in this case)
     CheckSame(@ProcSSE2, PPointer(@@Proc)^);
 
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// Profiler test helpers
+//------------------------------------------------------------------------------
+type
+  TWorkProc = procedure(var Sink: UInt64);
+
+var
+  GBenchmarkCallCount: Integer = 0;
+
+procedure WorkFast(var Sink: UInt64);
+begin
+  Inc(Sink);
+end;
+
+procedure WorkMedium(var Sink: UInt64);
+var
+  i: Integer;
+begin
+  for i := 1 to 2000 do
+    Sink := Sink + UInt64(i);
+end;
+
+procedure WorkSlow(var Sink: UInt64);
+var
+  i: Integer;
+begin
+  for i := 1 to 25000 do
+    Sink := Sink + UInt64(i);
+end;
+
+procedure WorkFastest(var Sink: UInt64);
+begin
+  Sink := Sink xor 1;
+end;
+
+procedure BenchmarkWork(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+  Proc: TWorkProc;
+  Sink: UInt64;
+  i: Integer;
+begin
+  Inc(GBenchmarkCallCount);
+  Sink := 0;
+  while Profiler.Next(RawProc) do
+  begin
+    Proc := TWorkProc(RawProc);
+    for i := 1 to 20 do
+      Proc(Sink);
+  end;
+end;
+
+procedure BenchmarkWorkWithPause(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+  Proc: TWorkProc;
+  Sink: UInt64;
+  i: Integer;
+begin
+  Inc(GBenchmarkCallCount);
+  Sink := 0;
+  while Profiler.Next(RawProc) do
+  begin
+    Proc := TWorkProc(RawProc);
+    // Heavy paused setup only when running WorkFast: must NOT count against WorkFast
+    if (RawProc = @WorkFast) then
+    begin
+      Profiler.Pause;
+      for i := 1 to 50000 do
+        Sink := Sink + UInt64(i);
+      Profiler.Resume;
+    end;
+    for i := 1 to 20 do
+      Proc(Sink);
+  end;
+end;
+
+procedure BenchmarkRaisingException(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+begin
+  Inc(GBenchmarkCallCount);
+  if Profiler.Next(RawProc) then
+    raise Exception.Create('Simulated benchmark failure');
+end;
+
+procedure TTestBindings.TestSetEnabled;
+begin
+  var Proc: TProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'TestSetEnabled');
+  var InfoPas := Binding.Add(@ProcPascal, [isPascal]);
+  var InfoSSE2 := Binding.Add(@ProcSSE2, [isSSE2]);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+
+    Binding.Rebind;
+    CheckSame(@ProcSSE2, PPointer(@@Proc)^);
+
+    // Disable SSE2 -> must fall back to Pascal
+    InfoSSE2.Enabled := False;
+    CheckFalse(InfoSSE2.Enabled);
+    CheckTrue(Binding.NeedRebind);
+
+    Binding.Rebind;
+    CheckSame(@ProcPascal, PPointer(@@Proc)^);
+
+    // Re-enable SSE2 -> must select SSE2 again
+    InfoSSE2.Enabled := True;
+    CheckTrue(InfoSSE2.Enabled);
+    Binding.Rebind;
+    CheckSame(@ProcSSE2, PPointer(@@Proc)^);
+
+    CheckTrue(InfoPas.Enabled);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestInstructionSetNames;
+begin
+  CheckEquals('Reference', TCPU.GetInstructionSetName(isReference));
+  CheckEquals('PUREPASCAL', TCPU.GetInstructionSetName(isPascal));
+  CheckEquals('Assembler', TCPU.GetInstructionSetName(isAssembler));
+end;
+
+procedure TTestBindings.TestProfilerSelectsFastest;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'SelectsFastest');
+  // Give the SLOW variant better static priority and higher ISA
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'WorkSlow_SSE2';
+  // Give the FAST variant worse static priority and lower ISA
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'WorkFast_Pas';
+
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckTrue(InfoFast.HasProfileScore);
+    CheckTrue(InfoSlow.HasProfileScore);
+    CheckTrue(InfoFast.ProfileScore < InfoSlow.ProfileScore, 'Expected WorkFast score < WorkSlow score');
+    CheckSame(@WorkFast, PPointer(@@Proc)^, 'Profiler should select faster variant despite worse static priority');
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerNoiseTiebreak;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'NoiseTiebreak');
+  var InfoPas := Binding.Add(@WorkFast, [isPascal], BindingPriorityDefault);
+  InfoPas.Name := 'Pas';
+  var InfoSSE2 := Binding.Add(@WorkFastest, [isSSE2], BindingPriorityDefault);
+  InfoSSE2.Name := 'SSE2';
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+
+    // Manually set scores within 3% noise threshold (Pas slightly lower by 1%)
+    InfoPas.SetProfileScore(100.0);
+    InfoSSE2.SetProfileScore(101.0);
+    Binding.Rebind(nil, True);
+
+    // Within 3% noise -> static tiebreak favors SSE2 over Pascal
+    CheckSame(@WorkFastest, PPointer(@@Proc)^);
+
+    // Outside 3% noise -> strictly pick Pas
+    InfoSSE2.SetProfileScore(110.0);
+    Binding.Rebind(nil, True);
+    CheckSame(@WorkFast, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerDisableWinnerFallsBack;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'DisableWinner');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoMed := Binding.Add(@WorkMedium, [isAssembler], BindingPriorityDefault);
+  InfoMed.Name := 'Medium';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isAssembler, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckSame(@WorkFast, PPointer(@@Proc)^);
+
+    // Disabling winner must fall back to Medium without re-running benchmark
+    InfoFast.Enabled := False;
+    Binding.Rebind;
+    CheckEquals(1, GBenchmarkCallCount, 'Disabling a variant must not trigger re-profiling');
+    CheckSame(@WorkMedium, PPointer(@@Proc)^);
+
+    // Disabling Medium must fall back to Slow
+    InfoMed.Enabled := False;
+    Binding.Rebind;
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerCustomPriorityCallbackOverrides;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'CustomCallback');
+  var InfoSlow := Binding.Add(@WorkSlow, [isPascal], BindingPriorityDefault);
+  InfoSlow.Name := 'SlowPas';
+  var InfoFast := Binding.Add(@WorkFast, [isSSE2], BindingPriorityDefault);
+  InfoFast.Name := 'FastSSE2';
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    TFunctionRegistry.ReprofileAll(True);
+    CheckSame(@WorkFast, PPointer(@@Proc)^);
+
+    // Custom PriorityCallback forcing Pascal must override profiled scores
+    Binding.Rebind(FunctionPriorityPascal, True);
+    CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerPersistenceAndCacheHit;
+begin
+  var Proc1: TWorkProc := nil;
+  var Binding1 := FRegistry.RegisterBinding(@@Proc1, 'PersistTest');
+  var Info1Slow := Binding1.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  Info1Slow.Name := 'Slow';
+  var Info1Fast := Binding1.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  Info1Fast.Name := 'Fast';
+  Binding1.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    // First run: benchmarks and writes cache file
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckSame(@WorkFast, PPointer(@@Proc1)^);
+    CheckTrue(FileExists(TBindingProfiler.CurrentCacheFileName), 'Cache INI file should exist');
+
+    // Simulate a fresh run by clearing the registry and re-registering the same binding
+    FRegistry.Clear;
+    var Proc2: TWorkProc := nil;
+    var Binding2 := FRegistry.RegisterBinding(@@Proc2, 'PersistTest');
+    var Info2Slow := Binding2.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+    Info2Slow.Name := 'Slow';
+    var Info2Fast := Binding2.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+    Info2Fast.Name := 'Fast';
+    Binding2.RegisterBenchmark(BenchmarkWork);
+
+    // Rebind must load from disk cache WITHOUT invoking BenchmarkWork again
+    Binding2.Rebind;
+    CheckEquals(1, GBenchmarkCallCount, 'Second run should hit persisted cache without re-benchmarking');
+    CheckTrue(Info2Fast.HasProfileScore);
+    CheckTrue(Info2Slow.HasProfileScore);
+    CheckSame(@WorkFast, PPointer(@@Proc2)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerInvalidatesOnNewVariantSameISA;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'InvalidateSameISA');
+  var InfoSlow := Binding.Add(@WorkSlow, [isPascal], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow_Pas';
+  var InfoMed := Binding.Add(@WorkMedium, [isPascal], BindingPriorityDefault);
+  InfoMed.Name := 'Med_Pas';
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckSame(@WorkMedium, PPointer(@@Proc)^);
+
+    // Add a third variant with the EXACT SAME InstructionSupport ([isPascal])
+    var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+    InfoFast.Name := 'Fast_Pas';
+
+    // Rebind must detect the new variant name, invalidate cache, and re-profile
+    Binding.Rebind;
+    CheckEquals(2, GBenchmarkCallCount, 'Adding a variant with same ISA must invalidate cache and re-profile');
+    CheckTrue(InfoFast.HasProfileScore);
+    CheckSame(@WorkFast, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerInvalidatesOnBenchmarkVersion;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'InvalidateVersion');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkWork, 1);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+
+    // Bumping BenchmarkVersion must invalidate cache and re-profile on Rebind
+    Binding.BenchmarkVersion := 2;
+    Binding.Rebind;
+    CheckEquals(2, GBenchmarkCallCount, 'Bumping BenchmarkVersion must trigger re-profiling');
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerSkipsUnnamedVariants;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'UnnamedTest');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Named_Slow';
+  // Second variant deliberately left unnamed
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(0, GBenchmarkCallCount, 'Bindings with unnamed eligible variants must skip profiling');
+    CheckFalse(InfoSlow.HasProfileScore);
+    CheckFalse(InfoFast.HasProfileScore);
+    // Falls back to static priority (WorkSlow has better static priority)
+    Binding.Rebind(nil, True);
+    CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerPauseResume;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'PauseResumeTest');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkWorkWithPause);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckTrue(InfoFast.ProfileScore < InfoSlow.ProfileScore, 'Paused work must be excluded from timing');
+    CheckSame(@WorkFast, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerExceptionSafety;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'ExceptionTest');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkRaisingException);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    // Must not raise; must fall back to static priority
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckFalse(InfoSlow.HasProfileScore);
+    CheckFalse(InfoFast.HasProfileScore);
+
+    Binding.Rebind(nil, True);
+    CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerDeferredTriggerOnBitmapCreate;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'DeferredTrigger');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    // Simulate unit initialization state (before deferred profiling has run)
+    TFunctionRegistry.ResetDeferredProfiling;
+
+    // Rebind during initialization must NOT run live benchmark; uses static priority
+    Binding.Rebind;
+    CheckEquals(0, GBenchmarkCallCount, 'Rebind before deferred trigger must not run live benchmark');
+    CheckSame(@WorkSlow, PPointer(@@Proc)^);
+
+    // Instantiating TBitmap32 triggers EnsureProfiled and rebinds to the faster variant
+    var Bmp := TBitmap32.Create;
+    try
+      CheckTrue(TFunctionRegistry.HasDeferredProfiled);
+      CheckEquals(1, GBenchmarkCallCount, 'First TBitmap32.Create must trigger deferred profiling');
+      CheckSame(@WorkFast, PPointer(@@Proc)^);
+    finally
+      Bmp.Free;
+    end;
   finally
     CPU := SaveCPU;
   end;

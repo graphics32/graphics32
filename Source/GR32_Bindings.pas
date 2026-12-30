@@ -93,6 +93,52 @@ const
 //------------------------------------------------------------------------------
 type
   IBindingInfo = interface;
+  TFunctionRegistry = class;
+
+//------------------------------------------------------------------------------
+//
+//      IBindingProfiler & TBindingBenchmark
+//
+//------------------------------------------------------------------------------
+// Interfaces and callback type for run-time binding profiling.
+//------------------------------------------------------------------------------
+  IBindingProfiler = interface
+    // Advances to the next candidate invocation. Returns False when warmup and
+    // timed rounds have completed. On True, Proc is set to the implementation
+    // pointer to invoke.
+    function Next(out Proc: Pointer): Boolean;
+
+    // Optional helpers for destructive/in-place benchmarks that must reset
+    // test buffers between iterations without skewing the measurement.
+    procedure Pause;
+    procedure Resume;
+  end;
+
+  TBindingBenchmark = procedure(const Profiler: IBindingProfiler);
+
+  IBindingProfilerEngine = interface
+    function GetEnabled: Boolean;
+    procedure SetEnabled(Value: Boolean);
+    function GetNoiseThreshold: Double;
+    procedure SetNoiseThreshold(Value: Double);
+
+    // Loads cached profile scores from storage if available and matching the
+    // binding's current eligible variant set. Does not run live benchmarks.
+    function TryLoadProfile(Registry: TFunctionRegistry; const Binding: IBindingInfo): Boolean;
+
+    // Profiles a single binding (if eligible and not already validly cached),
+    // updates scores on IFunctionInfo, and persists to cache.
+    function ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean = False): Boolean;
+
+    // Profiles all benchmarkable bindings across all registered registries.
+    procedure ProfileAll(AForce: Boolean = False);
+
+    // Clears cached profile data (both in-memory and persisted).
+    procedure ClearCache;
+
+    property Enabled: Boolean read GetEnabled write SetEnabled;
+    property NoiseThreshold: Double read GetNoiseThreshold write SetNoiseThreshold;
+  end;
 
   IFunctionInfo = interface
     function GetBinding: IBindingInfo;
@@ -106,6 +152,11 @@ type
     procedure DoSetFlags(const Value: Cardinal);
     function GetName: string;
     procedure DoSetName(const Value: string);
+    function GetHasName: Boolean;
+    function GetHasProfileScore: Boolean;
+    function GetProfileScore: Double;
+    procedure SetProfileScore(Value: Double);
+    procedure ClearProfileScore;
 
     function SetFlags(const Value: Cardinal): IFunctionInfo; experimental; // Fluid API; Do not use
     function SetName(const Value: string): IFunctionInfo; experimental; // Fluid API; Do not use
@@ -131,6 +182,15 @@ type
 
     // Name: Optional, implementation name
     property Name: string read GetName write DoSetName;
+
+    // HasName: True if an explicit name has been assigned (not a fallback pointer address)
+    property HasName: Boolean read GetHasName;
+
+    // HasProfileScore: True if a profiled execution score has been measured or loaded
+    property HasProfileScore: Boolean read GetHasProfileScore;
+
+    // ProfileScore: Measured execution time in nanoseconds per invocation (lower is better)
+    property ProfileScore: Double read GetProfileScore;
   end;
 
 
@@ -161,8 +221,15 @@ type
     function GetBindVariable: PPointer;
     function GetName: string;
     procedure SetName(const Value: string);
+    function GetHasName: Boolean;
     function GetNeedRebind: boolean;
     procedure SetNeedRebind(Value: boolean);
+    function GetBenchmark: TBindingBenchmark;
+    procedure DoSetBenchmark(Value: TBindingBenchmark);
+    function GetBenchmarkVersion: Cardinal;
+    procedure SetBenchmarkVersion(Value: Cardinal);
+    function GetProfiledSignature: string;
+    procedure SetProfiledSignature(const Value: string);
 
     // FunctionID: Either an ID or a pointer which uniquely identifies the binding
     property FunctionID: NativeInt read GetFunctionID;
@@ -176,6 +243,21 @@ type
 
     // Name: Optional, binding name
     property Name: string read GetName write SetName;
+
+    // HasName: True if an explicit name has been assigned
+    property HasName: Boolean read GetHasName;
+
+    // Benchmark: Optional benchmark callback used for run-time profiling
+    property Benchmark: TBindingBenchmark read GetBenchmark write DoSetBenchmark;
+
+    // BenchmarkVersion: Optional revision tag to invalidate cached profile results
+    property BenchmarkVersion: Cardinal read GetBenchmarkVersion write SetBenchmarkVersion;
+
+    // ProfiledSignature: Variant-set signature matching the currently stored profile scores
+    property ProfiledSignature: string read GetProfiledSignature write SetProfiledSignature;
+
+    // Register a custom benchmark callback for run-time profiling
+    function RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal = 0): IBindingInfo;
 
     // Register function binding implementations;
     function Add(AProc: Pointer; AInstructionSupport: TInstructionSupport; APriority: Integer = BindingPriorityDefault): IFunctionInfo;
@@ -202,19 +284,21 @@ type
 // can be assigned to a function variable through the rebind methods.
 // A priority callback function is used to assess the most optimal function.
 //------------------------------------------------------------------------------
-type
   TFunctionRegistry = class(TPersistent)
   private type
     TBindingInfoList = TDictionary<NativeInt, IBindingInfo>;
 
   private class var
     FBindingRegistries: TObjectList<TFunctionRegistry>;
+    FProfilerEngine: IBindingProfilerEngine;
+    FDeferredProfiled: Integer;
 
   private
     FBindings: TBindingInfoList;
     FName: string;
 
     class destructor Destroy;
+    class function GetHasDeferredProfiled: Boolean; static;
 
   protected
     function BindVariableToFunctionID(BindVariable: PPointer): NativeInt;
@@ -236,6 +320,15 @@ type
     // Search the registry list for a registry with the specified name.
     // Returns the first match or nil if none are found.
     class function FindRegistry(const Name: string): TFunctionRegistry;
+
+    // Deferred run-time profiling support
+    class procedure EnsureProfiled;
+    class procedure ReprofileAll(AClearCache: Boolean = False);
+    class procedure ResetDeferredProfiling;
+
+    class property BindingRegistries: TObjectList<TFunctionRegistry> read FBindingRegistries;
+    class property ProfilerEngine: IBindingProfilerEngine read FProfilerEngine write FProfilerEngine;
+    class property HasDeferredProfiled: Boolean read GetHasDeferredProfiled;
 
   public
     constructor Create; virtual;
@@ -323,11 +416,19 @@ uses
 {$if not defined(FRAMEWORK_LCL)}
   System.Math,
   System.SysUtils,
+  System.SyncObjs,
 {$else}
   Math,
   SysUtils,
+  SyncObjs,
 {$ifend}
   GR32_System;
+
+const
+  DEFAULT_NOISE_THRESHOLD = 0.03;
+
+var
+  ProfileLock: TCriticalSection = nil;
 
 //------------------------------------------------------------------------------
 
@@ -369,6 +470,8 @@ type
     FPriority: Integer;
     FFlags: Cardinal;
     FName: string;
+    FHasProfileScore: Boolean;
+    FProfileScore: Double;
   private
     // IFunctionInfo
     function GetBinding: IBindingInfo;
@@ -382,6 +485,11 @@ type
     procedure DoSetFlags(const Value: Cardinal);
     function GetName: string;
     procedure DoSetName(const Value: string);
+    function GetHasName: Boolean;
+    function GetHasProfileScore: Boolean;
+    function GetProfileScore: Double;
+    procedure SetProfileScore(Value: Double);
+    procedure ClearProfileScore;
     function SetFlags(const Value: Cardinal): IFunctionInfo;
     function SetName(const Value: string): IFunctionInfo;
   private
@@ -435,6 +543,33 @@ begin
 {$else}
     Result := '@'+IntToHex(NativeUInt(Self));
 {$ifend}
+end;
+
+function TFunctionInfo.GetHasName: Boolean;
+begin
+  Result := (FName <> '');
+end;
+
+function TFunctionInfo.GetHasProfileScore: Boolean;
+begin
+  Result := FHasProfileScore;
+end;
+
+function TFunctionInfo.GetProfileScore: Double;
+begin
+  Result := FProfileScore;
+end;
+
+procedure TFunctionInfo.SetProfileScore(Value: Double);
+begin
+  FProfileScore := Value;
+  FHasProfileScore := True;
+end;
+
+procedure TFunctionInfo.ClearProfileScore;
+begin
+  FProfileScore := 0;
+  FHasProfileScore := False;
 end;
 
 function TFunctionInfo.GetPriority: Integer;
@@ -498,11 +633,15 @@ type
     TFunctionInfoList = TList<IFunctionInfo>;
 
   private
+    FRegistry: Pointer;          // weak reference to owning TFunctionRegistry
     FNeedRebind: boolean;
     FFunctionID: NativeInt;      // Either an ID or a pointer
     FBindVariable: PPointer;     // Pointer to the function delegate
     FName: string;
     FFunctions: TFunctionInfoList;
+    FBenchmark: TBindingBenchmark;
+    FBenchmarkVersion: Cardinal;
+    FProfiledSignature: string;
 
   private
     function FindBestFunctionInfo(PriorityCallback: TFunctionPriority = nil): IFunctionInfo;
@@ -515,6 +654,14 @@ type
     procedure SetNeedRebind(Value: boolean);
     function GetName: string;
     procedure SetName(const Value: string);
+    function GetHasName: Boolean;
+    function GetBenchmark: TBindingBenchmark;
+    procedure DoSetBenchmark(Value: TBindingBenchmark);
+    function GetBenchmarkVersion: Cardinal;
+    procedure SetBenchmarkVersion(Value: Cardinal);
+    function GetProfiledSignature: string;
+    procedure SetProfiledSignature(const Value: string);
+    function RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal = 0): IBindingInfo;
     function Add(AProc: Pointer; AInstructionSupport: TInstructionSupport; APriority: Integer): IFunctionInfo;
     function FindImplementation(const Name: string): IFunctionInfo; overload;
     function FindImplementation(Proc: pointer): IFunctionInfo; overload;
@@ -523,15 +670,16 @@ type
     function Rebind(PriorityCallback: TFunctionPriority = nil; AForce: boolean = False): boolean;
 
   public
-    constructor Create(AFunctionID: NativeInt; ABindVariable: PPointer);
+    constructor Create(ARegistry: TFunctionRegistry; AFunctionID: NativeInt; ABindVariable: PPointer);
     destructor Destroy; override;
   end;
 
 //------------------------------------------------------------------------------
 
-constructor TBindingInfo.Create(AFunctionID: NativeInt; ABindVariable: PPointer);
+constructor TBindingInfo.Create(ARegistry: TFunctionRegistry; AFunctionID: NativeInt; ABindVariable: PPointer);
 begin
   inherited Create;
+  FRegistry := Pointer(ARegistry);
   FFunctions := TFunctionInfoList.Create;
   FFunctionID := AFunctionID;
   FBindVariable := ABindVariable;
@@ -550,11 +698,81 @@ function TBindingInfo.FindBestFunctionInfo(PriorityCallback: TFunctionPriority =
 var
   MinPriority, Priority: Integer;
   FunctionInfo: IFunctionInfo;
+  UseProfiles: Boolean;
+  HasAnyEligible: Boolean;
+  BestScore, ScoreLimit, NoiseThreshold: Double;
+  Engine: IBindingProfilerEngine;
 begin
-  if not Assigned(PriorityCallback) then
-    PriorityCallback := DefaultPriority;
-
   Result := nil;
+
+  // When using default resolution (no custom PriorityCallback), prefer
+  // profiled scores if every enabled, CPU-supported variant has a score.
+  if not Assigned(PriorityCallback) then
+  begin
+    UseProfiles := True;
+    HasAnyEligible := False;
+    BestScore := MaxDouble;
+
+    for FunctionInfo in FFunctions do
+    begin
+      if (not FunctionInfo.Enabled) then
+        continue;
+
+      if (DefaultPriority(FunctionInfo) = TFunctionRegistry.INVALID_PRIORITY) then
+        continue;
+
+      HasAnyEligible := True;
+      if (not FunctionInfo.HasProfileScore) then
+      begin
+        UseProfiles := False;
+        break;
+      end;
+
+      if (FunctionInfo.ProfileScore < BestScore) then
+        BestScore := FunctionInfo.ProfileScore;
+    end;
+
+    if UseProfiles and HasAnyEligible then
+    begin
+      Engine := TFunctionRegistry.ProfilerEngine;
+      if (Engine <> nil) then
+        NoiseThreshold := Engine.NoiseThreshold
+      else
+        NoiseThreshold := DEFAULT_NOISE_THRESHOLD;
+
+      if (NoiseThreshold < 0) then
+        NoiseThreshold := 0;
+
+      ScoreLimit := BestScore * (1.0 + NoiseThreshold);
+      MinPriority := TFunctionRegistry.INVALID_PRIORITY;
+
+      // Among variants within the noise threshold of the fastest score,
+      // tie-break using static Priority and InstructionSupport.
+      for FunctionInfo in FFunctions do
+      begin
+        if (not FunctionInfo.Enabled) then
+          continue;
+
+        Priority := DefaultPriority(FunctionInfo);
+        if (Priority = TFunctionRegistry.INVALID_PRIORITY) then
+          continue;
+
+        if (FunctionInfo.ProfileScore > ScoreLimit) then
+          continue;
+
+        if (Priority < MinPriority) or ((Result <> nil) and (Priority = MinPriority) and (UInt64(FunctionInfo.InstructionSupport) > UInt64(Result.InstructionSupport))) then
+        begin
+          Result := FunctionInfo;
+          MinPriority := Priority;
+        end;
+      end;
+
+      if (Result <> nil) then
+        Exit;
+    end;
+
+    PriorityCallback := DefaultPriority;
+  end;
 
   MinPriority := TFunctionRegistry.INVALID_PRIORITY;
 
@@ -592,9 +810,26 @@ end;
 //------------------------------------------------------------------------------
 
 function TBindingInfo.Rebind(PriorityCallback: TFunctionPriority; AForce: boolean): boolean;
+var
+  Engine: IBindingProfilerEngine;
 begin
   if (not AForce) and (not FNeedRebind) and (not Assigned(PriorityCallback)) then
     Exit(False);
+
+  // When resolving with default priority and a benchmark is registered:
+  // - During unit initialization (before deferred profiling), only load cached scores.
+  // - After deferred profiling has run (e.g., dynamically added variants), profile on demand.
+  if (not Assigned(PriorityCallback)) and Assigned(FBenchmark) then
+  begin
+    Engine := TFunctionRegistry.ProfilerEngine;
+    if (Engine <> nil) and Engine.Enabled then
+    begin
+      if TFunctionRegistry.HasDeferredProfiled then
+        Engine.ProfileBinding(TFunctionRegistry(FRegistry), Self, False)
+      else
+        Engine.TryLoadProfile(TFunctionRegistry(FRegistry), Self);
+    end;
+  end;
 
   FBindVariable^ := FindFunction(PriorityCallback);
   Result := (FBindVariable^ <> nil);
@@ -633,6 +868,7 @@ begin
   // We need to get the last first when enumerating, so the list must be in reverse insertion order
   FFunctions.Insert(0, Result);
 
+  FProfiledSignature := '';
   FNeedRebind := True;
 end;
 
@@ -659,6 +895,56 @@ begin
 {$else}
     Result := '@'+IntToHex(NativeUInt(Self));
 {$ifend}
+end;
+
+function TBindingInfo.GetHasName: Boolean;
+begin
+  Result := (FName <> '');
+end;
+
+function TBindingInfo.GetBenchmark: TBindingBenchmark;
+begin
+  Result := FBenchmark;
+end;
+
+procedure TBindingInfo.DoSetBenchmark(Value: TBindingBenchmark);
+begin
+  FBenchmark := Value;
+  FProfiledSignature := '';
+  FNeedRebind := True;
+end;
+
+function TBindingInfo.GetBenchmarkVersion: Cardinal;
+begin
+  Result := FBenchmarkVersion;
+end;
+
+procedure TBindingInfo.SetBenchmarkVersion(Value: Cardinal);
+begin
+  if (FBenchmarkVersion = Value) then
+    exit;
+  FBenchmarkVersion := Value;
+  FProfiledSignature := '';
+  FNeedRebind := True;
+end;
+
+function TBindingInfo.GetProfiledSignature: string;
+begin
+  Result := FProfiledSignature;
+end;
+
+procedure TBindingInfo.SetProfiledSignature(const Value: string);
+begin
+  FProfiledSignature := Value;
+end;
+
+function TBindingInfo.RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal): IBindingInfo;
+begin
+  FBenchmark := ABenchmark;
+  FBenchmarkVersion := AVersion;
+  FProfiledSignature := '';
+  FNeedRebind := True;
+  Result := Self;
 end;
 
 function TBindingInfo.GetNeedRebind: boolean;
@@ -705,8 +991,69 @@ end;
 
 class destructor TFunctionRegistry.Destroy;
 begin
+  FProfilerEngine := nil;
   FBindingRegistries.Free;
   FBindingRegistries := nil;
+end;
+
+class function TFunctionRegistry.GetHasDeferredProfiled: Boolean;
+begin
+  Result := (FDeferredProfiled <> 0);
+end;
+
+class procedure TFunctionRegistry.EnsureProfiled;
+var
+  Engine: IBindingProfilerEngine;
+begin
+  // Fast lock-free check
+  if (FDeferredProfiled <> 0) then
+    Exit;
+
+  Engine := FProfilerEngine;
+  if (Engine = nil) or (not Engine.Enabled) then
+    Exit;
+
+  ProfileLock.Enter;
+  try
+    if (FDeferredProfiled <> 0) then
+      Exit;
+
+    // Mark deferred profiling as active/complete BEFORE running benchmarks so
+    // any benchmark that instantiates TCustomBitmap32 does not recurse.
+    FDeferredProfiled := 1;
+    Engine.ProfileAll(False);
+  finally
+    ProfileLock.Leave;
+  end;
+end;
+
+class procedure TFunctionRegistry.ReprofileAll(AClearCache: Boolean);
+var
+  Engine: IBindingProfilerEngine;
+begin
+  Engine := FProfilerEngine;
+  if (Engine = nil) or (not Engine.Enabled) then
+    Exit;
+
+  ProfileLock.Enter;
+  try
+    FDeferredProfiled := 1;
+    if AClearCache then
+      Engine.ClearCache;
+    Engine.ProfileAll(True);
+  finally
+    ProfileLock.Leave;
+  end;
+end;
+
+class procedure TFunctionRegistry.ResetDeferredProfiling;
+begin
+  ProfileLock.Enter;
+  try
+    FDeferredProfiled := 0;
+  finally
+    ProfileLock.Leave;
+  end;
 end;
 
 class function TFunctionRegistry.NewRegistry(const Name: string): TFunctionRegistry;
@@ -941,11 +1288,18 @@ end;
 
 function TFunctionRegistry.RegisterBinding(FunctionID: NativeInt; BindVariable: PPointer; const Name: string): IBindingInfo;
 begin
-  Result := TBindingInfo.Create(FunctionID, BindVariable);
+  Result := TBindingInfo.Create(Self, FunctionID, BindVariable);
   FBindings.Add(FunctionID, Result);
   Result.Name := Name;
 end;
 
 //------------------------------------------------------------------------------
+
+initialization
+  ProfileLock := TCriticalSection.Create;
+
+finalization
+  TFunctionRegistry.ProfilerEngine := nil;
+  FreeAndNil(ProfileLock);
 
 end.

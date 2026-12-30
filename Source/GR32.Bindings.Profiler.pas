@@ -1,0 +1,1030 @@
+unit GR32.Bindings.Profiler;
+
+(* ***** BEGIN LICENSE BLOCK *****
+ * Version: MPL 1.1 or LGPL 2.1 with linking exception
+ *
+ * The contents of this file are subject to the Mozilla Public License Version
+ * 1.1 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ * http://www.mozilla.org/MPL/
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License
+ * for the specific language governing rights and limitations under the
+ * License.
+ *
+ * Alternatively, the contents of this file may be used under the terms of the
+ * Free Pascal modified version of the GNU Lesser General Public License
+ * Version 2.1 (the "FPC modified LGPL License"), in which case the provisions
+ * of this license are applicable instead of those above.
+ * Please see the file LICENSE.txt for additional information concerning this
+ * license.
+ *
+ * The Original Code is Run-time Function Binding Profiler for Graphics32
+ *
+ * ***** END LICENSE BLOCK ***** *)
+
+interface
+
+{$include GR32.inc}
+
+uses
+  GR32_Bindings;
+
+type
+  //----------------------------------------------------------------------------
+  //
+  //      TBindingProfiler
+  //
+  //----------------------------------------------------------------------------
+  // Public control surface for the default run-time binding profiler engine.
+  //----------------------------------------------------------------------------
+  TBindingProfiler = class
+  private
+    class function GetEnabled: Boolean; static;
+    class procedure SetEnabled(Value: Boolean); static;
+    class function GetCachePath: string; static;
+    class procedure SetCachePath(const Value: string); static;
+    class function GetTimeBudgetMs: Cardinal; static;
+    class procedure SetTimeBudgetMs(Value: Cardinal); static;
+    class function GetNoiseThreshold: Double; static;
+    class procedure SetNoiseThreshold(Value: Double); static;
+    class function GetProfileDebugBuilds: Boolean; static;
+    class procedure SetProfileDebugBuilds(Value: Boolean); static;
+  public
+    class function Engine: IBindingProfilerEngine; static;
+    class function CurrentCacheFileName: string; static;
+    class function EnvironmentFingerprint: string; static;
+
+    // Delete persisted cache file for the current environment and clear in-memory scores.
+    class procedure ClearCache; static;
+
+    // Force re-profiling of all benchmarkable bindings across all registries.
+    class procedure ReprofileAll(AClearCache: Boolean = False); static;
+
+    // Runtime enable/disable switch. Default True.
+    class property Enabled: Boolean read GetEnabled write SetEnabled;
+
+    // Optional override for the cache directory. Empty = OS per-user cache dir.
+    class property CachePath: string read GetCachePath write SetCachePath;
+
+    // Per-binding time budget in milliseconds. Default 12 ms.
+    class property TimeBudgetMs: Cardinal read GetTimeBudgetMs write SetTimeBudgetMs;
+
+    // Relative tie-breaking noise threshold (e.g. 0.03 = 3%). Default 0.03.
+    class property NoiseThreshold: Double read GetNoiseThreshold write SetNoiseThreshold;
+
+    // Whether profiling runs in DEBUG builds. Default False (Debug builds
+    // always use a separate environment fingerprint when enabled).
+    class property ProfileDebugBuilds: Boolean read GetProfileDebugBuilds write SetProfileDebugBuilds;
+  end;
+
+implementation
+
+uses
+{$if not defined(FRAMEWORK_LCL)}
+  {$ifdef MSWINDOWS}
+  Winapi.Windows,
+  {$endif}
+  System.SysUtils,
+  System.Classes,
+  System.IniFiles,
+  System.SyncObjs,
+  System.Generics.Collections,
+{$else}
+  {$ifdef MSWINDOWS}
+  Windows,
+  {$endif}
+  SysUtils,
+  Classes,
+  IniFiles,
+  SyncObjs,
+  Generics.Collections,
+{$ifend}
+  GR32.CPUID,
+  GR32_System;
+
+const
+  CACHE_FORMAT_VERSION = 1;
+  DEFAULT_TIME_BUDGET_MS = 12;
+  DEFAULT_NOISE_THRESHOLD = 0.03;
+  MIN_TIMED_ROUNDS = 3;
+  MAX_TIMED_ROUNDS = 25;
+
+//------------------------------------------------------------------------------
+//
+//      Helper functions
+//
+//------------------------------------------------------------------------------
+
+function FNV1a64(const S: UTF8String): UInt64;
+var
+  i: Integer;
+begin
+  Result := UInt64($CBF29CE484222325);
+  for i := 1 to Length(S) do
+  begin
+    Result := Result xor Byte(S[i]);
+    Result := Result * UInt64($100000001B3);
+  end;
+end;
+
+function GetTargetArchName: string;
+begin
+{$if defined(CPUX64) or defined(TARGET_x64) or defined(WIN64)}
+  Result := 'x64';
+{$elseif defined(CPUX86) or defined(TARGET_x86) or defined(WIN32)}
+  Result := 'x86';
+{$elseif defined(CPUARM64) or defined(CPUAARCH64)}
+  Result := 'arm64';
+{$elseif defined(CPUARM)}
+  Result := 'arm';
+{$else}
+  Result := 'other';
+{$ifend}
+end;
+
+function GetCompilerBuildName: string;
+begin
+{$if defined(FPC)}
+  Result := 'FPC';
+{$else}
+  Result := 'Delphi';
+{$ifend}
+{$if defined(DEBUG)}
+  Result := Result + '-Debug';
+{$else}
+  Result := Result + '-Release';
+{$ifend}
+end;
+
+function GetDefaultCacheDir: string;
+{$ifdef MSWINDOWS}
+var
+  Buf: array[0..MAX_PATH] of Char;
+  Len: Cardinal;
+{$endif}
+begin
+{$ifdef MSWINDOWS}
+  Result := GetEnvironmentVariable('LOCALAPPDATA');
+  if (Result = '') then
+  begin
+    Len := GetTempPath(MAX_PATH, Buf);
+    if (Len > 0) then
+      SetString(Result, Buf, Len);
+  end;
+  if (Result <> '') then
+    Result := IncludeTrailingPathDelimiter(Result) + 'Graphics32';
+{$else}
+  Result := GetEnvironmentVariable('XDG_CACHE_HOME');
+  if (Result <> '') then
+    Result := IncludeTrailingPathDelimiter(Result) + 'graphics32'
+  else
+  begin
+    Result := GetEnvironmentVariable('HOME');
+    if (Result <> '') then
+      Result := IncludeTrailingPathDelimiter(Result) + '.cache/graphics32';
+  end;
+{$endif}
+end;
+
+function GetInvariantFormatSettings: TFormatSettings;
+begin
+  Result := FormatSettings;
+  Result.DecimalSeparator := '.';
+  Result.ThousandSeparator := #0;
+end;
+
+function EffectiveInstructionSupport(const Info: IFunctionInfo): TInstructionSupport;
+begin
+  Result := Info.InstructionSupport;
+  // isReference implies Pascal (matches DefaultPriorityProc)
+  if (isReference in Result) then
+    Result := Result - [isReference] + [isPascal];
+end;
+
+function IsCandidateSupported(const Info: IFunctionInfo): Boolean;
+begin
+  Result := (EffectiveInstructionSupport(Info) <= GR32_System.CPU.InstructionSupport);
+end;
+
+procedure SortDoubles(var Arr: TArray<Double>; Count: Integer);
+var
+  i, j: Integer;
+  Key: Double;
+begin
+  for i := 1 to Count - 1 do
+  begin
+    Key := Arr[i];
+    j := i - 1;
+    while (j >= 0) and (Arr[j] > Key) do
+    begin
+      Arr[j + 1] := Arr[j];
+      Dec(j);
+    end;
+    Arr[j + 1] := Key;
+  end;
+end;
+
+procedure SortStringsOrdinal(var Arr: TArray<string>);
+var
+  i, j: Integer;
+  Key: string;
+begin
+  for i := 1 to High(Arr) do
+  begin
+    Key := Arr[i];
+    j := i - 1;
+    while (j >= 0) and (CompareStr(Arr[j], Key) > 0) do
+    begin
+      Arr[j + 1] := Arr[j];
+      Dec(j);
+    end;
+    Arr[j + 1] := Key;
+  end;
+end;
+
+//------------------------------------------------------------------------------
+//
+//      TBindingProfilerSession
+//
+//------------------------------------------------------------------------------
+// Implements IBindingProfiler for a single binding's measurement session.
+//------------------------------------------------------------------------------
+type
+  TBindingProfilerSession = class(TInterfacedObject, IBindingProfiler)
+  private
+    FCandidates: TArray<IFunctionInfo>;
+    FSamples: TArray<TArray<Double>>;
+    FSampleCounts: TArray<Integer>;
+    FInWarmup: Boolean;
+    FCandidateIndex: Integer;
+    FRound: Integer;
+    FActiveIndex: Integer;
+    FTimeBudgetNs: Double;
+    FTicksToNs: Double;
+    FSessionStopwatch: TStopwatch;
+    FCallStopwatch: TStopwatch;
+    FPaused: Boolean;
+  public
+    constructor Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal);
+
+    // IBindingProfiler
+    function Next(out Proc: Pointer): Boolean;
+    procedure Pause;
+    procedure Resume;
+
+    // Computes and assigns ProfileScore for every candidate.
+    // Returns False if any candidate received zero timed samples.
+    function ApplyScores: Boolean;
+  end;
+
+constructor TBindingProfilerSession.Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal);
+var
+  i: Integer;
+begin
+  inherited Create;
+  FCandidates := ACandidates;
+  SetLength(FSamples, Length(FCandidates));
+  SetLength(FSampleCounts, Length(FCandidates));
+  for i := 0 to High(FCandidates) do
+  begin
+    SetLength(FSamples[i], MAX_TIMED_ROUNDS);
+    FSampleCounts[i] := 0;
+  end;
+
+  FInWarmup := True;
+  FCandidateIndex := 0;
+  FRound := 0;
+  FActiveIndex := -1;
+  FTimeBudgetNs := Double(ATimeBudgetMs) * 1e6;
+  if (TStopwatch.Frequency > 0) then
+    FTicksToNs := 1e9 / Double(TStopwatch.Frequency)
+  else
+    FTicksToNs := 1.0;
+  FPaused := False;
+end;
+
+function TBindingProfilerSession.Next(out Proc: Pointer): Boolean;
+var
+  ElapsedNs: Double;
+  Count: Integer;
+begin
+  // Finish timing the previous candidate invocation
+  if (FActiveIndex >= 0) then
+  begin
+    if FCallStopwatch.IsRunning then
+      FCallStopwatch.Stop;
+
+    if (not FInWarmup) then
+    begin
+      ElapsedNs := Double(FCallStopwatch.ElapsedTicks) * FTicksToNs;
+      Count := FSampleCounts[FActiveIndex];
+      if (Count < Length(FSamples[FActiveIndex])) then
+      begin
+        FSamples[FActiveIndex][Count] := ElapsedNs;
+        FSampleCounts[FActiveIndex] := Count + 1;
+      end;
+    end;
+  end;
+
+  // Advance to the next candidate
+  if (FActiveIndex < 0) then
+  begin
+    // First call: start warmup at candidate 0
+    FInWarmup := True;
+    FCandidateIndex := 0;
+    FRound := 0;
+  end else
+  begin
+    Inc(FCandidateIndex);
+    if (FCandidateIndex >= Length(FCandidates)) then
+    begin
+      FCandidateIndex := 0;
+      if FInWarmup then
+      begin
+        FInWarmup := False;
+        FRound := 0;
+        FSessionStopwatch := TStopwatch.StartNew;
+      end else
+      begin
+        Inc(FRound);
+        if (FRound >= MAX_TIMED_ROUNDS) or
+           ((FRound >= MIN_TIMED_ROUNDS) and (Double(FSessionStopwatch.ElapsedTicks) * FTicksToNs >= FTimeBudgetNs)) then
+        begin
+          FActiveIndex := -1;
+          Proc := nil;
+          Exit(False);
+        end;
+      end;
+    end;
+  end;
+
+  FActiveIndex := FCandidateIndex;
+  Proc := FCandidates[FActiveIndex].Proc;
+  FPaused := False;
+  FCallStopwatch := TStopwatch.StartNew;
+  Result := True;
+end;
+
+procedure TBindingProfilerSession.Pause;
+begin
+  if (not FPaused) and FCallStopwatch.IsRunning then
+  begin
+    FCallStopwatch.Stop;
+    FPaused := True;
+  end;
+end;
+
+procedure TBindingProfilerSession.Resume;
+begin
+  if FPaused then
+  begin
+    FPaused := False;
+    FCallStopwatch.Start;
+  end;
+end;
+
+function TBindingProfilerSession.ApplyScores: Boolean;
+var
+  i, Count, ScoreIndex: Integer;
+  Score: Double;
+begin
+  // Ensure every candidate was timed at least once
+  for i := 0 to High(FCandidates) do
+    if (FSampleCounts[i] <= 0) then
+      Exit(False);
+
+  for i := 0 to High(FCandidates) do
+  begin
+    Count := FSampleCounts[i];
+    SortDoubles(FSamples[i], Count);
+    // Use 10th percentile for >= 10 samples, otherwise minimum.
+    // OS interrupts/preemptions only add positive latency, so the lower tail
+    // best reflects true execution time.
+    if (Count >= 10) then
+      ScoreIndex := Count div 10
+    else
+      ScoreIndex := 0;
+
+    Score := FSamples[i][ScoreIndex];
+    FCandidates[i].SetProfileScore(Score);
+  end;
+
+  Result := True;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TBindingProfilerEngine
+//
+//------------------------------------------------------------------------------
+type
+  TBindingProfilerEngine = class(TInterfacedObject, IBindingProfilerEngine)
+  private
+    FLock: TCriticalSection;
+    FEnabled: Boolean;
+    FCachePath: string;
+    FTimeBudgetMs: Cardinal;
+    FNoiseThreshold: Double;
+    FProfileDebugBuilds: Boolean;
+
+    FCacheIni: TMemIniFile;
+    FLoadedFingerprint: string;
+    FLoadedFileName: string;
+    FCacheDirty: Boolean;
+
+    function IsActive: Boolean;
+    function ComputeEnvironmentFingerprint: string;
+    function ResolveCacheFileName(const AFingerprint: string): string;
+    procedure EnsureCacheLoaded;
+    procedure SaveCacheLocked;
+    function CollectEligibleCandidates(const Binding: IBindingInfo; out Candidates: TArray<IFunctionInfo>; out Signature: string): Boolean;
+    function GetSectionName(Registry: TFunctionRegistry; const Binding: IBindingInfo): string;
+    function TryLoadBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; const Candidates: TArray<IFunctionInfo>; const Signature: string): Boolean;
+    function ProfileBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean; out CacheUpdated: Boolean): Boolean;
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    // IBindingProfilerEngine
+    function GetEnabled: Boolean;
+    procedure SetEnabled(Value: Boolean);
+    function GetNoiseThreshold: Double;
+    procedure SetNoiseThreshold(Value: Double);
+    function TryLoadProfile(Registry: TFunctionRegistry; const Binding: IBindingInfo): Boolean;
+    function ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean = False): Boolean;
+    procedure ProfileAll(AForce: Boolean = False);
+    procedure ClearCache;
+
+    property Enabled: Boolean read GetEnabled write SetEnabled;
+    property NoiseThreshold: Double read GetNoiseThreshold write SetNoiseThreshold;
+    property CachePath: string read FCachePath write FCachePath;
+    property TimeBudgetMs: Cardinal read FTimeBudgetMs write FTimeBudgetMs;
+    property ProfileDebugBuilds: Boolean read FProfileDebugBuilds write FProfileDebugBuilds;
+  end;
+
+constructor TBindingProfilerEngine.Create;
+begin
+  inherited Create;
+  FLock := TCriticalSection.Create;
+  FEnabled := True;
+  FCachePath := '';
+  FTimeBudgetMs := DEFAULT_TIME_BUDGET_MS;
+  FNoiseThreshold := DEFAULT_NOISE_THRESHOLD;
+  FProfileDebugBuilds := False;
+  FCacheIni := nil;
+  FCacheDirty := False;
+end;
+
+destructor TBindingProfilerEngine.Destroy;
+begin
+  FreeAndNil(FCacheIni);
+  FreeAndNil(FLock);
+  inherited;
+end;
+
+function TBindingProfilerEngine.GetEnabled: Boolean;
+begin
+  Result := FEnabled;
+end;
+
+procedure TBindingProfilerEngine.SetEnabled(Value: Boolean);
+begin
+  FEnabled := Value;
+end;
+
+function TBindingProfilerEngine.GetNoiseThreshold: Double;
+begin
+  Result := FNoiseThreshold;
+end;
+
+procedure TBindingProfilerEngine.SetNoiseThreshold(Value: Double);
+begin
+  FNoiseThreshold := Value;
+end;
+
+function TBindingProfilerEngine.IsActive: Boolean;
+begin
+  if (not FEnabled) then
+    Exit(False);
+{$if defined(DEBUG)}
+  if (not FProfileDebugBuilds) then
+    Exit(False);
+{$ifend}
+  Result := True;
+end;
+
+function TBindingProfilerEngine.ComputeEnvironmentFingerprint: string;
+var
+  KeyStr: string;
+  Hash: UInt64;
+begin
+  KeyStr :=
+    IntToStr(Ord(GR32_System.CPU.Vendor)) + '|' +
+    IntToHex(GR32_System.CPU.Signature, 8) + '|' +
+    IntToHex(UInt64(GR32_System.CPU.InstructionSupport), 16) + '|' +
+    GetTargetArchName + '|' +
+    GetCompilerBuildName;
+
+  Hash := FNV1a64(UTF8String(KeyStr));
+  Result := IntToHex(Hash, 16);
+end;
+
+function TBindingProfilerEngine.ResolveCacheFileName(const AFingerprint: string): string;
+var
+  Dir: string;
+begin
+  if (FCachePath <> '') then
+    Dir := FCachePath
+  else
+    Dir := GetDefaultCacheDir;
+
+  if (Dir = '') then
+    Exit('');
+
+  Result := IncludeTrailingPathDelimiter(Dir) + 'profiles_' + AFingerprint + '.ini';
+end;
+
+procedure TBindingProfilerEngine.EnsureCacheLoaded;
+var
+  Fingerprint, FileName: string;
+  Lines: TStringList;
+begin
+  Fingerprint := ComputeEnvironmentFingerprint;
+  FileName := ResolveCacheFileName(Fingerprint);
+
+  if (FCacheIni <> nil) and (FLoadedFingerprint = Fingerprint) and (FLoadedFileName = FileName) then
+    Exit;
+
+  FreeAndNil(FCacheIni);
+  FCacheIni := TMemIniFile.Create('');
+  FLoadedFingerprint := Fingerprint;
+  FLoadedFileName := FileName;
+  FCacheDirty := False;
+
+  if (FileName = '') or (not FileExists(FileName)) then
+    Exit;
+
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(FileName);
+      FCacheIni.SetStrings(Lines);
+      if (FCacheIni.ReadInteger('Meta', 'FormatVersion', 0) <> CACHE_FORMAT_VERSION) then
+        FCacheIni.Clear;
+    except
+      // Ignore corrupt or unreadable cache files
+      FCacheIni.Clear;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure TBindingProfilerEngine.SaveCacheLocked;
+var
+  Dir, TmpFile: string;
+  Lines: TStringList;
+  PID: Cardinal;
+begin
+  if (not FCacheDirty) or (FCacheIni = nil) or (FLoadedFileName = '') then
+    Exit;
+
+  try
+    Dir := ExtractFileDir(FLoadedFileName);
+    if (Dir <> '') and (not DirectoryExists(Dir)) then
+      if not ForceDirectories(Dir) then
+        Exit;
+
+    FCacheIni.WriteInteger('Meta', 'FormatVersion', CACHE_FORMAT_VERSION);
+    FCacheIni.WriteString('Meta', 'CPU', GR32_System.CPU.VendorName + ' ' + IntToHex(GR32_System.CPU.Signature, 8));
+    FCacheIni.WriteString('Meta', 'Arch', GetTargetArchName);
+    FCacheIni.WriteString('Meta', 'Build', GetCompilerBuildName);
+
+{$ifdef MSWINDOWS}
+    PID := GetCurrentProcessId;
+{$else}
+    PID := Cardinal(GetProcessID);
+{$endif}
+    TmpFile := FLoadedFileName + '.' + IntToStr(PID) + '.tmp';
+
+    Lines := TStringList.Create;
+    try
+      FCacheIni.GetStrings(Lines);
+      Lines.SaveToFile(TmpFile);
+    finally
+      Lines.Free;
+    end;
+
+    // Atomic replace so concurrent launches never see a half-written cache
+{$ifdef MSWINDOWS}
+    if not MoveFileEx(PChar(TmpFile), PChar(FLoadedFileName), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
+      DeleteFile(TmpFile);
+{$else}
+    if not RenameFile(TmpFile, FLoadedFileName) then
+      DeleteFile(TmpFile);
+{$endif}
+
+    FCacheDirty := False;
+  except
+    // Silently fall back to in-memory results if disk persistence fails
+  end;
+end;
+
+function TBindingProfilerEngine.CollectEligibleCandidates(const Binding: IBindingInfo; out Candidates: TArray<IFunctionInfo>; out Signature: string): Boolean;
+var
+  Info: IFunctionInfo;
+  List: TList<IFunctionInfo>;
+  Entries: TArray<string>;
+  i: Integer;
+begin
+  Candidates := nil;
+  Signature := '';
+
+  if (Binding = nil) or (not Assigned(Binding.Benchmark)) or (not Binding.HasName) then
+    Exit(False);
+
+  List := TList<IFunctionInfo>.Create;
+  try
+    for Info in Binding do
+    begin
+      if not IsCandidateSupported(Info) then
+        continue;
+
+      // Require explicit variant names so runtime pointer addresses are never persisted
+      if (not Info.HasName) then
+        Exit(False);
+
+      List.Add(Info);
+    end;
+
+    if (List.Count < 2) then
+      Exit(False);
+
+    SetLength(Candidates, List.Count);
+    SetLength(Entries, List.Count);
+    for i := 0 to List.Count - 1 do
+    begin
+      Candidates[i] := List[i];
+      Entries[i] := List[i].Name + ':' + IntToHex(UInt64(EffectiveInstructionSupport(List[i])), 16);
+    end;
+
+    SortStringsOrdinal(Entries);
+
+    Signature := 'v' + IntToStr(Binding.BenchmarkVersion);
+    for i := 0 to High(Entries) do
+      Signature := Signature + '|' + Entries[i];
+
+    Result := True;
+  finally
+    List.Free;
+  end;
+end;
+
+function TBindingProfilerEngine.GetSectionName(Registry: TFunctionRegistry; const Binding: IBindingInfo): string;
+begin
+  if (Registry <> nil) and (Registry.Name <> '') then
+    Result := Registry.Name + '.' + Binding.Name
+  else
+    Result := Binding.Name;
+end;
+
+function TBindingProfilerEngine.TryLoadBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; const Candidates: TArray<IFunctionInfo>; const Signature: string): Boolean;
+var
+  Section, CachedSig, ScoreStr: string;
+  Fmt: TFormatSettings;
+  Scores: TArray<Double>;
+  i: Integer;
+begin
+  Result := False;
+
+  EnsureCacheLoaded;
+  if (FCacheIni = nil) then
+    Exit;
+
+  Section := GetSectionName(Registry, Binding);
+  CachedSig := FCacheIni.ReadString(Section, 'Signature', '');
+  if (CachedSig <> Signature) then
+    Exit;
+
+  Fmt := GetInvariantFormatSettings;
+  SetLength(Scores, Length(Candidates));
+
+  for i := 0 to High(Candidates) do
+  begin
+    ScoreStr := FCacheIni.ReadString(Section, Candidates[i].Name, '');
+    if (ScoreStr = '') or (not TryStrToFloat(ScoreStr, Scores[i], Fmt)) or (Scores[i] < 0) then
+      Exit;
+  end;
+
+  for i := 0 to High(Candidates) do
+    Candidates[i].SetProfileScore(Scores[i]);
+
+  Binding.ProfiledSignature := Signature;
+  Result := True;
+end;
+
+function TBindingProfilerEngine.ProfileBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean; out CacheUpdated: Boolean): Boolean;
+var
+  Candidates: TArray<IFunctionInfo>;
+  Signature, Section: string;
+  Session: TBindingProfilerSession;
+  SessionIntf: IBindingProfiler;
+  Fmt: TFormatSettings;
+  i: Integer;
+  AffinitySet: Boolean;
+begin
+  CacheUpdated := False;
+  Result := False;
+
+  if not CollectEligibleCandidates(Binding, Candidates, Signature) then
+    Exit;
+
+  // Already validly profiled in memory for this exact variant set?
+  if (not AForce) and (Binding.ProfiledSignature = Signature) then
+    Exit(True);
+
+  // Try persisted cache first unless forcing a fresh benchmark
+  if (not AForce) and TryLoadBindingLocked(Registry, Binding, Candidates, Signature) then
+    Exit(True);
+
+  // Run live benchmark session pinned to performance cores
+  Session := TBindingProfilerSession.Create(Candidates, FTimeBudgetMs);
+  SessionIntf := Session; // Keep reference-counted lifetime clean
+
+  AffinitySet := SetPerformanceAffinityMask;
+  try
+    try
+      Binding.Benchmark(SessionIntf);
+    except
+      // Never allow a faulty benchmark to crash the application
+      for i := 0 to High(Candidates) do
+        Candidates[i].ClearProfileScore;
+      Binding.ProfiledSignature := '';
+      Exit(False);
+    end;
+  finally
+    if AffinitySet then
+      RestoreAffinityMask;
+  end;
+
+  if not Session.ApplyScores then
+  begin
+    for i := 0 to High(Candidates) do
+      Candidates[i].ClearProfileScore;
+    Binding.ProfiledSignature := '';
+    Exit(False);
+  end;
+
+  Binding.ProfiledSignature := Signature;
+
+  // Record in INI cache
+  EnsureCacheLoaded;
+  if (FCacheIni <> nil) then
+  begin
+    Section := GetSectionName(Registry, Binding);
+    FCacheIni.EraseSection(Section);
+    FCacheIni.WriteString(Section, 'Signature', Signature);
+    Fmt := GetInvariantFormatSettings;
+    for i := 0 to High(Candidates) do
+      FCacheIni.WriteString(Section, Candidates[i].Name, FloatToStrF(Candidates[i].ProfileScore, ffFixed, 15, 2, Fmt));
+    FCacheDirty := True;
+    CacheUpdated := True;
+  end;
+
+  Result := True;
+end;
+
+function TBindingProfilerEngine.TryLoadProfile(Registry: TFunctionRegistry; const Binding: IBindingInfo): Boolean;
+var
+  Candidates: TArray<IFunctionInfo>;
+  Signature: string;
+begin
+  if not IsActive then
+    Exit(False);
+
+  FLock.Enter;
+  try
+    if not CollectEligibleCandidates(Binding, Candidates, Signature) then
+      Exit(False);
+
+    if (Binding.ProfiledSignature = Signature) then
+      Exit(True);
+
+    Result := TryLoadBindingLocked(Registry, Binding, Candidates, Signature);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TBindingProfilerEngine.ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean): Boolean;
+var
+  CacheUpdated: Boolean;
+begin
+  if not IsActive then
+    Exit(False);
+
+  FLock.Enter;
+  try
+    Result := ProfileBindingLocked(Registry, Binding, AForce, CacheUpdated);
+    if CacheUpdated then
+      SaveCacheLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TBindingProfilerEngine.ProfileAll(AForce: Boolean);
+var
+  Registries: TObjectList<TFunctionRegistry>;
+  Registry: TFunctionRegistry;
+  Binding: IBindingInfo;
+  CacheUpdated, AnyUpdated: Boolean;
+begin
+  if not IsActive then
+    Exit;
+
+  FLock.Enter;
+  try
+    Registries := TFunctionRegistry.BindingRegistries;
+    if (Registries = nil) then
+      Exit;
+
+    AnyUpdated := False;
+
+    for Registry in Registries do
+    begin
+      for Binding in Registry do
+      begin
+        if not Assigned(Binding.Benchmark) then
+          continue;
+
+        if ProfileBindingLocked(Registry, Binding, AForce, CacheUpdated) then
+        begin
+          if CacheUpdated then
+            AnyUpdated := True;
+
+          // Update bound function pointer with the newly profiled winner
+          Binding.BindVariable^ := Binding.FindFunction(nil);
+          Binding.NeedRebind := False;
+        end;
+      end;
+    end;
+
+    if AnyUpdated then
+      SaveCacheLocked;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TBindingProfilerEngine.ClearCache;
+var
+  FileName: string;
+  Registries: TObjectList<TFunctionRegistry>;
+  Registry: TFunctionRegistry;
+  Binding: IBindingInfo;
+  Info: IFunctionInfo;
+begin
+  FLock.Enter;
+  try
+    FileName := ResolveCacheFileName(ComputeEnvironmentFingerprint);
+    if (FileName <> '') and FileExists(FileName) then
+      DeleteFile(FileName);
+
+    FreeAndNil(FCacheIni);
+    FLoadedFingerprint := '';
+    FLoadedFileName := '';
+    FCacheDirty := False;
+
+    Registries := TFunctionRegistry.BindingRegistries;
+    if (Registries <> nil) then
+    begin
+      for Registry in Registries do
+      begin
+        for Binding in Registry do
+        begin
+          Binding.ProfiledSignature := '';
+          for Info in Binding do
+            Info.ClearProfileScore;
+          Binding.NeedRebind := True;
+        end;
+      end;
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+
+//------------------------------------------------------------------------------
+//
+//      TBindingProfiler singleton wrapper
+//
+//------------------------------------------------------------------------------
+var
+  GProfilerEngineObj: TBindingProfilerEngine = nil;
+  GProfilerEngineIntf: IBindingProfilerEngine = nil;
+
+function GetEngineObj: TBindingProfilerEngine;
+begin
+  if (GProfilerEngineObj = nil) then
+  begin
+    GProfilerEngineObj := TBindingProfilerEngine.Create;
+    GProfilerEngineIntf := GProfilerEngineObj;
+  end;
+  Result := GProfilerEngineObj;
+end;
+
+class function TBindingProfiler.Engine: IBindingProfilerEngine;
+begin
+  GetEngineObj;
+  Result := GProfilerEngineIntf;
+end;
+
+class function TBindingProfiler.EnvironmentFingerprint: string;
+begin
+  Result := GetEngineObj.ComputeEnvironmentFingerprint;
+end;
+
+class function TBindingProfiler.CurrentCacheFileName: string;
+begin
+  Result := GetEngineObj.ResolveCacheFileName(GetEngineObj.ComputeEnvironmentFingerprint);
+end;
+
+class function TBindingProfiler.GetEnabled: Boolean;
+begin
+  Result := GetEngineObj.Enabled;
+end;
+
+class procedure TBindingProfiler.SetEnabled(Value: Boolean);
+begin
+  GetEngineObj.Enabled := Value;
+end;
+
+class function TBindingProfiler.GetCachePath: string;
+begin
+  Result := GetEngineObj.CachePath;
+end;
+
+class procedure TBindingProfiler.SetCachePath(const Value: string);
+begin
+  GetEngineObj.CachePath := Value;
+end;
+
+class function TBindingProfiler.GetTimeBudgetMs: Cardinal;
+begin
+  Result := GetEngineObj.TimeBudgetMs;
+end;
+
+class procedure TBindingProfiler.SetTimeBudgetMs(Value: Cardinal);
+begin
+  GetEngineObj.TimeBudgetMs := Value;
+end;
+
+class function TBindingProfiler.GetNoiseThreshold: Double;
+begin
+  Result := GetEngineObj.NoiseThreshold;
+end;
+
+class procedure TBindingProfiler.SetNoiseThreshold(Value: Double);
+begin
+  GetEngineObj.NoiseThreshold := Value;
+end;
+
+class function TBindingProfiler.GetProfileDebugBuilds: Boolean;
+begin
+  Result := GetEngineObj.ProfileDebugBuilds;
+end;
+
+class procedure TBindingProfiler.SetProfileDebugBuilds(Value: Boolean);
+begin
+  GetEngineObj.ProfileDebugBuilds := Value;
+end;
+
+class procedure TBindingProfiler.ClearCache;
+begin
+  GetEngineObj.ClearCache;
+end;
+
+class procedure TBindingProfiler.ReprofileAll(AClearCache: Boolean);
+begin
+  TFunctionRegistry.ReprofileAll(AClearCache);
+end;
+
+//------------------------------------------------------------------------------
+
+initialization
+{$if defined(BINDING_PROFILING)}
+  TFunctionRegistry.ProfilerEngine := TBindingProfiler.Engine;
+{$ifend}
+
+finalization
+  if (TFunctionRegistry.ProfilerEngine = GProfilerEngineIntf) then
+    TFunctionRegistry.ProfilerEngine := nil;
+  GProfilerEngineObj := nil;
+  GProfilerEngineIntf := nil;
+
+end.

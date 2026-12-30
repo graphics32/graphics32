@@ -1358,6 +1358,9 @@ implementation
 
 uses
   GR32.Types.SIMD,
+{$if defined(BINDING_PROFILING)}
+  GR32.Bindings.Profiler,
+{$ifend}
   GR32_Blend,
   GR32_LowLevel,
   GR32_System,
@@ -3270,6 +3273,10 @@ end;
 constructor TCustomBitmap32.Create(ABackendClass: TCustomBackendClass);
 begin
   inherited Create;
+
+{$if defined(BINDING_PROFILING)}
+  TFunctionRegistry.EnsureProfiled;
+{$ifend}
 
   InitializeBackend(ABackendClass);
 

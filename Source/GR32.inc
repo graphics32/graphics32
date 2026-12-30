@@ -204,3 +204,15 @@
 // MMX (and EMMX) is no longer supported on any platform.
 {$define OMIT_MMX}
 
+
+(*
+  Symbol: BINDING_PROFILING
+  -------------------------
+
+    If defined, enables automatic run-time profiling and persistence for
+    function bindings that register a custom benchmark callback.
+    See docs/internal/GR32.Bindings.Profiling.md for details.
+*)
+{$define BINDING_PROFILING}
+
+
