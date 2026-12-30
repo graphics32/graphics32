@@ -1026,6 +1026,70 @@ type
 
 //------------------------------------------------------------------------------
 //
+//      TRadialExGradientPolygonFiller
+//
+//------------------------------------------------------------------------------
+// Two-circle ("two-point conical") radial gradient polygon filler conforming to
+// SVG 2, HTML5 Canvas createRadialGradient(), and OpenType COLRv1.
+//
+// Interpolates along the family of circles:
+//   C(t) = Center1 + t * (Center2 - Center1)
+//   r(t) = Radius1 + t * (Radius2 - Radius1)
+// Supports focal points outside the end circle, non-zero start radius (fr),
+// full 2D affine transforms, and pad/repeat/reflect spread modes.
+//------------------------------------------------------------------------------
+type
+  TRadialExGradientPolygonFiller = class(TCustomGradientLookupTablePolygonFiller)
+  private
+    FCenter1: TFloatPoint;
+    FRadius1: TFloat;
+    FCenter2: TFloatPoint;
+    FRadius2: TFloat;
+    FTransformMatrix: TFloatMatrix;
+    FHasTransform: Boolean;
+    FInvMatrix: TFloatMatrix;
+    FTransformSingular: Boolean;
+
+    // Precomputed two-circle quadratic coefficients in gradient space:
+    //   A * t^2 - 2 * B * t + C = 0
+    FDeltaCenterX: Double;
+    FDeltaCenterY: Double;
+    FDeltaRadius: Double;
+    FPolynomA: Double;
+    FPolynomAInv: Double;
+    FRadius12: Double;
+    FRadius1Sqr: Double;
+    FHasPolynomA: Boolean;
+
+    procedure SetCenter1(const Value: TFloatPoint);
+    procedure SetRadius1(const Value: TFloat);
+    procedure SetCenter2(const Value: TFloatPoint);
+    procedure SetRadius2(const Value: TFloat);
+    procedure SetTransformMatrix(const Value: TFloatMatrix);
+  protected
+    procedure InitMembers;
+    function GetFillLine: TFillLineEvent; override;
+    procedure FillLineTwoCircle(Dst: PColor32; DstX, DstY, Length: Integer;
+      AlphaValues: PColor32; CombineMode: TCombineMode);
+  public
+    constructor Create; reintroduce; overload;
+    constructor Create(LookupTable: TColor32LookupTable); overload; override;
+
+    procedure BeginRendering; override;
+
+    // Start (focal) circle
+    property Center1: TFloatPoint read FCenter1 write SetCenter1;
+    property Radius1: TFloat read FRadius1 write SetRadius1;
+    // End (outer) circle
+    property Center2: TFloatPoint read FCenter2 write SetCenter2;
+    property Radius2: TFloat read FRadius2 write SetRadius2;
+    // 2D affine transform mapping gradient space to device space
+    property TransformMatrix: TFloatMatrix read FTransformMatrix write SetTransformMatrix;
+  end;
+
+
+//------------------------------------------------------------------------------
+//
 //      TSVGConicalGradientPolygonFiller
 //      TConicGradientPolygonFiller
 //
@@ -5966,6 +6030,316 @@ begin
         Inc(Dst);
         Inc(AlphaValues);
       end;
+    end;
+  end;
+end;
+
+{ TRadialExGradientPolygonFiller }
+
+constructor TRadialExGradientPolygonFiller.Create;
+begin
+  inherited Create;
+  FTransformMatrix := IdentityMatrix;
+  FHasTransform := False;
+  FRadius1 := 0;
+  FRadius2 := 1;
+end;
+
+constructor TRadialExGradientPolygonFiller.Create(LookupTable: TColor32LookupTable);
+begin
+  inherited Create(LookupTable);
+  FTransformMatrix := IdentityMatrix;
+  FHasTransform := False;
+  FRadius1 := 0;
+  FRadius2 := 1;
+end;
+
+procedure TRadialExGradientPolygonFiller.SetCenter1(const Value: TFloatPoint);
+begin
+  if (FCenter1.X <> Value.X) or (FCenter1.Y <> Value.Y) then
+  begin
+    FCenter1 := Value;
+    GradientFillerChanged;
+  end;
+end;
+
+procedure TRadialExGradientPolygonFiller.SetRadius1(const Value: TFloat);
+begin
+  if (FRadius1 <> Value) and (Value >= 0) then
+  begin
+    FRadius1 := Value;
+    GradientFillerChanged;
+  end;
+end;
+
+procedure TRadialExGradientPolygonFiller.SetCenter2(const Value: TFloatPoint);
+begin
+  if (FCenter2.X <> Value.X) or (FCenter2.Y <> Value.Y) then
+  begin
+    FCenter2 := Value;
+    GradientFillerChanged;
+  end;
+end;
+
+procedure TRadialExGradientPolygonFiller.SetRadius2(const Value: TFloat);
+begin
+  if (FRadius2 <> Value) and (Value >= 0) then
+  begin
+    FRadius2 := Value;
+    GradientFillerChanged;
+  end;
+end;
+
+procedure TRadialExGradientPolygonFiller.SetTransformMatrix(const Value: TFloatMatrix);
+begin
+  FTransformMatrix := Value;
+  FHasTransform := not IsIdentityMatrix(Value);
+  GradientFillerChanged;
+end;
+
+procedure TRadialExGradientPolygonFiller.InitMembers;
+var
+  Det, InvDet: Double;
+begin
+  // Precompute the inverse of the 2D affine transform mapping device pixels back
+  // into gradient space using double precision to avoid precision loss on small
+  // objectBoundingBox scales.
+  FTransformSingular := False;
+  if FHasTransform then
+  begin
+    Det := Double(FTransformMatrix[0, 0]) * Double(FTransformMatrix[1, 1]) -
+           Double(FTransformMatrix[1, 0]) * Double(FTransformMatrix[0, 1]);
+    if Abs(Det) <= 1e-12 then
+      FTransformSingular := True
+    else
+    begin
+      InvDet := 1.0 / Det;
+      FInvMatrix := IdentityMatrix;
+      FInvMatrix[0, 0] :=  FTransformMatrix[1, 1] * InvDet;
+      FInvMatrix[1, 0] := -FTransformMatrix[1, 0] * InvDet;
+      FInvMatrix[0, 1] := -FTransformMatrix[0, 1] * InvDet;
+      FInvMatrix[1, 1] :=  FTransformMatrix[0, 0] * InvDet;
+      FInvMatrix[2, 0] := -(FTransformMatrix[2, 0] * FInvMatrix[0, 0] + FTransformMatrix[2, 1] * FInvMatrix[1, 0]);
+      FInvMatrix[2, 1] := -(FTransformMatrix[2, 0] * FInvMatrix[0, 1] + FTransformMatrix[2, 1] * FInvMatrix[1, 1]);
+    end;
+  end;
+
+  // Two-circle gradient equation for p = P - Center1:
+  //   A * t^2 - 2 * B * t + C = 0
+  // where:
+  //   A = |DeltaCenter|^2 - DeltaRadius^2
+  //   B = p . DeltaCenter + Radius1 * DeltaRadius
+  //   C = |p|^2 - Radius1^2
+  FDeltaCenterX := Double(FCenter2.X) - Double(FCenter1.X);
+  FDeltaCenterY := Double(FCenter2.Y) - Double(FCenter1.Y);
+  FDeltaRadius := Double(FRadius2) - Double(FRadius1);
+
+  FPolynomA := FDeltaCenterX * FDeltaCenterX +
+               FDeltaCenterY * FDeltaCenterY -
+               FDeltaRadius * FDeltaRadius;
+  FHasPolynomA := Abs(FPolynomA) > 1e-12;
+  if FHasPolynomA then
+    FPolynomAInv := 1.0 / FPolynomA
+  else
+    FPolynomAInv := 0.0;
+  FRadius12 := Double(FRadius1) * FDeltaRadius;
+  FRadius1Sqr := Double(FRadius1) * Double(FRadius1);
+end;
+
+procedure TRadialExGradientPolygonFiller.BeginRendering;
+begin
+  if LookUpTableNeedsUpdate then
+  begin
+    if FUseLookUpTable then
+    begin
+      if (FGradientLUT = nil) then
+        raise Exception.Create(RCStrNoTColor32LookupTable);
+
+      if (FGradient <> nil) then
+        FGradient.FillColorLookUpTable(FGradientLUT);
+    end else
+    if (FGradient = nil) then
+      raise Exception.Create(RCStrNoTColor32Gradient);
+
+    inherited;
+  end;
+  InitMembers;
+end;
+
+function TRadialExGradientPolygonFiller.GetFillLine: TFillLineEvent;
+begin
+  Result := FillLineTwoCircle;
+end;
+
+procedure TRadialExGradientPolygonFiller.FillLineTwoCircle(Dst: PColor32;
+  DstX, DstY, Length: Integer; AlphaValues: PColor32;
+  CombineMode: TCombineMode);
+var
+  X, Mask, Index: Integer;
+  ColorLUT: PColor32Array;
+  px, py, stepX, stepY: Double;
+  B, dB, C, D, SqrtD, t, t2: Double;
+  A, InvA, r1, dr, r1Sqr, MaskF: Double;
+  IsClamp, NegA, Valid: Boolean;
+  Color32, Alpha: TColor32;
+  BlendMemEx: TBlendMemEx;
+  WrapProc: TWrapProc;
+begin
+  ColorLUT := FGradientLUT.Color32Ptr;
+  Mask := Integer(FGradientLUT.Mask);
+
+  if FTransformSingular then
+  begin
+    FillLineAlpha(Dst, AlphaValues, Length, ColorLUT^[Mask], CombineMode);
+    Exit;
+  end;
+
+  BlendMemEx := BLEND_MEM_EX[CombineMode]^;
+  MaskF := Mask;
+
+  case FWrapMode of
+    wmClamp: WrapProc := nil;
+    wmRepeat: WrapProc := GetOptimalWrap(Mask);
+    wmMirror: WrapProc := Mirror;
+{$ifdef GR32_WRAPMODE_REFLECT}
+    wmReflect: WrapProc := GetOptimalReflect(Mask);
+{$endif}
+  else
+    WrapProc := nil;
+  end;
+
+  IsClamp := (FWrapMode = wmClamp) or (not Assigned(WrapProc));
+
+  // Map scanline start (DstX, DstY) into gradient space relative to Center1
+  if FHasTransform then
+  begin
+    px := FInvMatrix[0, 0] * DstX + FInvMatrix[1, 0] * DstY + FInvMatrix[2, 0] - FCenter1.X;
+    py := FInvMatrix[0, 1] * DstX + FInvMatrix[1, 1] * DstY + FInvMatrix[2, 1] - FCenter1.Y;
+    stepX := FInvMatrix[0, 0];
+    stepY := FInvMatrix[0, 1];
+  end else
+  begin
+    px := DstX - FCenter1.X;
+    py := DstY - FCenter1.Y;
+    stepX := 1.0;
+    stepY := 0.0;
+  end;
+
+  // B = p . DeltaCenter + Radius1 * DeltaRadius advances linearly along the scanline
+  B := px * FDeltaCenterX + py * FDeltaCenterY + FRadius12;
+  dB := stepX * FDeltaCenterX + stepY * FDeltaCenterY;
+  A := FPolynomA;
+  InvA := FPolynomAInv;
+  NegA := A < 0.0;
+  r1 := FRadius1;
+  dr := FDeltaRadius;
+  r1Sqr := FRadius1Sqr;
+
+  if FHasPolynomA then
+  begin
+    for X := 0 to Length - 1 do
+    begin
+      C := px * px + py * py - r1Sqr;
+      D := B * B - A * C;
+
+      if D >= 0.0 then
+      begin
+        SqrtD := Sqrt(D);
+        // Ensure t is the larger root and t2 is the smaller root regardless of the sign of A
+        if NegA then
+          SqrtD := -SqrtD;
+
+        t := (B + SqrtD) * InvA;
+        Valid := (r1 + t * dr >= 0.0);
+        if not Valid then
+        begin
+          t2 := (B - SqrtD) * InvA;
+          if r1 + t2 * dr >= 0.0 then
+          begin
+            t := t2;
+            Valid := True;
+          end;
+        end;
+
+        if Valid then
+        begin
+          if IsClamp then
+          begin
+            if t <= 0.0 then
+              Index := 0
+            else
+            if t >= 1.0 then
+              Index := Mask
+            else
+              Index := Trunc(t * MaskF + 0.5);
+          end else
+          begin
+            // Reduce large t modulo 2 to prevent Integer overflow in Round() while
+            // preserving both period-1 (wmRepeat) and period-2 (wmMirror/wmReflect) modes.
+            if Abs(t) > 1e4 then
+              t := t - 2.0 * Floor(t * 0.5);
+            Index := WrapProc(Round(t * MaskF), Mask);
+          end;
+
+          Color32 := ColorLUT^[Index];
+          Alpha := AlphaValues^;
+          if (Alpha = 255) and (Color32 >= $FF000000) then
+            Dst^ := Color32
+          else
+          if Alpha <> 0 then
+            BlendMemEx(Color32, Dst^, Alpha);
+        end;
+      end;
+
+      px := px + stepX;
+      py := py + stepY;
+      B := B + dB;
+      Inc(Dst);
+      Inc(AlphaValues);
+    end;
+  end else
+  begin
+    // Tangent circles (|DeltaCenter| = |DeltaRadius|) or identical circles:
+    // linear equation -2 * B * t + C = 0
+    for X := 0 to Length - 1 do
+    begin
+      if Abs(B) > 1e-12 then
+      begin
+        C := px * px + py * py - r1Sqr;
+        t := 0.5 * C / B;
+        if r1 + t * dr >= 0.0 then
+        begin
+          if IsClamp then
+          begin
+            if t <= 0.0 then
+              Index := 0
+            else
+            if t >= 1.0 then
+              Index := Mask
+            else
+              Index := Trunc(t * MaskF + 0.5);
+          end else
+          begin
+            if Abs(t) > 1e4 then
+              t := t - 2.0 * Floor(t * 0.5);
+            Index := WrapProc(Round(t * MaskF), Mask);
+          end;
+
+          Color32 := ColorLUT^[Index];
+          Alpha := AlphaValues^;
+          if (Alpha = 255) and (Color32 >= $FF000000) then
+            Dst^ := Color32
+          else
+          if Alpha <> 0 then
+            BlendMemEx(Color32, Dst^, Alpha);
+        end;
+      end;
+
+      px := px + stepX;
+      py := py + stepY;
+      B := B + dB;
+      Inc(Dst);
+      Inc(AlphaValues);
     end;
   end;
 end;
