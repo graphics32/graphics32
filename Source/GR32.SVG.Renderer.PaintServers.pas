@@ -244,6 +244,7 @@ var
   i: Integer;
   Stop: TSvgGradientStop;
   StopColor: TColor32;
+  StopOffset, MaxOffset: Single;
 begin
   if ARenderer.CurrentColor.IsSet then
     EffectiveCurrentColor := ARenderer.CurrentColor.ToColor32
@@ -259,11 +260,24 @@ begin
 
   Gradient := TColor32Gradient.Create;
   try
+    // Per SVG 1.1 §13.2.4 and SVG 2 §14.2.4:
+    // Offsets are clamped to [0, 1], and each stop's offset must be >= the
+    // largest preceding stop offset (out-of-order offsets are clamped up rather
+    // than re-sorted, preserving document order and producing hard color steps).
+    MaxOffset := 0.0;
     for i := 0 to AGradNode.Stops.Count - 1 do
     begin
       Stop := AGradNode.Stops[i];
+      StopOffset := Stop.Offset;
+      if StopOffset < MaxOffset then
+        StopOffset := MaxOffset
+      else
+      if StopOffset > 1.0 then
+        StopOffset := 1.0;
+      MaxOffset := StopOffset;
+
       StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
-      Gradient.AddColorStop(Stop.Offset, StopColor);
+      Gradient.AddColorStop(StopOffset, StopColor);
     end;
     Gradient.FillColorLookUpTable(Result);
   finally
@@ -621,6 +635,7 @@ var
   i: Integer;
   Stop: TSvgGradientStop;
   StopColor: TColor32;
+  StopOffset, MaxOffset: Single;
   BoundsWidth, BoundsHeight: Single;
   ConicalNode: TSvgConicalGradientNode;
   cx, cy: Single;
@@ -666,11 +681,21 @@ begin
     ConicalFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
 
     ConicalFiller.Gradient.ClearColorStops;
+    // Clamp stop offsets to [0, 1] and enforce non-decreasing order per SVG 1.1 §13.2.4 / SVG 2 §14.2.4.
+    MaxOffset := 0.0;
     for i := 0 to AGradNode.Stops.Count - 1 do
     begin
       Stop := AGradNode.Stops[i];
+      StopOffset := Stop.Offset;
+      if StopOffset < MaxOffset then
+        StopOffset := MaxOffset
+      else
+      if StopOffset > 1.0 then
+        StopOffset := 1.0;
+      MaxOffset := StopOffset;
+
       StopColor := ResolveStopColor(ARenderer, AGradNode, Stop, AOpacity);
-      ConicalFiller.Gradient.AddColorStop(Stop.Offset, StopColor);
+      ConicalFiller.Gradient.AddColorStop(StopOffset, StopColor);
     end;
   except
     ConicalFiller.Free;
