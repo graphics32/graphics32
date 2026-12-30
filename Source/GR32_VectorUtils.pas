@@ -1733,9 +1733,21 @@ function BuildDashedLine(const Points: TArrayOfFloatPoint;
   Closed: Boolean = False): TArrayOfArrayOfFloatPoint;
 const
   EPSILON = 1E-4;
+  // Relative tolerance used when comparing accumulated path length against
+  // dash transition offsets. Single-precision (TFloat) coordinates and scaled
+  // dash lengths have ~7 decimal digits of precision (~1.2E-7 per ULP), so a
+  // transition that lands mathematically at the exact end of a path can differ
+  // from the path length by a few ULPs depending on scale or transform.
+  // Using a small relative tolerance prevents a +1 ULP overshoot from
+  // spuriously starting a new dash (e.g. a trailing zero-length dot) at the
+  // path endpoint, matching the SVG 2 "position < pathlength" rule
+  // consistently across all scales.
+  DASH_TOLERANCE_REL = 1E-5;
 var
   I, J, DashIndex, len1, len2: Integer;
-  Offset, Dist, v: TFloat;
+  // Accumulate distances and dash offsets in Double to avoid cumulative
+  // Single-precision drift over long paths with many dash cycles.
+  Offset, CurrentDashOffset, Dist, V, Tolerance: Double;
   Delta: TFloatPoint;
 
   procedure AddPoint(X, Y: TFloat);
@@ -1749,30 +1761,43 @@ var
   end;
 
   procedure AddDash(I: Integer);
+  var
+    DeltaX, DeltaY: Double;
   begin
     if i = 0 then
     begin
-      Delta.X := Points[0].X - Points[High(Points)].X;
-      Delta.Y := Points[0].Y - Points[High(Points)].Y;
+      DeltaX := Points[0].X - Points[High(Points)].X;
+      DeltaY := Points[0].Y - Points[High(Points)].Y;
     end else
     begin
-      Delta.X := Points[I].X - Points[I - 1].X;
-      Delta.Y := Points[I].Y - Points[I - 1].Y;
+      DeltaX := Points[I].X - Points[I - 1].X;
+      DeltaY := Points[I].Y - Points[I - 1].Y;
     end;
-    Dist := GR32_Math.Hypot(Delta.X, Delta.Y);
+    Dist := GR32_Math.Hypot(DeltaX, DeltaY);
     Offset := Offset + Dist;
     if (Dist > EPSILON) then
     begin
-      Dist := 1 / Dist;
-      Delta.X := Delta.X * Dist;
-      Delta.Y := Delta.Y * Dist;
-    end;
-    while Offset > DashOffset do
+      Delta.X := DeltaX / Dist;
+      Delta.Y := DeltaY / Dist;
+    end else
     begin
-      v := Offset - DashOffset;
-      AddPoint(Points[I].X - v * Delta.X, Points[I].Y - v * Delta.Y);
+      Delta.X := DeltaX;
+      Delta.Y := DeltaY;
+    end;
+
+    // Only trigger a dash/gap transition when Offset clearly exceeds
+    // CurrentDashOffset beyond Single-precision rounding noise. For an
+    // intermediate vertex of a multi-segment polyline, a transition right at
+    // the vertex is simply picked up on the following segment; for the final
+    // endpoint, this ensures a dash starting at the exact end of the path is
+    // consistently omitted regardless of scale.
+    Tolerance := Offset * DASH_TOLERANCE_REL;
+    while Offset - CurrentDashOffset > Tolerance do
+    begin
+      V := Offset - CurrentDashOffset;
+      AddPoint(Points[I].X - V * Delta.X, Points[I].Y - V * Delta.Y);
       DashIndex := (DashIndex + 1) mod Length(DashArray);
-      DashOffset := DashOffset + DashArray[DashIndex];
+      CurrentDashOffset := CurrentDashOffset + DashArray[DashIndex];
       if Odd(DashIndex) then
       begin
         Inc(J);
@@ -1809,13 +1834,14 @@ begin
     Result[0] := Points;
     Exit;
   end;
-  DashOffset := Wrap(DashOffset, V);
+  // Wrap DashOffset into [0, V) in Double precision
+  CurrentDashOffset := DashOffset - Math.Floor(DashOffset / V) * V;
 
-  DashOffset := DashOffset - V;
-  while (DashOffset < 0) and (DashIndex < High(DashArray)) do
+  CurrentDashOffset := CurrentDashOffset - V;
+  while (CurrentDashOffset < 0) and (DashIndex < High(DashArray)) do
   begin
     Inc(DashIndex);
-    DashOffset := DashOffset + DashArray[DashIndex];
+    CurrentDashOffset := CurrentDashOffset + DashArray[DashIndex];
   end;
 
   J := 0;

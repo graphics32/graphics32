@@ -167,6 +167,7 @@ type
     procedure TestTextDecorationRendering;
     procedure TestGroupNoFillZeroStrokeWidthNotCulled;
     procedure TestGroupWithNestedTspanNotCulledOnPan;
+    procedure TestStrokeDashArrayZeroLengthScaleConsistency;
   end;
 
 implementation
@@ -174,6 +175,7 @@ implementation
 uses
   Types,
   Math,
+  GR32_VectorUtils,
   GR32.SVG.Utf8;
 
 { TTestSvgRenderer }
@@ -7540,6 +7542,80 @@ begin
         Check(NonWhiteCount > 100, Format('Text inside <g> must still render when panned right/down (rendered %d pixels)', [NonWhiteCount]));
       finally
         renderer.Free;
+      end;
+    finally
+      bmp.Free;
+    end;
+  finally
+    docNode.Free;
+  end;
+end;
+
+procedure TTestSvgRenderer.TestStrokeDashArrayZeroLengthScaleConsistency;
+const
+  Scales: array[0..8] of Single = (0.5, 0.7, 1.0, 1.1, 1.2, 1.5, 2.0, 2.3, 10.0);
+var
+  i: Integer;
+  s: Single;
+  Pts: TArrayOfFloatPoint;
+  DashArray: TArrayOfFloat;
+  Dashed: TArrayOfArrayOfFloatPoint;
+  xml: UTF8String;
+  docNode: TSvgDocumentNode;
+  bmp: TBitmap32;
+  renderer: TSvgRenderer;
+  Dot19X, Dot18X, Dot1X, RowY: Integer;
+begin
+  // 1. Direct BuildDashedLine check: path length 180 with dasharray [0, 10]
+  //    has exactly 18 full periods, so the 19th dot sits on the path endpoint
+  //    and must consistently be omitted across all scales (matching SVG 2).
+  SetLength(Pts, 2);
+  SetLength(DashArray, 2);
+  for i := 0 to High(Scales) do
+  begin
+    s := Scales[i];
+    Pts[0] := FloatPoint(20.0 * s, 50.0 * s);
+    Pts[1] := FloatPoint(200.0 * s, 50.0 * s);
+    DashArray[0] := 0.0;
+    DashArray[1] := 10.0 * s;
+
+    Dashed := BuildDashedLine(Pts, DashArray, 0.0, False);
+    CheckEquals(18, Length(Dashed), Format('BuildDashedLine should emit 18 dots at scale %g', [s]));
+  end;
+
+  // 2. End-to-end SVG rendering check across scales (including 1.2 where
+  //    Single-precision accumulation previously caused a +1 ULP overshoot).
+  xml := '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150">' +
+         '  <path d="M20,50 L200,50" stroke-linecap="round" stroke="red" stroke-width="8" stroke-dasharray="0 10"/>' +
+         '</svg>';
+
+  docNode := ParseSvgXml(xml);
+  Check(docNode <> nil, 'docNode should parse');
+  try
+    bmp := TBitmap32.Create;
+    try
+      for i := 0 to 6 do // scales 0.5 .. 2.0
+      begin
+        s := Scales[i];
+        bmp.SetSize(Ceil(300 * s), Ceil(150 * s));
+        bmp.Clear(clWhite32);
+
+        renderer := TSvgRenderer.Create;
+        try
+          renderer.Transformation.Scale(s, s);
+          renderer.RenderDocument(bmp, docNode);
+        finally
+          renderer.Free;
+        end;
+
+        RowY := Round(50.0 * s);
+        Dot1X := Round(20.0 * s);
+        Dot18X := Round(190.0 * s);
+        Dot19X := Round(200.0 * s);
+
+        CheckColor(clRed32, bmp.Pixel[Dot1X, RowY], 16, Format('First dot at x=20 should be drawn at scale %g', [s]));
+        CheckColor(clRed32, bmp.Pixel[Dot18X, RowY], 16, Format('18th dot at x=190 should be drawn at scale %g', [s]));
+        CheckEquals(clWhite32, bmp.Pixel[Dot19X, RowY], Format('Trailing 19th dot at x=200 should not be drawn at scale %g', [s]));
       end;
     finally
       bmp.Free;
