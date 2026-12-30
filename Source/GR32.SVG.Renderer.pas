@@ -7058,8 +7058,7 @@ var
   NodeBounds, MaskObjectBounds: TFloatRect;
   TargetWorldBounds, UnclippedWorldBounds: TFloatRect;
   NodeRoi: TRect;
-  i: Integer;
-  SaveCombineMode, CombineMode: TCombineMode;
+  SaveCombineMode: TCombineMode;
   SaveTarget: TCustomBitmap32;
 begin
   if (ATarget = nil) then
@@ -7098,17 +7097,13 @@ begin
   ANode.BeginRender;
   Inc(FRecursionDepth);
   try
-    // Ensure that we use Merge when drawing directly onto the target bitmap -
-    // unless the bitmap is completely opaque in which case we use Blend
-    // because it's faster.
-    CombineMode := cmBlend;
-    for i := 0 to ATarget.PixelCount-1 do
-      if (TColor32Entry(ATarget.Bits[i]).A <> 255) then
-      begin
-        CombineMode := cmMerge;
-        break;
-      end;
-    ATarget.CombineMode := CombineMode;
+    // Always use cmMerge (Porter-Duff straight-alpha Source-Over) when drawing
+    // onto ATarget so semi-transparent destinations composite accurately.
+    // Previously we scanned ATarget on every node to switch to cmBlend when
+    // fully opaque, which caused O(Nodes * Pixels) overhead on large opaque
+    // targets (issue #439); with vectorized MergeLine_SSE41 the scan is no
+    // longer worthwhile.
+    ATarget.CombineMode := cmMerge;
 
     // Filter processing takes precedence over direct element rendering.
     // Per W3C SVG 1.1 §14.3.5, filter processing is bypassed when evaluating
