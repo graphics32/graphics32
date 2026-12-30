@@ -33,15 +33,7 @@
 interface
 
 {$include GR32.inc}
-
-// The W3C SVG 1.1. test cases relies on the input being
-// linear RGB, and we don't currently support the
-// color-interpolation-filters attribute, so we have to
-// assume the input is sRGB and do the conversion to linear.
-// We can enable this on a filter-by-filter basis since it isn't really
-// that important, and most renderers ignore the problem anyway
-{$define SVG32_FEDISPLACEMENTMAP_GAMMA}
-{$define SVG32_FECOMPONENTTRANSFER_GAMMA}
+{$include GR32_SVG.inc}
 
 
 uses

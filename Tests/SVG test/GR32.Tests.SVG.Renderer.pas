@@ -33,6 +33,7 @@
 interface
 
 {$I GR32.inc}
+{$I GR32_SVG.inc}
 
 uses
 {$IFDEF FPC}

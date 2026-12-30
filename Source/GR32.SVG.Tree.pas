@@ -33,24 +33,12 @@
 interface
 
 {$include GR32.inc}
+{$include GR32_SVG.inc}
 
 // if BENCHMARK_FLATTEN is defined, we count (in SvgVertexCount) how many
 // vertices are produced when flattening/rendering a svg document.
 // This can be used to tune the flattening/vertex culling algorithms.
 {-$define BENCHMARK_FLATTEN}
-
-// Define SVG32_STRICT to strictly enforce SVG1.1 and SVG2 parsing rules.
-// If SVG32_STRICT is not defined, we try to be as tolerant as possible when
-// parsing the svg.
-// Note that SVG32_STRICT was introduced very late, so it mostly isn't
-// enforced.
-{-$define SVG32_STRICT}
-
-// Define SVG32_CSS21 to interpret the 'clip' property's rect(top, right, bottom, left)
-// using CSS 2.1 / modern browser semantics (right measured from left edge, bottom
-// measured from top edge). When not defined, SVG 1.1 / CSS 2.0 semantics are used
-// (all four values are inward offsets from their respective viewport edges).
-{-$define SVG32_CSS21}
 
 uses
   SysUtils, Classes, Generics.Collections,

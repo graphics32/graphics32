@@ -33,36 +33,7 @@
 interface
 
 {$include GR32.inc}
-
-{$define SVG32_USE_SIMD_MASK_FILTERS}
-{-$define SVG32_ROI_DEBUGDRAW} // Visualize ROI
-{$define SVG32_CACHE_BITMAPS}
-// Define SVG32_FRUSTUM_CULLING to have elements outside the viewport
-// (bitmap.ClipRect) culled.
-{$define SVG32_FRUSTUM_CULLING}
-
-// Define SVG32_HIQ_AFFINE_TRANSFORM to perform affine bitmap transformations
-// using TKernelResampler instead of TLinearResampler.
-//
-// By default TLinearResampler is used to perform affine bitmap transformations.
-// Unfortunately this resampler does not handle semitransparency correctly (it
-// resamples straight RGB instead of premultiplied RGB) so it might produce dark
-// edges in the transitions between opaque and transparent pixels.
-// To avoid this problem a kernel resampler (TKernelResampler) can be used
-// instead at the cost of some performance.
-{-$define SVG32_HIQ_AFFINE_TRANSFORM}
-
-// Define SVG32_FIREFOX to mimic Firefox's behavior in the cases where it differs
-// from the SVG1.1 or SVG2 specs.
-{-$define SVG32_FIREFOX}
-
-// Define SVG32_INKSCAPE to mimic Inkscape's behavior in the cases where it differs
-// from the SVG1.1 or SVG2 specs.
-{-$define SVG32_INKSCAPE}
-
-{$if defined(SVG32_INKSCAPE)}
-{$undef SVG32_FIREFOX}
-{$ifend}
+{$include GR32_SVG.inc}
 
 
 {$if defined(DCC) and (CompilerVersion >= 28.0)}

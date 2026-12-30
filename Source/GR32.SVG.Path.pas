@@ -33,9 +33,7 @@
 interface
 
 {$include GR32.inc}
-
-{-$define SVG32_CULL_SHAPES} // Replaces out-of-viewport beziers with straight line segments. Needs work
-{$define SVG32_MIN_CURVE_SPAN} // Collapse curves to lines if the span is below a limit (half a pixel)
+{$include GR32_SVG.inc}
 
 uses
   SysUtils, Classes, Math,
