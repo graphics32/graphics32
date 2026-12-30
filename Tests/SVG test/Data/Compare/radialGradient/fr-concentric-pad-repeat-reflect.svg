@@ -1,0 +1,39 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Concentric fr > 0 with pad, repeat, and reflect</title>
+    <!--
+        SVG 2 focal radius (0 < fr < r) with concentric centers (fx=cx, fy=cy)
+        across all three spreadMethod modes:
+        - Top:    spreadMethod="pad"
+        - Middle: spreadMethod="repeat"
+        - Bottom: spreadMethod="reflect"
+    -->
+    <defs>
+        <radialGradient id="rg-pad" gradientUnits="userSpaceOnUse"
+                        cx="100" cy="38" r="32" fr="12" spreadMethod="pad">
+            <stop offset="0" stop-color="#1d3557"/>
+            <stop offset="0.5" stop-color="#457b9d"/>
+            <stop offset="1" stop-color="#f1faee"/>
+        </radialGradient>
+
+        <radialGradient id="rg-repeat" gradientUnits="userSpaceOnUse"
+                        cx="100" cy="100" r="32" fr="12" spreadMethod="repeat">
+            <stop offset="0" stop-color="#1d3557"/>
+            <stop offset="0.5" stop-color="#457b9d"/>
+            <stop offset="1" stop-color="#f1faee"/>
+        </radialGradient>
+
+        <radialGradient id="rg-reflect" gradientUnits="userSpaceOnUse"
+                        cx="100" cy="162" r="32" fr="12" spreadMethod="reflect">
+            <stop offset="0" stop-color="#1d3557"/>
+            <stop offset="0.5" stop-color="#457b9d"/>
+            <stop offset="1" stop-color="#f1faee"/>
+        </radialGradient>
+    </defs>
+
+    <rect x="10" y="10" width="180" height="56" fill="url(#rg-pad)"/>
+    <rect x="10" y="72" width="180" height="56" fill="url(#rg-repeat)"/>
+    <rect x="10" y="134" width="180" height="56" fill="url(#rg-reflect)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

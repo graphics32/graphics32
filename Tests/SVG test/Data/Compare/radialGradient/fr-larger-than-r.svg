@@ -1,0 +1,30 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal radius larger than outer radius (fr > r)</title>
+    <!--
+        SVG 2 two-circle radial gradient where fr > r (dr = r - fr < 0):
+        - Top:    concentric (cx=fx=100, cy=fy=55, r=20, fr=55), pad
+        - Bottom: offset nested (cx=85, cy=145, r=20, fx=105, fy=145, fr=60), reflect
+    -->
+    <defs>
+        <radialGradient id="rg-top" gradientUnits="userSpaceOnUse"
+                        cx="100" cy="55" r="20" fr="55" spreadMethod="pad">
+            <stop offset="0" stop-color="#111111"/>
+            <stop offset="0.5" stop-color="#e63946"/>
+            <stop offset="1" stop-color="#fff8d6"/>
+        </radialGradient>
+
+        <radialGradient id="rg-bottom" gradientUnits="userSpaceOnUse"
+                        cx="85" cy="145" r="20" fx="105" fy="145" fr="60" spreadMethod="reflect">
+            <stop offset="0" stop-color="#111111"/>
+            <stop offset="0.5" stop-color="#e63946"/>
+            <stop offset="1" stop-color="#fff8d6"/>
+        </radialGradient>
+    </defs>
+
+    <rect x="0" y="0" width="200" height="200" fill="#e6edf5"/>
+    <rect x="10" y="10" width="180" height="85" fill="url(#rg-top)"/>
+    <rect x="10" y="105" width="180" height="85" fill="url(#rg-bottom)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

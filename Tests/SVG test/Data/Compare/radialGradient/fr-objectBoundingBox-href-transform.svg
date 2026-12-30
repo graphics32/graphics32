@@ -1,0 +1,40 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Focal radius with objectBoundingBox, xlink:href inheritance, and transforms</title>
+    <!--
+        Tests:
+        - Top rect:    objectBoundingBox radialGradient with fr="0.18" on a non-square rect
+        - Bottom rect: derived radialGradient inheriting fr and stops via xlink:href,
+                       with overridden fx/fy, gradientTransform, and element transform
+    -->
+    <defs>
+        <radialGradient id="rg-base" gradientUnits="objectBoundingBox"
+                        cx="0.5" cy="0.5" r="0.45" fr="0.18"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#001219" stop-opacity="0.95"/>
+            <stop offset="0.5" stop-color="#0a9396" stop-opacity="0.55"/>
+            <stop offset="1" stop-color="#ee9b00" stop-opacity="0.9"/>
+        </radialGradient>
+
+        <radialGradient id="rg-derived" href="#rg-base"
+                        fx="0.75" fy="0.65"
+                        gradientTransform="rotate(20 0.5 0.5)"/>
+    </defs>
+
+    <!-- Striped backdrop to verify semi-transparent stop blending -->
+    <rect x="0" y="0" width="200" height="200" fill="#ffffff"/>
+    <g fill="#d9e2ec">
+        <rect x="0" y="0" width="200" height="20"/>
+        <rect x="0" y="40" width="200" height="20"/>
+        <rect x="0" y="80" width="200" height="20"/>
+        <rect x="0" y="120" width="200" height="20"/>
+        <rect x="0" y="160" width="200" height="20"/>
+    </g>
+
+    <rect id="rect-top" x="20" y="15" width="160" height="75" fill="url(#rg-base)" stroke="#333" stroke-width="1"/>
+    <rect id="rect-bottom" x="30" y="110" width="140" height="75"
+          fill="url(#rg-derived)" stroke="#333" stroke-width="1"
+          transform="translate(22 0) skewX(-10)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

@@ -1,0 +1,32 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Offset focal circle inside outer circle (|F - C| + fr &lt; r)</title>
+    <!--
+        Two nested non-concentric circles where the focal circle lies strictly inside
+        the end circle (|F - C| = 25, fr = 15, r = 55 -> 25 + 15 < 55).
+        - Top:    spreadMethod="pad"
+        - Bottom: spreadMethod="reflect"
+    -->
+    <defs>
+        <radialGradient id="rg-pad" gradientUnits="userSpaceOnUse"
+                        cx="90" cy="52" r="55" fx="112" fy="42" fr="15"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.45" stop-color="#ff9f1c"/>
+            <stop offset="1" stop-color="#2ec4b6"/>
+        </radialGradient>
+
+        <radialGradient id="rg-reflect" gradientUnits="userSpaceOnUse"
+                        cx="90" cy="148" r="55" fx="112" fy="138" fr="15"
+                        spreadMethod="reflect">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.45" stop-color="#ff9f1c"/>
+            <stop offset="1" stop-color="#2ec4b6"/>
+        </radialGradient>
+    </defs>
+
+    <rect x="10" y="10" width="180" height="85" fill="url(#rg-pad)"/>
+    <rect x="10" y="105" width="180" height="85" fill="url(#rg-reflect)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

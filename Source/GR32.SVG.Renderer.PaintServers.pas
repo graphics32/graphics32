@@ -455,7 +455,7 @@ end;
 class function TPaintServerRendererRadialGradient.TryGetSolidColor(ARenderer: TSvgRenderer; ANode: TSvgCustomGroupNode; AOpacity: Single; out AColor: TColor32): Boolean;
 var
   RadialNode: TSvgRadialGradientNode;
-  r: Single;
+  r, fr: Single;
 begin
   AColor := 0;
   Result := False;
@@ -472,17 +472,26 @@ begin
 
   RadialNode := TSvgRadialGradientNode(ANode);
   if (RadialNode.GradientUnits = guObjectBoundingBox) then
-    r := RadialNode.GetSizePx(RadialNode.R, 1.0)
-  else
+  begin
+    r := RadialNode.GetSizePx(RadialNode.R, 1.0);
+    fr := RadialNode.GetSizePx(RadialNode.Fr, 1.0);
+  end else
+  begin
     r := RadialNode.GetSizePx(RadialNode.R, ARenderer.ViewportRect);
+    fr := RadialNode.GetSizePx(RadialNode.Fr, ARenderer.ViewportRect);
+  end;
 
   // Per SVG specification, a negative radius is an error (invalid gradient).
   if (r < 0) then
     Exit;
 
-  // Per SVG specification, a zero radius (or a single stop) paints the area
-  // as a single color using the color and opacity of the last gradient stop.
-  if (r = 0) or (RadialNode.Stops.Count = 1) then
+  // Per SVG 2 §13.2.3, negative fr is treated as 0 (default).
+  if (fr < 0) then
+    fr := 0;
+
+  // Per SVG specification, a zero radius (with zero focal radius) or a single stop
+  // paints the area as a single color using the color and opacity of the last gradient stop.
+  if ((r = 0) and (fr = 0)) or (RadialNode.Stops.Count = 1) then
   begin
     AColor := ResolveStopColor(ARenderer, RadialNode, RadialNode.Stops[RadialNode.Stops.Count - 1], AOpacity);
     Result := True;
@@ -493,10 +502,11 @@ class function TPaintServerRendererRadialGradient.DoCreateFiller(ARenderer: TSvg
 var
   BoundsWidth, BoundsHeight: Single;
   RadialNode: TSvgRadialGradientNode;
-  cx, cy, r, fx, fy: Single;
+  cx, cy, r, fx, fy, fr: Single;
   RadialFiller: TSVGRadialGradientPolygonFiller;
-{$if not defined(SVG32_SVG11_RADIAL_CLAMP)}
   RadialExFiller: TRadialExGradientPolygonFiller;
+  UseRadialEx: Boolean;
+{$if not defined(SVG32_SVG11_RADIAL_CLAMP)}
   FocalDistSqr: Double;
 {$ifend}
   Transform, TotalTransform, BboxMat: TFloatMatrixHelper;
@@ -520,6 +530,7 @@ begin
     r := RadialNode.GetSizePx(RadialNode.R, 1.0);
     fx := RadialNode.GetSizePx(RadialNode.Fx, 1.0);
     fy := RadialNode.GetSizePx(RadialNode.Fy, 1.0);
+    fr := RadialNode.GetSizePx(RadialNode.Fr, 1.0);
 
     BboxMat.Matrix := IdentityMatrix;
     BboxMat.Scale(BoundsWidth, BoundsHeight);
@@ -534,6 +545,7 @@ begin
     r := RadialNode.GetSizePx(RadialNode.R, ARenderer.ViewportRect);
     fx := RadialNode.GetSizePx(RadialNode.Fx, ARenderer.ViewportRect.Width);
     fy := RadialNode.GetSizePx(RadialNode.Fy, ARenderer.ViewportRect.Height);
+    fr := RadialNode.GetSizePx(RadialNode.Fr, ARenderer.ViewportRect);
     TotalTransform := Transform * ARenderer.Transformation.Matrix;
   end;
 
@@ -544,36 +556,43 @@ begin
     Exit;
   end;
 
+  // Per SVG 2 §13.2.3, negative fr is invalid; fall back to the default 0.
+  if (fr < 0) then
+    fr := 0;
+
   LUT := GetCachedLUT(ARenderer, AGradNode, AOpacity);
 
+  // Use the two-circle conical gradient filler whenever SVG 2 focal radius fr > 0,
+  // or (unless SVG32_SVG11_RADIAL_CLAMP is defined) when the focal point (fx, fy)
+  // lies on or outside the outer circle (cx, cy, r).
+  // Normal in-circle gradients with fr = 0 continue using the faster TSVGRadialGradientPolygonFiller.
+  UseRadialEx := (fr > 0);
 {$if not defined(SVG32_SVG11_RADIAL_CLAMP)}
-  // Per SVG 2 §13.2.3, when the focal point (fx, fy) lies on or outside the
-  // outer circle (cx, cy, r), render using the two-circle conical gradient
-  // filler instead of clamping the focal point inside the circle.
-  // Normal in-circle gradients continue using the faster TSVGRadialGradientPolygonFiller.
-  if (r > 0) then
+  if (not UseRadialEx) and (r > 0) then
   begin
     FocalDistSqr := Sqr(Double(fx) - Double(cx)) + Sqr(Double(fy) - Double(cy));
-    if (FocalDistSqr >= Sqr(Double(r))) then
-    begin
-      RadialExFiller := TRadialExGradientPolygonFiller.Create(LUT);
-      try
-        RadialExFiller.Center1 := FloatPoint(fx, fy);
-        RadialExFiller.Radius1 := 0;
-        RadialExFiller.Center2 := FloatPoint(cx, cy);
-        RadialExFiller.Radius2 := r;
-        RadialExFiller.TransformMatrix := TotalTransform.Matrix;
-        RadialExFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
-      except
-        RadialExFiller.Free;
-        raise;
-      end;
-
-      Result := RadialExFiller;
-      Exit;
-    end;
+    UseRadialEx := (FocalDistSqr >= Sqr(Double(r)));
   end;
 {$ifend}
+
+  if UseRadialEx then
+  begin
+    RadialExFiller := TRadialExGradientPolygonFiller.Create(LUT);
+    try
+      RadialExFiller.Center1 := FloatPoint(fx, fy);
+      RadialExFiller.Radius1 := fr;
+      RadialExFiller.Center2 := FloatPoint(cx, cy);
+      RadialExFiller.Radius2 := r;
+      RadialExFiller.TransformMatrix := TotalTransform.Matrix;
+      RadialExFiller.WrapMode := WrapMode[AGradNode.SpreadMethod];
+    except
+      RadialExFiller.Free;
+      raise;
+    end;
+
+    Result := RadialExFiller;
+    Exit;
+  end;
 
   RadialFiller := TSVGRadialGradientPolygonFiller.Create(LUT);
   try

@@ -1,0 +1,24 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Intersecting focal and outer circles (fr > 0, cone with transparency)</title>
+    <!--
+        Two intersecting circles with non-zero focal radius:
+        C=(80, 100), r=45, F=(135, 115), fr=22 -> |F - C| = 57.01 > |r - fr| = 23.
+        Produces a two-circle cone with transparent pixels outside the tangent cone.
+    -->
+    <defs>
+        <radialGradient id="rg1" gradientUnits="userSpaceOnUse"
+                        cx="80" cy="100" r="45" fx="135" fy="115" fr="22"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#ffe66d"/>
+            <stop offset="0.5" stop-color="#ff6b6b"/>
+            <stop offset="1" stop-color="#1a535c"/>
+        </radialGradient>
+    </defs>
+
+    <!-- Background to reveal transparent outside-cone region -->
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#e6edf5"/>
+    <rect id="rect1" x="10" y="10" width="180" height="180" fill="url(#rg1)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

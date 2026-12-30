@@ -1,0 +1,25 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Internally tangent circles with non-zero fr (|F - C| == r - fr)</title>
+    <!--
+        Degenerate tangent-circle case with non-zero focal radius:
+        C=(90, 100), r=50, F=(120, 100), fr=20 -> |F - C| = 30 == r - fr,
+        so quadratic coefficient A = |F - C|^2 - (r - fr)^2 == 0.
+        Exercises the linear fallback path when both r > 0 and fr > 0.
+    -->
+    <defs>
+        <radialGradient id="rg1" gradientUnits="userSpaceOnUse"
+                        cx="90" cy="100" r="50" fx="120" fy="100" fr="20"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#ffffff"/>
+            <stop offset="0.5" stop-color="#2a9d8f"/>
+            <stop offset="1" stop-color="#264653"/>
+        </radialGradient>
+    </defs>
+
+    <!-- Background to reveal transparent half-plane -->
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#f2e6e6"/>
+    <rect id="rect1" x="10" y="10" width="180" height="180" fill="url(#rg1)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>

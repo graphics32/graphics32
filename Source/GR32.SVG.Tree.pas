@@ -351,6 +351,7 @@ type
     attrR,
     attrFx,
     attrFy,
+    attrFr,
     attrClipPathUnits,
     attrMaskUnits,
     attrMaskContentUnits,
@@ -860,18 +861,20 @@ type
 //------------------------------------------------------------------------------
   TSvgRadialGradientNode = class(TSvgGradientNode)
   private type
-    TSvgRadialGradientProperties = set of (rgpCx, rgpCy, rgpR, rgpFx, rgpFy);
+    TSvgRadialGradientProperties = set of (rgpCx, rgpCy, rgpR, rgpFx, rgpFy, rgpFr);
   private
     FRadialSpecified: TSvgRadialGradientProperties;
     FCx: TSvgLength;
     FCy: TSvgLength;
-    FR: TSvgLength;
+    FRadius: TSvgLength;
     FFx: TSvgLength;
     FFy: TSvgLength;
+    FFocalRadius: TSvgLength;
     function GetFx: TSvgLength;
     function GetFy: TSvgLength;
     procedure SetFx(const Value: TSvgLength);
     procedure SetFy(const Value: TSvgLength);
+    procedure SetFr(const Value: TSvgLength);
   protected
     function DumpNode(Indent: Integer = 0): string; override;
   public
@@ -883,10 +886,12 @@ type
 
     property Cx: TSvgLength read FCx write FCx;
     property Cy: TSvgLength read FCy write FCy;
-    property R: TSvgLength read FR write FR;
+    property R: TSvgLength read FRadius write FRadius;
     // Focal point; Falls back to Center if not specified
     property Fx: TSvgLength read GetFx write SetFx;
     property Fy: TSvgLength read GetFy write SetFy;
+    // SVG 2 focal radius; defaults to 0%
+    property Fr: TSvgLength read FFocalRadius write SetFr;
   end;
 
 
@@ -2950,6 +2955,7 @@ const
     'r',
     'fx',
     'fy',
+    'fr',
     'clipPathUnits',
     'maskUnits',
     'maskContentUnits',
@@ -6011,17 +6017,22 @@ begin
   // TODO : Gradients support chained template inheritance via 'href'. Defaults should only be applied to anything unset after 'href' chain has been applied.
   FCx := TSvgLength.Create(50.0, suPercent);
   FCy := TSvgLength.Create(50.0, suPercent);
-  FR := TSvgLength.Create(50.0, suPercent);
+  FRadius := TSvgLength.Create(50.0, suPercent);
   FFx := TSvgLength.Create(50.0, suPercent);
   FFy := TSvgLength.Create(50.0, suPercent);
+  FFocalRadius := TSvgLength.Create(0.0, suPercent);
   FRadialSpecified := [];
 end;
 
 function TSvgRadialGradientNode.DumpNode(Indent: Integer): string;
 begin
   Result := inherited DumpNode(Indent);
-  Result := Result + Format(' (cx=%s, cy=%s, r=%s, fx=%s, fy=%s)',
-    [SvgLengthToString(FCx), SvgLengthToString(FCy), SvgLengthToString(FR), SvgLengthToString(Fx), SvgLengthToString(Fy)]);
+  if (rgpFr in FRadialSpecified) then
+    Result := Result + Format(' (cx=%s, cy=%s, r=%s, fx=%s, fy=%s, fr=%s)',
+      [SvgLengthToString(FCx), SvgLengthToString(FCy), SvgLengthToString(FRadius), SvgLengthToString(Fx), SvgLengthToString(Fy), SvgLengthToString(FFocalRadius)])
+  else
+    Result := Result + Format(' (cx=%s, cy=%s, r=%s, fx=%s, fy=%s)',
+      [SvgLengthToString(FCx), SvgLengthToString(FCy), SvgLengthToString(FRadius), SvgLengthToString(Fx), SvgLengthToString(Fy)]);
 end;
 
 function TSvgRadialGradientNode.GetFx: TSvgLength;
@@ -6047,9 +6058,10 @@ begin
   RadialGradientNode := TSvgRadialGradientNode(inherited Clone(AParent));
   RadialGradientNode.FCx := FCx;
   RadialGradientNode.FCy := FCy;
-  RadialGradientNode.FR := FR;
+  RadialGradientNode.FRadius := FRadius;
   RadialGradientNode.FFx := FFx;
   RadialGradientNode.FFy := FFy;
+  RadialGradientNode.FFocalRadius := FFocalRadius;
   RadialGradientNode.FRadialSpecified := FRadialSpecified;
   Result := RadialGradientNode;
 end;
@@ -6076,7 +6088,7 @@ begin
     end;
     if not (rgpR in FRadialSpecified) then
     begin
-      FR := ParentNode.FR;
+      FRadius := ParentNode.FRadius;
       if rgpR in ParentNode.FRadialSpecified then
         Include(FRadialSpecified, rgpR);
     end;
@@ -6091,6 +6103,12 @@ begin
       FFy := ParentNode.FFy;
       if rgpFy in ParentNode.FRadialSpecified then
         Include(FRadialSpecified, rgpFy);
+    end;
+    if not (rgpFr in FRadialSpecified) then
+    begin
+      FFocalRadius := ParentNode.FFocalRadius;
+      if rgpFr in ParentNode.FRadialSpecified then
+        Include(FRadialSpecified, rgpFr);
     end;
   end;
 end;
@@ -6112,7 +6130,7 @@ begin
 
     attrR:
       begin
-        FR := TSvgLength.Parse(AValue);
+        FRadius := TSvgLength.Parse(AValue);
         Include(FRadialSpecified, rgpR);
       end;
 
@@ -6127,9 +6145,21 @@ begin
         FFy := TSvgLength.Parse(AValue);
         Include(FRadialSpecified, rgpFy);
       end;
+
+    attrFr:
+      begin
+        FFocalRadius := TSvgLength.Parse(AValue);
+        Include(FRadialSpecified, rgpFr);
+      end;
   else
     inherited;
   end;
+end;
+
+procedure TSvgRadialGradientNode.SetFr(const Value: TSvgLength);
+begin
+  FFocalRadius := Value;
+  Include(FRadialSpecified, rgpFr);
 end;
 
 procedure TSvgRadialGradientNode.SetFx(const Value: TSvgLength);

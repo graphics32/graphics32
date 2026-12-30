@@ -1,0 +1,34 @@
+<svg id="svg1" width="200" height="200" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+    <title>Equal radii with offset centers (fr == r > 0)</title>
+    <!--
+        Two equal-radius circles (fr == r == 28) with offset centers (|F - C| = 60).
+        Here dr = r - fr = 0, forming a parallel strip/cylinder of circles with
+        transparent regions above and below the tangent lines.
+        - Top:    spreadMethod="pad"
+        - Bottom: spreadMethod="repeat"
+    -->
+    <defs>
+        <radialGradient id="rg-pad" gradientUnits="userSpaceOnUse"
+                        cx="70" cy="52" r="28" fx="130" fy="52" fr="28"
+                        spreadMethod="pad">
+            <stop offset="0" stop-color="#f72585"/>
+            <stop offset="0.5" stop-color="#7209b7"/>
+            <stop offset="1" stop-color="#4cc9f0"/>
+        </radialGradient>
+
+        <radialGradient id="rg-repeat" gradientUnits="userSpaceOnUse"
+                        cx="70" cy="148" r="28" fx="130" fy="148" fr="28"
+                        spreadMethod="repeat">
+            <stop offset="0" stop-color="#f72585"/>
+            <stop offset="0.5" stop-color="#7209b7"/>
+            <stop offset="1" stop-color="#4cc9f0"/>
+        </radialGradient>
+    </defs>
+
+    <rect id="bg" x="0" y="0" width="200" height="200" fill="#e6edf5"/>
+    <rect x="10" y="10" width="180" height="85" fill="url(#rg-pad)"/>
+    <rect x="10" y="105" width="180" height="85" fill="url(#rg-repeat)"/>
+
+    <!-- Image frame -->
+    <rect id="frame" x="1" y="1" width="198" height="198" fill="none" stroke="black"/>
+</svg>
