@@ -1194,7 +1194,7 @@ procedure RegisterBindings;
 begin
 
   Registry := NewRegistry('GR32_VPR');
-  Registry.RegisterBinding(@@IntegrateSegment, 'IntegrateSergment');
+  Registry.RegisterBinding(@@IntegrateSegment, 'IntegrateSegment');
 
   Registry[@@IntegrateSegment].Add(   @IntegrateSegment_Pas,        [isPascal]).Name := 'IntegrateSegment_Pas';
 {$if (not defined(FPC))} // IntegrateSegment_SSE2 currently doesn't work with FPC 3.2.2

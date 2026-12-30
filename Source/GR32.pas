@@ -8264,8 +8264,8 @@ procedure RegisterBindingFunctions;
 begin
 {$if (not defined(PUREPASCAL)) and (not defined(OMIT_SSE2))}
   // For PUREPASCAL FastPrevWeight is inlined and thus doesn't use the binding system
-  GeneralRegistry[@@FastPrevWeight].Add(@FastPrevWeight_Pas,    [isPascal]);
-  GeneralRegistry[@@FastPrevWeight].Add(@FastPrevWeight_SSE41,  [isSSE41]);
+  GeneralRegistry[@@FastPrevWeight].Add(@FastPrevWeight_Pas,    [isPascal]).Name := 'FastPrevWeight_Pas';
+  GeneralRegistry[@@FastPrevWeight].Add(@FastPrevWeight_SSE41,  [isSSE41]).Name := 'FastPrevWeight_SSE41';
 {$ifend}
 end;
 

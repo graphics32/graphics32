@@ -247,7 +247,7 @@ const
   );
 
   sInstructionSetNames: array[TCPUInstructionSet] of string = (
-    'PUREPASCAL', 'Assembler', 'Reference',
+    'Reference', 'PUREPASCAL', 'Assembler',
     'FPU', 'TSC', 'CX8', 'SEP', 'CMOV', 'MMX', 'FXSR', 'SSE', 'SSE2', 'SSE3',
     'MONITOR', 'CX16', 'X64', 'MMX+', '3DNow!+', '3DNow!','SSSE3','SSE4.1',
     'SSE4.2','AES','AVX','PopCnt','XSAVE','RDTSCP','TBM','FMA4','XOP','SSE4A',

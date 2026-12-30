@@ -460,7 +460,9 @@ end;
 
 procedure TFunctionInfo.SetEnabled(Value: boolean);
 begin
-  FEnabled := True;
+  if (FEnabled = Value) then
+    exit;
+  FEnabled := Value;
   Binding.NeedRebind := True;
 end;
 
