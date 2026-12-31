@@ -511,16 +511,21 @@ end;
 function BlendRegRGB_SSE2(F, B: TColor32; W: Cardinal): TColor32; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
 {$if defined(TARGET_x86)}
+        // Bytes 0, 1, 2 of W (ECX) are the weights of R, G, B; byte 3 is ignored.
+        AND       ECX,$00FFFFFF
+        CMP       ECX,$00FFFFFF
+        JE        @FullWeight
 
         PXOR      XMM2,XMM2
         MOVD      XMM0,EAX
         PUNPCKLBW XMM0,XMM2
         MOVD      XMM1,EDX
         PUNPCKLBW XMM1,XMM2
-        BSWAP     ECX
-        PSUBW     XMM0,XMM1
         MOVD      XMM3,ECX
         PUNPCKLBW XMM3,XMM2
+        // Reorder (0:Wr, 1:Wg, 2:Wb, 3:0) -> (0:Wb, 1:Wg, 2:Wr, 3:0) to match BGRA
+        PSHUFLW   XMM3,XMM3,$C6
+        PSUBW     XMM0,XMM1
         PMULLW    XMM0,XMM3
         MOV       EAX,bias_ptr
         PSLLW     XMM1,8
@@ -529,18 +534,24 @@ asm
         PSRLW     XMM1,8
         PACKUSWB  XMM1,XMM2
         MOVD      EAX,XMM1
+@FullWeight:
 
 {$elseif defined(TARGET_x64)}
+        // Bytes 0, 1, 2 of W (R8D) are the weights of R, G, B; byte 3 is ignored.
+        AND       R8D,$00FFFFFF
+        CMP       R8D,$00FFFFFF
+        JE        @FullWeight
 
         PXOR      XMM2,XMM2
         MOVD      XMM0,ECX
         PUNPCKLBW XMM0,XMM2
         MOVD      XMM1,EDX
         PUNPCKLBW XMM1,XMM2
-        BSWAP     R8D
-        PSUBW     XMM0,XMM1
         MOVD      XMM3,R8D
         PUNPCKLBW XMM3,XMM2
+        // Reorder (0:Wr, 1:Wg, 2:Wb, 3:0) -> (0:Wb, 1:Wg, 2:Wr, 3:0) to match BGRA
+        PSHUFLW   XMM3,XMM3,$C6
+        PSUBW     XMM0,XMM1
         PMULLW    XMM0,XMM3
 {$IFNDEF FPC}
         MOV       RAX,bias_ptr
@@ -553,6 +564,9 @@ asm
         PSRLW     XMM1,8
         PACKUSWB  XMM1,XMM2
         MOVD      EAX,XMM1
+        RET
+@FullWeight:
+        MOV       EAX,ECX
 
 {$ifend}
 end;
@@ -564,16 +578,21 @@ end;
 procedure BlendMemRGB_SSE2(F: TColor32; var B: TColor32; W: Cardinal); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
 {$if defined(TARGET_x86)}
+        // Bytes 0, 1, 2 of W (ECX) are the weights of R, G, B; byte 3 is ignored.
+        AND       ECX,$00FFFFFF
+        CMP       ECX,$00FFFFFF
+        JE        @FullWeight
 
         PXOR      XMM2,XMM2
         MOVD      XMM0,EAX
         PUNPCKLBW XMM0,XMM2
         MOVD      XMM1,[EDX]
         PUNPCKLBW XMM1,XMM2
-        BSWAP     ECX
-        PSUBW     XMM0,XMM1
         MOVD      XMM3,ECX
         PUNPCKLBW XMM3,XMM2
+        // Reorder (0:Wr, 1:Wg, 2:Wb, 3:0) -> (0:Wb, 1:Wg, 2:Wr, 3:0) to match BGRA
+        PSHUFLW   XMM3,XMM3,$C6
+        PSUBW     XMM0,XMM1
         PMULLW    XMM0,XMM3
         MOV       EAX,bias_ptr
         PSLLW     XMM1,8
@@ -582,43 +601,41 @@ asm
         PSRLW     XMM1,8
         PACKUSWB  XMM1,XMM2
         MOVD      [EDX],XMM1
+        RET
+@FullWeight:
+        MOV       [EDX],EAX
 
 {$elseif defined(TARGET_x64)}
+        // Bytes 0, 1, 2 of W (R8D) are the weights of R, G, B; byte 3 is ignored.
+        AND       R8D,$00FFFFFF
+        CMP       R8D,$00FFFFFF
+        JE        @FullWeight
 
-        MOVD      XMM1,R8D
-
-        PXOR      XMM4,XMM4
+        PXOR      XMM2,XMM2
+        MOVD      XMM0,ECX
+        PUNPCKLBW XMM0,XMM2
+        MOVD      XMM1,[RDX]
+        PUNPCKLBW XMM1,XMM2
+        MOVD      XMM3,R8D
+        PUNPCKLBW XMM3,XMM2
+        // Reorder (0:Wr, 1:Wg, 2:Wb, 3:0) -> (0:Wb, 1:Wg, 2:Wr, 3:0) to match BGRA
+        PSHUFLW   XMM3,XMM3,$C6
+        PSUBW     XMM0,XMM1
+        PMULLW    XMM0,XMM3
 {$IFNDEF FPC}
         MOV       RAX,bias_ptr
 {$ELSE}
         MOV       RAX,[RIP+bias_ptr] // XXX : Enabling PIC by relative offsetting for x64
 {$ENDIF}
-        MOVQ      XMM5,[RAX]
-        MOVD      XMM0,ECX
-        MOVD      XMM2,[RDX]
-
-        PUNPCKLBW XMM0,XMM4
-        PUNPCKLBW XMM1,XMM4
-        PUNPCKLBW XMM2,XMM4
-
-        PSHUFLW   XMM1,XMM1,$1B
-
-  // C = wA  B - wB
-        PMULLW    XMM0,XMM1
-        PADDW     XMM0,XMM5
-        PSRLW     XMM0,8
-
-        PADDW     XMM0,XMM2
-
-        PMULLW    XMM2,XMM1
-        PADDW     XMM2,XMM5
-        PSRLW     XMM2,8
-
-        PSUBW     XMM0,XMM2
-
-        PACKUSWB  XMM0,XMM4
-
-        MOVD      [RDX],XMM0
+        PSLLW     XMM1,8
+        PADDW     XMM1,[RAX]
+        PADDW     XMM1,XMM0
+        PSRLW     XMM1,8
+        PACKUSWB  XMM1,XMM2
+        MOVD      [RDX],XMM1
+        RET
+@FullWeight:
+        MOV       [RDX],ECX
 
 {$ifend}
 end;
