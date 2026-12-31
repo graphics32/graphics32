@@ -342,6 +342,8 @@ asm
         JZ        @1
 
         PXOR      XMM0,XMM0
+        // Force source alpha to $FF so an opaque background stays opaque
+        OR        EAX,$FF000000
         MOVD      XMM1,EAX
         SHL       ECX,4
         MOVD      XMM2,EDX
@@ -378,6 +380,8 @@ asm
         JZ        @1
 
         PXOR      XMM0,XMM0
+        // Force source alpha to $FF so an opaque background stays opaque
+        OR        ECX,$FF000000
         MOVD      XMM1,ECX
         SHL       R8D,4
         MOVD      XMM2,EDX
@@ -476,6 +480,8 @@ asm
         JZ        @1
 
         PXOR      XMM0,XMM0
+        // Force source alpha to $FF so an opaque background stays opaque
+        OR        ECX,$FF000000
         MOVD      XMM1,ECX
         SHL       R8D,4
         MOVD      XMM2,[RDX]
@@ -1562,6 +1568,8 @@ asm
 
   // blend
         PXOR      XMM0,XMM0
+        // Force source alpha to $FF so an opaque background stays opaque
+        OR        EAX,$FF000000
         MOVD      XMM1,EAX
         SHL       EBX,4
         MOVD      XMM2,[EDI]
@@ -1620,6 +1628,8 @@ asm
 
   // blend
         PXOR      XMM0,XMM0
+        // Force source alpha to $FF so an opaque background stays opaque
+        OR        ECX,$FF000000
         MOVD      XMM1,ECX
         SHL       EAX,4
         MOVD      XMM2,[RDX]
