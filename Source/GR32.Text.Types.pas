@@ -350,7 +350,8 @@ type
     sgfClusterStart,            // First glyph of a character cluster
     sgfUnsafeToBreak,           // Breaking at this cluster requires re-shaping adjacent sub-runs
     sgfWhitespace,              // Cluster represents breakable/stretchable whitespace
-    sgfZeroWidth                // Zero-width format/mark glyph
+    sgfZeroWidth,                // Zero-width format/mark glyph
+    sgfRightOrg
   );
   TShapedGlyphFlags = set of TShapedGlyphFlag;
 
@@ -377,12 +378,22 @@ type
     AdvanceX: Single;           // Sum of AdvanceX across glyphs in this cluster
   end;
 
+  TShapedSpan=record
+  private
+     function GetspanIsRTL: boolean; inline;
+  public
+     spanStart: integer;
+     spanLength: integer;
+     spanLevel: integer;
+     property spanIsRtl: boolean read GetspanIsRTL;
+  end;
   TTextClusters32 = TArray<TTextClusterInfo32>;
 
   TShapedGlyphRun32 = record
     FontFace: IUnknown;         // IFontFace32 reference (allows future multi-font fallback runs)
     Glyphs: TShapedGlyphs32;
     Clusters: TTextClusters32;
+    RunsDir: TArray<TShapedSpan>;
     IsRightToLeft: Boolean;     // Reserved for future BiDi support (False for LTR)
   end;
 
@@ -477,7 +488,7 @@ const
   DT_WORDBREAK          = $0010;
   DT_SINGLELINE         = $0020;
   DT_NOCLIP             = $0100;
-
+  DT_RTLREADING         = $20000;
   {$NODEFINE DT_LEFT}
   {$NODEFINE DT_CENTER}
   {$NODEFINE DT_RIGHT}
@@ -627,6 +638,7 @@ type
     ** OpenType features
     *)
     Features: TOpenTypeFeatures;        // Optional explicit OpenType feature overrides
+    RightToLeft: boolean;
 
     // Not implemented
     // CharacterTracking: Single;
@@ -1368,6 +1380,7 @@ begin
 
   ALayout.WordWrap := (AFlags and DT_WORDBREAK <> 0);
   ALayout.SingleLine := (AFlags and DT_SINGLELINE <> 0);
+  ALayout.RightToLeft := (AFlags and DT_RTLREADING <> 0);
 end;
 
 //------------------------------------------------------------------------------
@@ -1390,10 +1403,20 @@ begin
 
   if (ALayout.SingleLine) then
     Result := Result or DT_SINGLELINE;
+
+  if (ALayout.RightToLeft) then
+    Result := Result or DT_RTLREADING;
 end;
 
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
+
+{ TShapedSpan }
+
+function TShapedSpan.GetspanIsRTL: boolean;
+begin
+  Result := Odd(spanLevel);
+end;
 
 end.

@@ -188,6 +188,7 @@ const
   DWRITE_FACTORY_TYPE_SHARED = 0;
 
   DWRITE_READING_DIRECTION_LEFT_TO_RIGHT = 0;
+  DWRITE_READING_DIRECTION_RIGHT_TO_LEFT = 1;
 
   DWRITE_FIGURE_END_OPEN   = 0;
   DWRITE_FIGURE_END_CLOSED = 1;
@@ -1240,9 +1241,18 @@ type
     TextPosition: Cardinal;
     TextLength: Cardinal;
     Analysis: TDWriteScriptAnalysis;
+    Level: integer;
   end;
 
   TDWriteTextAnalysisContext = class(TInterfacedObject, IDWriteTextAnalysisSource, IDWriteTextAnalysisSink)
+  private type
+    TDWriteBiDiRuns = record
+      fRanges: TArray<integer>;
+      fLevels: TArray<integer>;
+      fPosition: integer;
+      Count: integer;
+      function AddRange(aLength, Level: integer):integer;
+    end;
   private
     FText: PWideChar;
     FTextLength: Cardinal;
@@ -1250,6 +1260,10 @@ type
     FScriptRuns: TArray<TDWriteScriptRun>;
     FScriptRunCount: Integer;
     FBreakpoints: TArray<TDWriteLineBreakpoint>;
+    FBidiRuns: TDWriteBiDiRuns;
+    FDirection: integer;
+    procedure BuildBidiRuns();
+
   public
     constructor Create(AText: PWideChar; ATextLength: Cardinal; ANeedBreakpoints: Boolean);
 
@@ -1324,7 +1338,7 @@ end;
 
 function TDWriteTextAnalysisContext.GetParagraphReadingDirection: Cardinal;
 begin
-  Result := DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+  Result := FDirection;
 end;
 
 function TDWriteTextAnalysisContext.GetLocaleName(textPosition: Cardinal;
@@ -1372,6 +1386,10 @@ end;
 function TDWriteTextAnalysisContext.SetBidiLevel(textPosition: Cardinal;
   textLength: Cardinal; explicitLevel: Byte; resolvedLevel: Byte): HRESULT;
 begin
+  if FBidiRuns.fPosition < integer(textPosition) then
+     FBidiRuns.AddRange(integer(textPosition)- FBidiRuns.fPosition,-1);
+
+  FBidiRuns.AddRange(textLength, resolvedLevel);
   Result := S_OK;
 end;
 
@@ -1431,6 +1449,7 @@ var
   ClusterAdvanceX: Single;
   Flags: TShapedGlyphFlags;
   EmptyLocale: UnicodeString;
+  isRtl: boolean;
 
   procedure EnsureGlyphCapacity(ANeeded: Integer);
   var
@@ -1459,6 +1478,7 @@ var
   end;
 
 var
+  GlyphMetrics: TGlyphmetrics32;
   Features: TOpenTypeFeatures;
 begin
   ARun := Default(TShapedGlyphRun32);
@@ -1502,6 +1522,12 @@ begin
   NeedBreakpoints := not ATextLayout.SingleLine;
   PText := @AText[AStartIndex];
   ContextObj := TDWriteTextAnalysisContext.Create(PText, Cardinal(ALength), NeedBreakpoints);
+
+  if ATextLayout.RightToLeft then
+    ContextObj.FDirection := DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+  else
+    ContextObj.FDirection := DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+
   SourceIntf := ContextObj;
   SinkIntf := ContextObj;
 
@@ -1512,6 +1538,11 @@ begin
     Result := NominalShaper.ShapeText(AFontFace, AText, AStartIndex, ALength, ATextLayout, ARun);
     Exit;
   end;
+   hr := GDWriteTextAnalyzer.AnalyzeBidi(SourceIntf, 0, Cardinal(ALength), SinkIntf);
+   if hr = S_OK then
+      ContextObj.BuildBidiRuns;
+
+   Setlength(ARun.RunsDir, ContextObj.FScriptRunCount);
 
   if NeedBreakpoints then
     GDWriteTextAnalyzer.AnalyzeLineBreakpoints(SourceIntf, 0, Cardinal(ALength), SinkIntf);
@@ -1531,6 +1562,8 @@ begin
     begin
       RunStart := Integer(ContextObj.FScriptRuns[RunIdx].TextPosition);
       RunLen := Integer(ContextObj.FScriptRuns[RunIdx].TextLength);
+      ARun.RunsDir[RunIdx].spanStart := OutClusterCount;
+      ARun.RunsDir[RunIdx].spanLevel := ContextObj.FScriptRuns[RunIdx].Level;
       if (RunLen <= 0) then
         Continue;
 
@@ -1547,13 +1580,13 @@ begin
 
       MaxGlyphs := Cardinal(Max(32, (RunLen * 3) div 2 + 16));
       ActualGlyphCount := 0;
-
+      isRtl := odd(ContextObj.FScriptRuns[RunIdx].Level) ;
       repeat
         SetLength(GlyphIndices, MaxGlyphs);
         SetLength(GlyphProps, MaxGlyphs);
         hr := GDWriteTextAnalyzer.GetGlyphs(
           RunChars, Cardinal(RunLen),
-          DWFontFace, False, False,
+          DWFontFace, False, isRtl,
           @ScriptAnalysis, PWideChar(EmptyLocale), nil,
           @TypoFeaturesPtr, @FeatureRangeLen, 1,
           MaxGlyphs,
@@ -1578,7 +1611,7 @@ begin
         hr := GDWriteTextAnalyzer.GetGlyphPlacements(
           RunChars, @ClusterMap[0], @TextProps[0], Cardinal(RunLen),
           @GlyphIndices[0], @GlyphProps[0], ActualGlyphCount,
-          DWFontFace, EmSizePx, False, False,
+          DWFontFace, EmSizePx, False, isRtl,
           @ScriptAnalysis, PWideChar(EmptyLocale),
           @TypoFeaturesPtr, @FeatureRangeLen, 1,
           @GlyphAdvances[0], @GlyphOffsets[0]);
@@ -1673,6 +1706,8 @@ begin
             Include(Flags, sgfWhitespace);
           if ((GlyphProps[k] and DWRITE_SHAPING_GLYPH_ZERO_WIDTH) <> 0) then
             Include(Flags, sgfZeroWidth);
+          if isRtl then
+             Include(Flags, sgfRightOrg);
 
           OutGlyphs[OutGlyphCount].GlyphID := GlyphIndices[k];
           OutGlyphs[OutGlyphCount].Cluster := RunStart + c;
@@ -1682,6 +1717,14 @@ begin
           OutGlyphs[OutGlyphCount].AscenderOffset := GlyphOffsets[k].ascenderOffset;
           OutGlyphs[OutGlyphCount].Flags := Flags;
 
+          // Adaptation for logical order some glyphs have both non-null advance and offset
+          // Uniscribe handles them properly
+          if isRtl then
+          with OutGlyphs[OutGlyphCount] do
+          begin
+            AFontFace.GetGlyphMetrics(GlyphID, GlyphMetrics);
+            AdvanceOffset := GlyphMetrics.AdvanceX + AdvanceOffset - AdvanceX;
+          end;
           ClusterAdvanceX := ClusterAdvanceX + GlyphAdvances[k];
           Inc(OutGlyphCount);
         end;
@@ -1699,6 +1742,9 @@ begin
 
         c := cEnd;
       end;
+
+      with ARun.RunsDir[RunIdx] do
+         spanLength := OutClusterCount - spanStart;
     end;
   finally
     AFontFace.EndSession;
@@ -1709,6 +1755,75 @@ begin
   ARun.Glyphs := OutGlyphs;
   ARun.Clusters := OutClusters;
   Result := True;
+end;
+
+procedure TDWriteTextAnalysisContext.BuildBidiRuns;
+var
+  i, BidiRange, BidiLevel: integer;
+  AvailableRange, cPos: integer;
+  Index, Added, NewSpanSize: integer;
+  NewSpans: TArray<TDWriteScriptRun>;
+begin
+ AvailableRange := 0;
+ cPos  := 0;
+ Index := 0;
+ Added := 0;
+ Setlength(NewSpans, FScriptRunCount+ FBidiRuns.Count);
+ for i := 0 to FBidiRuns.Count-1 do
+ begin
+    BidiRange := FBidiRuns.fRanges[i];
+    BidiLevel := FBidiRuns.fLevels[i];
+    repeat
+        NewSpanSize := AvailableRange - cPos;
+        if (NewSpanSize = 0) and (Index < FScriptRunCount) then
+        with FScriptRuns[Index] do
+        begin
+           NewSpanSize := textLength;
+           AvailableRange := textPosition + textLength;
+           inc(Index);
+        end;
+        if NewSpanSize > BidiRange then
+           NewSpanSize := BidiRange;
+        if NewSpanSize = 0 then
+           break;
+        with NewSpans[Added] do
+        if BidiLevel <> -1 then
+        begin
+          TextPosition := cPos;
+          TextLength := NewSpanSize;
+          Analysis := FScriptRuns[Index-1].Analysis;
+          Level := BidiLevel;
+          inc(Added);
+        end;
+        Inc(cPos, NewSpanSize);
+        Dec(BidiRange, NewSpanSize);
+    until BidiRange = 0;
+ end;
+ SetLength(NewSpans, Added);
+ FScriptRunCount := Added;
+ FScriptRuns := NewSpans;
+end;
+
+{ TDWriteTextAnalysisContext.TDWriteBiDiRuns }
+
+function TDWriteTextAnalysisContext.TDWriteBiDiRuns.AddRange(aLength,
+  Level: integer): integer;
+var
+  NewCapacity: integer;
+begin
+  if (Count >= Length(fRanges)) then
+  begin
+    NewCapacity := Length(fRanges);
+    if NewCapacity = 0 then
+       NewCapacity := 2;
+    SetLength(fRanges, NewCapacity * 2);
+    SetLength(fLevels, NewCapacity * 2);
+  end;
+  fRanges[Count] := aLength;
+  fLevels[Count] := Level;
+  fPosition := fPosition + aLength;
+  Inc(Count);
+  Result := S_OK;
 end;
 
 initialization

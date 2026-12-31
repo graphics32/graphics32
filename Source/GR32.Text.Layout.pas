@@ -1138,7 +1138,11 @@ begin
   while (Remaining > 0) do
   begin
     Width := Width + ARun.Clusters[ClusterIdx].AdvanceX;
-
+    // RTL text
+    // Measuring is always done in logical order since the text of the current wrap
+    // must be processed before the next one's, but without order it's not possibe
+    // to visually determine first and last clustets, the trimming should
+    // applied after computing and reordering the wrap.
     if (ATextLayout.TrimSideBearings) then
     begin
       if (Line.ClusterCount = 0) then
@@ -1221,7 +1225,85 @@ begin
   Inc(ALineCount);
 end;
 
+function VisualToLogical(const AShapedSpans: TArray<TShapedSpan>): TArray<Integer>;
+const MAX_LEVEL = 32;
+var
+  Count, i, HiLevel, LowOdd: Integer;
+  tmp, level, next, last: integer;
+  state: boolean;
+begin
+  Count := Length(AShapedSpans);
+  if Count = 0 then
+    Exit(nil);
+  SetLength(Result, Count);
+  HiLevel := 0;
+  LowOdd := MAX_LEVEL;
 
+  for i := 0 to Count - 1 do
+  with AShapedSpans[i] do
+  begin
+    Result[i] := i;
+    if spanLevel > HiLevel then
+      HiLevel := spanLevel;
+    if Odd(spanLevel) and (spanLevel < LowOdd) then
+      LowOdd := spanLevel;
+  end;
+
+  if LowOdd = MAX_LEVEL then
+    Exit(nil);
+
+  for level := HiLevel downto LowOdd do
+  begin
+    i := 0;
+    while i < Count do
+    begin
+      state := (AShapedSpans[i].spanLevel >= level);
+      next := i + 1;
+      while (next < Count) and ((AShapedSpans[next].spanLevel >= level) = state) do
+        Inc(next);
+
+      if state then
+      begin
+         last := next - 1;
+         while i < last do
+         begin
+           tmp := Result[i];
+           Result[i] := Result[last];
+           Result[last] := tmp;
+           Inc(i);
+           Dec(last);
+         end;
+      end;
+      i := next;
+    end;
+  end;
+end;
+
+procedure ApplyOrder(var ARun: TShapedGlyphRun32);
+var
+  NewOutClusters: TTextClusters32;
+  I, j, c, last: integer;
+  V2LOrder: TArray<Integer>;
+begin
+    V2LOrder := VisualToLogical(ARun.RunsDir);
+    if V2LOrder = nil then
+       Exit;
+    Setlength(NewOutClusters, Length(ARun.Clusters));
+    c := 0;
+    for i := 0 to Length(ARun.RunsDir)-1 do
+    with ARun.RunsDir[V2LOrder[i]] do
+    begin
+        last := (spanStart + spanLength)-1;
+        if spanIsRtl then
+         for j := 0 to spanLength-1 do
+             NewOutClusters[c+j] := ARun.Clusters[last-j]
+        else
+          for j := 0 to spanLength-1  do
+             NewOutClusters[c+j] := ARun.Clusters[spanStart+j];
+        inc(c, spanLength);
+    end;
+    ARun.Clusters := NewOutClusters;
+end;
 //------------------------------------------------------------------------------
 //
 //      TextToPath
@@ -1454,7 +1536,8 @@ begin
     *)
     for LineIndex := 0 to High(Lines) do
     begin
-
+      //For RTL text
+      ApplyOrder(Lines[LineIndex].Run);
       // Advance vertically to next line
       // (Keep this here, at the top, so "continue" doesn't break everything :-)
       if (LineIndex > 0) then
@@ -1660,19 +1743,34 @@ begin
         (*
         ** Output all shaped glyphs in this cluster
         *)
-        for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1 do
-        begin
-          Glyph := Line.Run.Glyphs[g];
+        if sgfRightOrg in Line.Run.Glyphs[Cluster.GlyphIndex].Flags then
+          for g := Cluster.GlyphIndex + Cluster.GlyphCount - 1 downto Cluster.GlyphIndex  do
+          begin
+            Glyph := Line.Run.Glyphs[g];
 
-          if (not Skip) and (TextPath <> nil) then
-            AFontFace.GetGlyphOutline(Glyph.GlyphID, GlyphMetrics, TextPath, X + Glyph.AdvanceOffset, Y - Glyph.AscenderOffset);
+            if (not Skip) and (TextPath <> nil) then
+              AFontFace.GetGlyphOutline(Glyph.GlyphID, GlyphMetrics, TextPath, X - Glyph.AdvanceOffset, Y - Glyph.AscenderOffset);
 
-          // Advance horizontally to next glyph
-          if (AlignmentHorizontal = TextAlignHorJustify) and Cluster.IsWhitespace then
-            X := X + Glyph.AdvanceX * InterWordSpaceFactor
-          else
-            X := X + Glyph.AdvanceX;
-        end;
+            // Advance horizontally to next glyph
+            if (AlignmentHorizontal = TextAlignHorJustify) and Cluster.IsWhitespace then
+              X := X + Glyph.AdvanceX * InterWordSpaceFactor
+            else
+              X := X + Glyph.AdvanceX;
+          end
+        else
+          for g := Cluster.GlyphIndex to Cluster.GlyphIndex + Cluster.GlyphCount - 1   do
+          begin
+            Glyph := Line.Run.Glyphs[g];
+
+            if (not Skip) and (TextPath <> nil) then
+              AFontFace.GetGlyphOutline(Glyph.GlyphID, GlyphMetrics, TextPath, X + Glyph.AdvanceOffset, Y - Glyph.AscenderOffset);
+
+            // Advance horizontally to next glyph
+            if (AlignmentHorizontal = TextAlignHorJustify) and Cluster.IsWhitespace then
+              X := X + Glyph.AdvanceX * InterWordSpaceFactor
+            else
+              X := X + Glyph.AdvanceX;
+          end;
 
         // Add inter-cluster justification space after the cluster's last glyph
         if (AlignmentHorizontal = TextAlignHorJustify) and
