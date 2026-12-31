@@ -1126,6 +1126,144 @@ end;
 
 //------------------------------------------------------------------------------
 //
+//      Binding profiler benchmarks
+//
+//------------------------------------------------------------------------------
+{$if defined(BINDING_PROFILING)}
+const
+  // Non-power-of-two dimensions avoid pathological cache-set aliasing while
+  // exercising both inner SIMD blocks and edge tails.
+  BENCHMARK_TRANSPOSE32_WIDTH = 300;
+  BENCHMARK_TRANSPOSE32_HEIGHT = 200;
+  BENCHMARK_TRANSPOSE8_WIDTH = 500;
+  BENCHMARK_TRANSPOSE8_HEIGHT = 400;
+  BENCHMARK_GUDKOV_BLOCKS = 8; // 8x8 grid of 32x32 blocks = 256x256 image
+
+var
+  BenchmarkSink32: TColor32;
+  BenchmarkSink8: Byte;
+
+//------------------------------------------------------------------------------
+// TTranspose32
+// Used by: _Transpose32
+//------------------------------------------------------------------------------
+procedure Benchmark_Transpose32(const Profiler: IBindingProfiler);
+const
+  Count = BENCHMARK_TRANSPOSE32_WIDTH * BENCHMARK_TRANSPOSE32_HEIGHT;
+var
+  Src, Dst: PColor32;
+  RawProc: Pointer;
+  Proc: TTranspose32;
+  i: Integer;
+begin
+  GetMem(Src, Count * SizeOf(TColor32));
+  GetMem(Dst, Count * SizeOf(TColor32));
+  try
+    for i := 0 to Count - 1 do
+      Src[i] := Cardinal(i) * $01010101;
+    FillChar(Dst^, Count * SizeOf(TColor32), 0);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TTranspose32(RawProc);
+      Proc(Src, Dst, BENCHMARK_TRANSPOSE32_WIDTH, BENCHMARK_TRANSPOSE32_HEIGHT);
+    end;
+    BenchmarkSink32 := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TTranspose8
+// Used by: _Transpose8
+//------------------------------------------------------------------------------
+procedure Benchmark_Transpose8(const Profiler: IBindingProfiler);
+const
+  Count = BENCHMARK_TRANSPOSE8_WIDTH * BENCHMARK_TRANSPOSE8_HEIGHT;
+var
+  Src, Dst: PByte;
+  RawProc: Pointer;
+  Proc: TTranspose8;
+  i: Integer;
+begin
+  GetMem(Src, Count);
+  GetMem(Dst, Count);
+  try
+    for i := 0 to Count - 1 do
+      Src[i] := Byte(i);
+    FillChar(Dst^, Count, 0);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TTranspose8(RawProc);
+      Proc(Src, Dst, BENCHMARK_TRANSPOSE8_WIDTH, BENCHMARK_TRANSPOSE8_HEIGHT);
+    end;
+    BenchmarkSink8 := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TGudkovTransposeBlock (32x32 block transpose)
+// Used by: _GudkovTransposeBlock
+//------------------------------------------------------------------------------
+procedure Benchmark_GudkovTransposeBlock(const Profiler: IBindingProfiler);
+const
+  ImgDim = BENCHMARK_GUDKOV_BLOCKS * 32;
+  ImgCount = ImgDim * ImgDim;
+  SrcStrideBytes = ImgDim * SizeOf(TColor32);
+var
+  Src, RawBuf, AlignedBuf: PColor32;
+  pBlock, pNext: PColor32;
+  RawProc: Pointer;
+  Proc: TGudkovTransposeBlock;
+  i, by, bx: Integer;
+  HasNext: LongBool;
+begin
+  GetMem(Src, ImgCount * SizeOf(TColor32));
+  GetMem(RawBuf, 32 * 32 * SizeOf(TColor32) + 16);
+  try
+    AlignedBuf := PColor32((NativeUInt(RawBuf) + 15) and (not NativeUInt(15)));
+    for i := 0 to ImgCount - 1 do
+      Src[i] := Cardinal(i) * $01010101;
+
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TGudkovTransposeBlock(RawProc);
+      for by := 0 to BENCHMARK_GUDKOV_BLOCKS - 1 do
+        for bx := 0 to BENCHMARK_GUDKOV_BLOCKS - 1 do
+        begin
+          pBlock := PColor32(PByte(Src) + (by * 32) * SrcStrideBytes + (bx * 32) * SizeOf(TColor32));
+          HasNext := (bx < BENCHMARK_GUDKOV_BLOCKS - 1);
+          if HasNext then
+            pNext := PColor32(PByte(pBlock) + 32 * SizeOf(TColor32))
+          else
+            pNext := nil;
+          Proc(pBlock, SrcStrideBytes, AlignedBuf, pNext, HasNext);
+        end;
+    end;
+    BenchmarkSink32 := AlignedBuf[0];
+  finally
+    FreeMem(RawBuf);
+    FreeMem(Src);
+  end;
+end;
+
+procedure RegisterBenchmarks;
+begin
+  TransposeRegistry[@@_GudkovTransposeBlock].RegisterBenchmark(Benchmark_GudkovTransposeBlock);
+  TransposeRegistry[@@_Transpose32].RegisterBenchmark(Benchmark_Transpose32);
+  TransposeRegistry[@@_Transpose8].RegisterBenchmark(Benchmark_Transpose8);
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
 //      Bindings
 //
 //------------------------------------------------------------------------------
@@ -1133,9 +1271,15 @@ procedure RegisterBindings;
 begin
   TransposeRegistry := NewRegistry('GR32.Transpose');
 
+  // Register _GudkovTransposeBlock before _Transpose32 so ProfileAll profiles
+  // the block kernel before TransposeGudkov32 invokes it.
+  TransposeRegistry.RegisterBinding(@@_GudkovTransposeBlock, '_GudkovTransposeBlock');
   TransposeRegistry.RegisterBinding(@@_Transpose32, '_Transpose32');
   TransposeRegistry.RegisterBinding(@@_Transpose8, '_Transpose8');
-  TransposeRegistry.RegisterBinding(@@_GudkovTransposeBlock, '_GudkovTransposeBlock');
+
+{$if defined(BINDING_PROFILING)}
+  RegisterBenchmarks;
+{$ifend}
 
   TransposeRegistry[@@_Transpose32].Add(@ReferenceTranspose32,          [isReference]).Name := 'ReferenceTranspose32';
   TransposeRegistry[@@_Transpose32].Add(@CacheObliviousTranspose32,     [isPascal],     -16).Name := 'CacheObliviousTranspose32';
@@ -1169,10 +1313,10 @@ end;
 //------------------------------------------------------------------------------
 
 initialization
-  RegisterBindings;
 {$ifdef USE_GLOBALBUFFER}
   GetMem(CacheObliviousTransposeBuffer, CacheObliviousBlockSize*CacheObliviousBlockSize*SizeOf(TColor32));
 {$endif USE_GLOBALBUFFER}
+  RegisterBindings;
 finalization
 {$ifdef USE_GLOBALBUFFER}
   FreeMem(CacheObliviousTransposeBuffer);

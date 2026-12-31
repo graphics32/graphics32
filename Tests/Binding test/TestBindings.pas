@@ -47,6 +47,7 @@ type
     procedure TestBlendRegistryProfiling;
     procedure TestMathRegistryProfiling;
     procedure TestLowLevelRegistryProfiling;
+    procedure TestTransposeRegistryProfiling;
   end;
 
 implementation
@@ -56,6 +57,7 @@ uses
   GR32_Blend,
   GR32_Math,
   GR32_LowLevel,
+  GR32.Transpose,
   GR32.CPUID,
   SysUtils,
   IniFiles,
@@ -961,6 +963,45 @@ begin
   end;
 
   CheckTrue(ProfiledBindings >= 7, Format('Expected >= 7 profiled LowLevelRegistry bindings, got %d', [ProfiledBindings]));
+end;
+
+procedure TTestBindings.TestTransposeRegistryProfiling;
+var
+  Binding: IBindingInfo;
+  Info: IFunctionInfo;
+  SupportedCount, ProfiledBindings: Integer;
+begin
+  for Binding in TransposeRegistry do
+  begin
+    CheckTrue(Binding.HasName, 'TransposeRegistry binding missing name');
+    CheckTrue(Assigned(Binding.Benchmark), 'TransposeRegistry binding missing benchmark: ' + Binding.Name);
+  end;
+
+  TBindingProfiler.ClearCache;
+  TFunctionRegistry.EnsureProfiled;
+  TransposeRegistry.RebindAll;
+
+  ProfiledBindings := 0;
+  for Binding in TransposeRegistry do
+  begin
+    SupportedCount := 0;
+    for Info in Binding do
+      if (Info.InstructionSupport - [isReference] <= CPU.InstructionSupport) then
+        Inc(SupportedCount);
+
+    if (SupportedCount >= 2) then
+    begin
+      Inc(ProfiledBindings);
+      for Info in Binding do
+        if (Info.InstructionSupport - [isReference] <= CPU.InstructionSupport) then
+        begin
+          CheckTrue(Info.HasProfileScore, Format('Missing profile score for %s.%s', [Binding.Name, Info.Name]));
+          CheckTrue(Info.ProfileScore > 0, Format('Non-positive profile score for %s.%s', [Binding.Name, Info.Name]));
+        end;
+    end;
+  end;
+
+  CheckTrue(ProfiledBindings >= 3, Format('Expected >= 3 profiled TransposeRegistry bindings, got %d', [ProfiledBindings]));
 end;
 
 initialization
