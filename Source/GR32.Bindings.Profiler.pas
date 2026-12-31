@@ -60,7 +60,13 @@ type
     class procedure ClearCache; static;
 
     // Force re-profiling of all benchmarkable bindings across all registries.
-    class procedure ReprofileAll(AClearCache: Boolean = False); static;
+    class procedure ReprofileAll(AClearCache: Boolean = False; AIncludeExplicit: Boolean = False); static;
+
+    // Profile all benchmarkable bindings in a single registry (including bmExplicit by default).
+    class procedure ProfileRegistry(Registry: TFunctionRegistry; AForce: Boolean = False; AIncludeExplicit: Boolean = True); static;
+
+    // Profile a single binding (including bmExplicit) and rebind it to the winning variant.
+    class function ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean = False): Boolean; static;
 
     // Runtime enable/disable switch. Default True.
     class property Enabled: Boolean read GetEnabled write SetEnabled;
@@ -531,7 +537,8 @@ type
     procedure SetNoiseThreshold(Value: Double);
     function TryLoadProfile(Registry: TFunctionRegistry; const Binding: IBindingInfo): Boolean;
     function ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean = False): Boolean;
-    procedure ProfileAll(AForce: Boolean = False);
+    procedure ProfileRegistry(Registry: TFunctionRegistry; AForce: Boolean = False; AIncludeExplicit: Boolean = True);
+    procedure ProfileAll(AForce: Boolean = False; AIncludeExplicit: Boolean = False);
     procedure ClearCache;
 
     property Enabled: Boolean read GetEnabled write SetEnabled;
@@ -958,7 +965,69 @@ begin
   end;
 end;
 
-procedure TBindingProfilerEngine.ProfileAll(AForce: Boolean);
+procedure TBindingProfilerEngine.ProfileRegistry(Registry: TFunctionRegistry; AForce: Boolean; AIncludeExplicit: Boolean);
+var
+  Binding: IBindingInfo;
+  CacheUpdated, AnyUpdated: Boolean;
+  AffinityPinned, WarmedUp: Boolean;
+  Candidates: TArray<IFunctionInfo>;
+  Signature: string;
+begin
+  if (not IsActive) or (Registry = nil) then
+    Exit;
+
+  FLock.Enter;
+  try
+    AnyUpdated := False;
+    AffinityPinned := False;
+    WarmedUp := False;
+
+    try
+      for Binding in Registry do
+      begin
+        if not Assigned(Binding.Benchmark) then
+          continue;
+
+        if (Binding.BenchmarkMode = bmExplicit) and (not AIncludeExplicit) then
+        begin
+          // Still load previously cached results if available
+          if CollectEligibleCandidates(Binding, Candidates, Signature) and
+             (Binding.ProfiledSignature <> Signature) and
+             TryLoadBindingLocked(Registry, Binding, Candidates, Signature) then
+          begin
+            Binding.BindVariable^ := Binding.FindFunction(nil);
+            Binding.NeedRebind := False;
+          end;
+          continue;
+        end;
+
+        if ProfileBindingLocked(Registry, Binding, AForce, False, AffinityPinned, WarmedUp, CacheUpdated) then
+        begin
+          if CacheUpdated then
+            AnyUpdated := True;
+
+          Binding.BindVariable^ := Binding.FindFunction(nil);
+          Binding.NeedRebind := False;
+        end;
+      end;
+    finally
+      if AffinityPinned then
+        RestoreAffinityMask;
+    end;
+
+    if AnyUpdated then
+    begin
+      // Single-registry profile invalidates any full-pass total
+      if (FCacheIni <> nil) then
+        FCacheIni.DeleteKey('Meta', 'TotalProfileTimeMs');
+      SaveCacheLocked;
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TBindingProfilerEngine.ProfileAll(AForce: Boolean; AIncludeExplicit: Boolean);
 var
   Registries: TObjectList<TFunctionRegistry>;
   Registry: TFunctionRegistry;
@@ -968,6 +1037,8 @@ var
   TotalStopwatch: TStopwatch;
   TotalTimeMs: Double;
   Fmt: TFormatSettings;
+  Candidates: TArray<IFunctionInfo>;
+  Signature: string;
 begin
   if not IsActive then
     Exit;
@@ -991,6 +1062,20 @@ begin
         begin
           if not Assigned(Binding.Benchmark) then
             continue;
+
+          if (Binding.BenchmarkMode = bmExplicit) and (not AIncludeExplicit) then
+          begin
+            // Do not run live benchmarks for bmExplicit during automatic passes,
+            // but still load and apply cached results if previously profiled.
+            if CollectEligibleCandidates(Binding, Candidates, Signature) and
+               (Binding.ProfiledSignature <> Signature) and
+               TryLoadBindingLocked(Registry, Binding, Candidates, Signature) then
+            begin
+              Binding.BindVariable^ := Binding.FindFunction(nil);
+              Binding.NeedRebind := False;
+            end;
+            continue;
+          end;
 
           if ProfileBindingLocked(Registry, Binding, AForce, False, AffinityPinned, WarmedUp, CacheUpdated) then
           begin
@@ -1165,9 +1250,24 @@ begin
   GetEngineObj.ClearCache;
 end;
 
-class procedure TBindingProfiler.ReprofileAll(AClearCache: Boolean);
+class procedure TBindingProfiler.ReprofileAll(AClearCache: Boolean; AIncludeExplicit: Boolean);
 begin
-  TFunctionRegistry.ReprofileAll(AClearCache);
+  TFunctionRegistry.ReprofileAll(AClearCache, AIncludeExplicit);
+end;
+
+class procedure TBindingProfiler.ProfileRegistry(Registry: TFunctionRegistry; AForce: Boolean; AIncludeExplicit: Boolean);
+begin
+  GetEngineObj.ProfileRegistry(Registry, AForce, AIncludeExplicit);
+end;
+
+class function TBindingProfiler.ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean): Boolean;
+begin
+  Result := GetEngineObj.ProfileBinding(Registry, Binding, AForce);
+  if Result and (Binding <> nil) then
+  begin
+    Binding.BindVariable^ := Binding.FindFunction(nil);
+    Binding.NeedRebind := False;
+  end;
 end;
 
 //------------------------------------------------------------------------------

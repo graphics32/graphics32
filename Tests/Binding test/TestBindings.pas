@@ -43,6 +43,7 @@ type
     procedure TestProfilerPauseResume;
     procedure TestProfilerExceptionSafety;
     procedure TestProfilerZeroCostRejected;
+    procedure TestProfilerExplicitMode;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
     procedure TestMathRegistryProfiling;
@@ -800,6 +801,58 @@ begin
     // Must fall back to static priority
     Binding.Rebind(nil, True);
     CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerExplicitMode;
+begin
+  var Proc1: TWorkProc := nil;
+  var Binding1 := FRegistry.RegisterBinding(@@Proc1, 'ExplicitTest');
+  var Info1Slow := Binding1.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  Info1Slow.Name := 'Slow';
+  var Info1Fast := Binding1.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  Info1Fast.Name := 'Fast';
+  Binding1.RegisterBenchmark(BenchmarkWork, 0, bmExplicit);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    // Automatic profiling passes (EnsureProfiled, ReprofileAll default, Rebind) must NOT run bmExplicit
+    TFunctionRegistry.ReprofileAll(True, False);
+    CheckEquals(0, GBenchmarkCallCount, 'ReprofileAll(AIncludeExplicit=False) must skip bmExplicit');
+    Binding1.Rebind(nil, True);
+    CheckEquals(0, GBenchmarkCallCount, 'Rebind must not auto-profile bmExplicit');
+    CheckSame(@WorkSlow, PPointer(@@Proc1)^, 'Unprofiled bmExplicit must use static priority');
+
+    // Explicit registry profile MUST run bmExplicit and rebind to the faster variant
+    FRegistry.ProfileAll;
+    CheckEquals(1, GBenchmarkCallCount, 'Explicit ProfileAll on registry must run bmExplicit');
+    CheckTrue(Info1Fast.HasProfileScore);
+    CheckSame(@WorkFast, PPointer(@@Proc1)^);
+
+    // Simulate a fresh run: Rebind must load the cached bmExplicit result without re-running benchmark
+    FRegistry.Clear;
+    var Proc2: TWorkProc := nil;
+    var Binding2 := FRegistry.RegisterBinding(@@Proc2, 'ExplicitTest');
+    var Info2Slow := Binding2.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+    Info2Slow.Name := 'Slow';
+    var Info2Fast := Binding2.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+    Info2Fast.Name := 'Fast';
+    Binding2.RegisterBenchmark(BenchmarkWork, 0, bmExplicit);
+
+    Binding2.Rebind;
+    CheckEquals(1, GBenchmarkCallCount, 'Cached bmExplicit must load from disk without re-benchmarking');
+    CheckTrue(Info2Fast.HasProfileScore);
+    CheckSame(@WorkFast, PPointer(@@Proc2)^);
+
+    // ReprofileAll with AIncludeExplicit=True must re-profile bmExplicit
+    TBindingProfiler.ReprofileAll(True, True);
+    CheckEquals(2, GBenchmarkCallCount, 'ReprofileAll(AIncludeExplicit=True) must profile bmExplicit');
+    CheckSame(@WorkFast, PPointer(@@Proc2)^);
   finally
     CPU := SaveCPU;
   end;

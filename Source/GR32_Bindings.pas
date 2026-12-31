@@ -116,6 +116,11 @@ type
 
   TBindingBenchmark = procedure(const Profiler: IBindingProfiler);
 
+  TBindingBenchmarkMode = (
+    bmAuto,     // Profiled automatically during deferred startup and on-demand Rebind
+    bmExplicit  // Never profiled automatically; loaded from cache if present, profiled only when explicitly requested
+  );
+
   IBindingProfilerEngine = interface
     function GetEnabled: Boolean;
     procedure SetEnabled(Value: Boolean);
@@ -130,8 +135,11 @@ type
     // updates scores on IFunctionInfo, and persists to cache.
     function ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean = False): Boolean;
 
-    // Profiles all benchmarkable bindings across all registered registries.
-    procedure ProfileAll(AForce: Boolean = False);
+    // Profiles benchmarkable bindings in a single registry.
+    procedure ProfileRegistry(Registry: TFunctionRegistry; AForce: Boolean = False; AIncludeExplicit: Boolean = True);
+
+    // Profiles benchmarkable bindings across all registered registries.
+    procedure ProfileAll(AForce: Boolean = False; AIncludeExplicit: Boolean = False);
 
     // Clears cached profile data (both in-memory and persisted).
     procedure ClearCache;
@@ -228,6 +236,8 @@ type
     procedure DoSetBenchmark(Value: TBindingBenchmark);
     function GetBenchmarkVersion: Cardinal;
     procedure SetBenchmarkVersion(Value: Cardinal);
+    function GetBenchmarkMode: TBindingBenchmarkMode;
+    procedure SetBenchmarkMode(Value: TBindingBenchmarkMode);
     function GetProfiledSignature: string;
     procedure SetProfiledSignature(const Value: string);
 
@@ -253,11 +263,15 @@ type
     // BenchmarkVersion: Optional revision tag to invalidate cached profile results
     property BenchmarkVersion: Cardinal read GetBenchmarkVersion write SetBenchmarkVersion;
 
+    // BenchmarkMode: Controls whether the binding is profiled automatically (bmAuto)
+    // or only when explicitly requested (bmExplicit)
+    property BenchmarkMode: TBindingBenchmarkMode read GetBenchmarkMode write SetBenchmarkMode;
+
     // ProfiledSignature: Variant-set signature matching the currently stored profile scores
     property ProfiledSignature: string read GetProfiledSignature write SetProfiledSignature;
 
     // Register a custom benchmark callback for run-time profiling
-    function RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal = 0): IBindingInfo;
+    function RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal = 0; AMode: TBindingBenchmarkMode = bmAuto): IBindingInfo;
 
     // Register function binding implementations;
     function Add(AProc: Pointer; AInstructionSupport: TInstructionSupport; APriority: Integer = BindingPriorityDefault): IFunctionInfo;
@@ -323,7 +337,7 @@ type
 
     // Deferred run-time profiling support
     class procedure EnsureProfiled;
-    class procedure ReprofileAll(AClearCache: Boolean = False);
+    class procedure ReprofileAll(AClearCache: Boolean = False; AIncludeExplicit: Boolean = False);
     class procedure ResetDeferredProfiling;
 
     class property BindingRegistries: TObjectList<TFunctionRegistry> read FBindingRegistries;
@@ -350,6 +364,7 @@ type
     function Add(BindVariable: PPointer; Proc: Pointer; InstructionSupport: TInstructionSupport; Priority: Integer = BindingPriorityDefault; Flags: Cardinal = 0): IFunctionInfo; overload; deprecated 'Use Bindings[].Add';
 
     // Function rebinding support
+    procedure ProfileAll(AForce: Boolean = False; AIncludeExplicit: Boolean = True);
     procedure RebindAll(AForce: boolean; PriorityCallback: TFunctionPriority = nil); overload; deprecated 'Use RebindAll(PriorityCallback, AForce)';
     procedure RebindAll(PriorityCallback: TFunctionPriority = nil; AForce: boolean = False); overload;
     function Rebind(FunctionID: NativeInt; PriorityCallback: TFunctionPriority = nil): boolean; overload; deprecated 'Use Bindings[].Rebind';
@@ -641,6 +656,7 @@ type
     FFunctions: TFunctionInfoList;
     FBenchmark: TBindingBenchmark;
     FBenchmarkVersion: Cardinal;
+    FBenchmarkMode: TBindingBenchmarkMode;
     FProfiledSignature: string;
 
   private
@@ -659,9 +675,11 @@ type
     procedure DoSetBenchmark(Value: TBindingBenchmark);
     function GetBenchmarkVersion: Cardinal;
     procedure SetBenchmarkVersion(Value: Cardinal);
+    function GetBenchmarkMode: TBindingBenchmarkMode;
+    procedure SetBenchmarkMode(Value: TBindingBenchmarkMode);
     function GetProfiledSignature: string;
     procedure SetProfiledSignature(const Value: string);
-    function RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal = 0): IBindingInfo;
+    function RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal = 0; AMode: TBindingBenchmarkMode = bmAuto): IBindingInfo;
     function Add(AProc: Pointer; AInstructionSupport: TInstructionSupport; APriority: Integer): IFunctionInfo;
     function FindImplementation(const Name: string): IFunctionInfo; overload;
     function FindImplementation(Proc: pointer): IFunctionInfo; overload;
@@ -683,6 +701,7 @@ begin
   FFunctions := TFunctionInfoList.Create;
   FFunctionID := AFunctionID;
   FBindVariable := ABindVariable;
+  FBenchmarkMode := bmAuto;
   FNeedRebind := True;
 end;
 
@@ -824,7 +843,7 @@ begin
     Engine := TFunctionRegistry.ProfilerEngine;
     if (Engine <> nil) and Engine.Enabled then
     begin
-      if TFunctionRegistry.HasDeferredProfiled then
+      if TFunctionRegistry.HasDeferredProfiled and (FBenchmarkMode = bmAuto) then
         Engine.ProfileBinding(TFunctionRegistry(FRegistry), Self, False)
       else
         Engine.TryLoadProfile(TFunctionRegistry(FRegistry), Self);
@@ -928,6 +947,16 @@ begin
   FNeedRebind := True;
 end;
 
+function TBindingInfo.GetBenchmarkMode: TBindingBenchmarkMode;
+begin
+  Result := FBenchmarkMode;
+end;
+
+procedure TBindingInfo.SetBenchmarkMode(Value: TBindingBenchmarkMode);
+begin
+  FBenchmarkMode := Value;
+end;
+
 function TBindingInfo.GetProfiledSignature: string;
 begin
   Result := FProfiledSignature;
@@ -938,10 +967,11 @@ begin
   FProfiledSignature := Value;
 end;
 
-function TBindingInfo.RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal): IBindingInfo;
+function TBindingInfo.RegisterBenchmark(ABenchmark: TBindingBenchmark; AVersion: Cardinal; AMode: TBindingBenchmarkMode): IBindingInfo;
 begin
   FBenchmark := ABenchmark;
   FBenchmarkVersion := AVersion;
+  FBenchmarkMode := AMode;
   FProfiledSignature := '';
   FNeedRebind := True;
   Result := Self;
@@ -1027,7 +1057,7 @@ begin
   end;
 end;
 
-class procedure TFunctionRegistry.ReprofileAll(AClearCache: Boolean);
+class procedure TFunctionRegistry.ReprofileAll(AClearCache: Boolean; AIncludeExplicit: Boolean);
 var
   Engine: IBindingProfilerEngine;
 begin
@@ -1040,10 +1070,21 @@ begin
     FDeferredProfiled := 1;
     if AClearCache then
       Engine.ClearCache;
-    Engine.ProfileAll(True);
+    Engine.ProfileAll(True, AIncludeExplicit);
   finally
     ProfileLock.Leave;
   end;
+end;
+
+procedure TFunctionRegistry.ProfileAll(AForce: Boolean; AIncludeExplicit: Boolean);
+var
+  Engine: IBindingProfilerEngine;
+begin
+  Engine := FProfilerEngine;
+  if (Engine = nil) or (not Engine.Enabled) then
+    Exit;
+
+  Engine.ProfileRegistry(Self, AForce, AIncludeExplicit);
 end;
 
 class procedure TFunctionRegistry.ResetDeferredProfiling;
