@@ -45,6 +45,7 @@ type
     procedure TestProfilerZeroCostRejected;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
+    procedure TestMathRegistryProfiling;
   end;
 
 implementation
@@ -52,6 +53,7 @@ implementation
 uses
   GR32_System,
   GR32_Blend,
+  GR32_Math,
   GR32.CPUID,
   SysUtils,
   IniFiles,
@@ -879,6 +881,45 @@ begin
   end;
 
   CheckTrue(ProfiledBindings >= 20, Format('Expected >= 20 profiled BlendRegistry bindings, got %d', [ProfiledBindings]));
+end;
+
+procedure TTestBindings.TestMathRegistryProfiling;
+var
+  Binding: IBindingInfo;
+  Info: IFunctionInfo;
+  SupportedCount, ProfiledBindings: Integer;
+begin
+  for Binding in MathRegistry do
+  begin
+    CheckTrue(Binding.HasName, 'MathRegistry binding missing name');
+    CheckTrue(Assigned(Binding.Benchmark), 'MathRegistry binding missing benchmark: ' + Binding.Name);
+  end;
+
+  TBindingProfiler.ClearCache;
+  TFunctionRegistry.EnsureProfiled;
+  MathRegistry.RebindAll;
+
+  ProfiledBindings := 0;
+  for Binding in MathRegistry do
+  begin
+    SupportedCount := 0;
+    for Info in Binding do
+      if (Info.InstructionSupport - [isReference] <= CPU.InstructionSupport) then
+        Inc(SupportedCount);
+
+    if (SupportedCount >= 2) then
+    begin
+      Inc(ProfiledBindings);
+      for Info in Binding do
+        if (Info.InstructionSupport - [isReference] <= CPU.InstructionSupport) then
+        begin
+          CheckTrue(Info.HasProfileScore, Format('Missing profile score for %s.%s', [Binding.Name, Info.Name]));
+          CheckTrue(Info.ProfileScore > 0, Format('Non-positive profile score for %s.%s', [Binding.Name, Info.Name]));
+        end;
+    end;
+  end;
+
+  CheckTrue(ProfiledBindings >= 7, Format('Expected >= 7 profiled MathRegistry bindings, got %d', [ProfiledBindings]));
 end;
 
 initialization

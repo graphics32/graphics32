@@ -3189,6 +3189,154 @@ end;
 
 //------------------------------------------------------------------------------
 //
+//      Binding profiler benchmarks
+//
+//------------------------------------------------------------------------------
+{$if defined(BINDING_PROFILING)}
+const
+  BENCHMARK_CUMSUM_SLICE = 4096;
+  BENCHMARK_CUMSUM_SLICES = 8;
+  BENCHMARK_CUMSUM_COUNT = BENCHMARK_CUMSUM_SLICE * BENCHMARK_CUMSUM_SLICES;
+  BENCHMARK_MOD_COUNT = 16384;
+
+var
+  BenchmarkSinkF: TFloat;
+  BenchmarkSinkD: Double;
+
+//------------------------------------------------------------------------------
+// TCumSumProc
+// Used by: CumSum
+//------------------------------------------------------------------------------
+procedure Benchmark_CumSum(const Profiler: IBindingProfiler);
+type
+  PBenchSingleArray = ^TBenchSingleArray;
+  TBenchSingleArray = array[0..BENCHMARK_CUMSUM_COUNT - 1] of Single;
+var
+  SrcInit, Buf: PBenchSingleArray;
+  RawProc: Pointer;
+  Proc: TCumSumProc;
+  i, s: Integer;
+begin
+  GetMem(SrcInit, BENCHMARK_CUMSUM_COUNT * SizeOf(Single));
+  GetMem(Buf, BENCHMARK_CUMSUM_COUNT * SizeOf(Single));
+  try
+    for i := 0 to BENCHMARK_CUMSUM_COUNT - 1 do
+      SrcInit[i] := ((i and 255) - 128) * (1.0 / 256.0);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(SrcInit^, Buf^, BENCHMARK_CUMSUM_COUNT * SizeOf(Single));
+      Profiler.Resume;
+
+      Proc := TCumSumProc(RawProc);
+      for s := 0 to BENCHMARK_CUMSUM_SLICES - 1 do
+        Proc(PSingleArray(@Buf[s * BENCHMARK_CUMSUM_SLICE]), BENCHMARK_CUMSUM_SLICE);
+    end;
+    BenchmarkSinkF := Buf[BENCHMARK_CUMSUM_COUNT - 1];
+  finally
+    FreeMem(Buf);
+    FreeMem(SrcInit);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TFloatMod_FProc
+// Shared by: FloatMod_F, FloatRemainder_F, FMod_F
+//------------------------------------------------------------------------------
+procedure Benchmark_FloatMod_F(const Profiler: IBindingProfiler);
+type
+  PFloatArr = ^TFloatArr;
+  TFloatArr = array[0..BENCHMARK_MOD_COUNT - 1] of TFloat;
+var
+  Num, Den: PFloatArr;
+  RawProc: Pointer;
+  Proc: TFloatMod_FProc;
+  i: Integer;
+  Acc: TFloat;
+begin
+  GetMem(Num, BENCHMARK_MOD_COUNT * SizeOf(TFloat));
+  GetMem(Den, BENCHMARK_MOD_COUNT * SizeOf(TFloat));
+  try
+    for i := 0 to BENCHMARK_MOD_COUNT - 1 do
+    begin
+      Num[i] := ((i and 1023) - 512) * 1.37 + 0.25;
+      if (i and 1) = 0 then
+        Den[i] := 1.0 + (i and 63) * 0.73
+      else
+        Den[i] := -(1.0 + (i and 63) * 0.73);
+    end;
+
+    Acc := 0.0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TFloatMod_FProc(RawProc);
+      for i := 0 to BENCHMARK_MOD_COUNT - 1 do
+        Acc := Acc + Proc(Num[i], Den[i]);
+    end;
+    BenchmarkSinkF := Acc;
+  finally
+    FreeMem(Den);
+    FreeMem(Num);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TFloatMod_DProc
+// Shared by: FloatMod_D, FloatRemainder_D, FMod_D
+//------------------------------------------------------------------------------
+procedure Benchmark_FloatMod_D(const Profiler: IBindingProfiler);
+type
+  PDoubleArr = ^TDoubleArr;
+  TDoubleArr = array[0..BENCHMARK_MOD_COUNT - 1] of Double;
+var
+  Num, Den: PDoubleArr;
+  RawProc: Pointer;
+  Proc: TFloatMod_DProc;
+  i: Integer;
+  Acc: Double;
+begin
+  GetMem(Num, BENCHMARK_MOD_COUNT * SizeOf(Double));
+  GetMem(Den, BENCHMARK_MOD_COUNT * SizeOf(Double));
+  try
+    for i := 0 to BENCHMARK_MOD_COUNT - 1 do
+    begin
+      Num[i] := ((i and 1023) - 512) * 1.37 + 0.25;
+      if (i and 1) = 0 then
+        Den[i] := 1.0 + (i and 63) * 0.73
+      else
+        Den[i] := -(1.0 + (i and 63) * 0.73);
+    end;
+
+    Acc := 0.0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TFloatMod_DProc(RawProc);
+      for i := 0 to BENCHMARK_MOD_COUNT - 1 do
+        Acc := Acc + Proc(Num[i], Den[i]);
+    end;
+    BenchmarkSinkD := Acc;
+  finally
+    FreeMem(Den);
+    FreeMem(Num);
+  end;
+end;
+
+procedure RegisterBenchmarks;
+begin
+  MathRegistry[@@CumSum].RegisterBenchmark(Benchmark_CumSum);
+  MathRegistry[@@FloatMod_F].RegisterBenchmark(Benchmark_FloatMod_F);
+  MathRegistry[@@FloatMod_D].RegisterBenchmark(Benchmark_FloatMod_D);
+  MathRegistry[@@FloatRemainder_F].RegisterBenchmark(Benchmark_FloatMod_F);
+  MathRegistry[@@FloatRemainder_D].RegisterBenchmark(Benchmark_FloatMod_D);
+  MathRegistry[@@FMod_F].RegisterBenchmark(Benchmark_FloatMod_F);
+  MathRegistry[@@FMod_D].RegisterBenchmark(Benchmark_FloatMod_D);
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
 //      Bindings
 //
 //------------------------------------------------------------------------------
@@ -3203,6 +3351,10 @@ begin
   MathRegistry.RegisterBinding(FID_FLOATREMAINDER_D,    @@FloatRemainder_D,     'FloatRemainder_D');
   MathRegistry.RegisterBinding(FID_FMOD_F,              @@FMod_F,               'FMod_F');
   MathRegistry.RegisterBinding(FID_FMOD_D,              @@FMod_D,               'FMod_D');
+
+{$if defined(BINDING_PROFILING)}
+  RegisterBenchmarks;
+{$ifend}
 
   // pure pascal
   MathRegistry[@@CumSum].Add(           @CumSum_Pas,            [isPascal]).Name := 'CumSum_Pas';
