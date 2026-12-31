@@ -772,8 +772,8 @@ procedure TTestBlendModes.TestBlendLineEx(const ImplName: string);
         FReference^[Index] := clBlack32;
       end;
 
-      BlendLineEx_Reference(PColor32(FForeground), PColor32(FReference), 256, TColor32(MasterIndex shl 5));
-      BlendLineEx(PColor32(FForeground), PColor32(FBackground), 256, TColor32(MasterIndex shl 5));
+      BlendLineEx_Reference(PColor32(FForeground), PColor32(FReference), Count, TColor32(MasterIndex shl 5));
+      BlendLineEx(PColor32(FForeground), PColor32(FBackground), Count, TColor32(MasterIndex shl 5));
 
       for Index := 0 to High(Byte) do
       begin
@@ -781,8 +781,8 @@ procedure TTestBlendModes.TestBlendLineEx(const ImplName: string);
         ActualColor32.ARGB := FBackground^[Index];
 
         CheckBlendColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit,
-          'Index: %d, BlendLineEx(FG:%.8X, BG:%.8X, Master:%d)',
-          [Index, FForeground^[Index], clBlack32, MasterIndex shl 5]);
+          'Index: %d, Count: %d, BlendLineEx(FG:%.8X, BG:%.8X, Master:%d)',
+          [Index, Count, FForeground^[Index], clBlack32, MasterIndex shl 5]);
       end;
     end;
   end;
