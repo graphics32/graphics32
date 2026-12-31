@@ -1127,9 +1127,13 @@ end;
 //------------------------------------------------------------------------------
 procedure ScaleMems_Pas(Dst: PColor32; Count: Integer; Weight: Cardinal);
 begin
+  if (Count <= 0) or (Weight >= 255) then
+    Exit;
+
+  // Scale RGB channels by Weight (0..255), leaving Alpha unchanged.
   while (Count > 0) do
   begin
-    Dst^ := ColorScale(Dst^, Weight);
+    Dst^ := (ColorScale(Dst^, Weight) and $00FFFFFF) or (Dst^ and $FF000000);
     Inc(Dst);
     Dec(Count);
   end;
