@@ -2456,9 +2456,6 @@ begin
 {$ifend}
 
 {$if (not defined(PUREPASCAL)) and (not defined(OMIT_SSE2))}
-  // FillLongWord_ASM is faster than FillLongword_SSE2_Unrolled in most cases
-  LowLevelRegistry[@@FillLongWord].Add(         @FillLongWord_ASM,      [isSSE2]).Name := 'FillLongWord_ASM_SSE2';
-
   LowLevelRegistry[@@FillLongWord].Add(         @FillLongword_SSE2_Unrolled, [isSSE2], BindingPriorityWorse).Name := 'FillLongword_SSE2_Unrolled';
 {$if defined(FPC) or (CompilerVersion >= 35.0)} // AVX supported from Delphi 11
   LowLevelRegistry[@@FillLongWord].Add(         @FillLongword_AVX2,     [isAVX2]).Name := 'FillLongword_AVX2';
