@@ -111,6 +111,10 @@ const
   MIN_TIMED_ROUNDS = 3;
   MAX_TIMED_ROUNDS = 25;
   CPU_WARMUP_MS = 3;
+  // Candidate count covered by the base TimeBudgetMs before scaling up for
+  // larger experimental variant sets (capped at MAX_BUDGET_SCALE_FACTOR * TimeBudgetMs).
+  BASE_BUDGET_CANDIDATES = 6;
+  MAX_BUDGET_SCALE_FACTOR = 4;
 
 var
   // Sink variable used by WarmUpCPU to prevent dead-code elimination.
@@ -812,6 +816,7 @@ var
   i: Integer;
   Stopwatch: TStopwatch;
   ProfileTimeMs: Double;
+  EffectiveBudgetMs, MaxBudgetMs: Cardinal;
 begin
   CacheUpdated := False;
   Result := False;
@@ -838,9 +843,20 @@ begin
       AWarmedUp := True;
     end;
 
+    // Scale time budget proportionally for large variant sets (> BASE_BUDGET_CANDIDATES)
+    // so high-variant bindings still collect enough rounds for stable statistics.
+    EffectiveBudgetMs := FTimeBudgetMs;
+    if (Length(Candidates) > BASE_BUDGET_CANDIDATES) then
+    begin
+      EffectiveBudgetMs := (FTimeBudgetMs * Cardinal(Length(Candidates))) div BASE_BUDGET_CANDIDATES;
+      MaxBudgetMs := FTimeBudgetMs * MAX_BUDGET_SCALE_FACTOR;
+      if (EffectiveBudgetMs > MaxBudgetMs) then
+        EffectiveBudgetMs := MaxBudgetMs;
+    end;
+
     // Run live benchmark session
     Stopwatch := TStopwatch.StartNew;
-    Session := TBindingProfilerSession.Create(Candidates, FTimeBudgetMs);
+    Session := TBindingProfilerSession.Create(Candidates, EffectiveBudgetMs);
     SessionIntf := Session; // Keep reference-counted lifetime clean
 
     try
