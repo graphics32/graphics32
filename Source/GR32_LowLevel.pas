@@ -2299,6 +2299,129 @@ end;
 
 //------------------------------------------------------------------------------
 //
+//      Binding profiler benchmarks
+//
+//------------------------------------------------------------------------------
+{$if defined(BINDING_PROFILING)}
+const
+  BENCHMARK_FILL_SLICE = 32768;
+  BENCHMARK_FILL_SLICES = 4;
+  BENCHMARK_ROUND_COUNT = 16384;
+
+type
+  TFillLongWordProc = procedure(var X; Count: Cardinal; Value: Longword);
+
+var
+  BenchmarkSinkI: Integer;
+  BenchmarkSinkU: Longword;
+
+//------------------------------------------------------------------------------
+// TFillLongWordProc
+// Used by: FillLongWord
+//------------------------------------------------------------------------------
+procedure Benchmark_FillLongWord(const Profiler: IBindingProfiler);
+var
+  Buf: PLongword;
+  RawProc: Pointer;
+  Proc: TFillLongWordProc;
+  s: Integer;
+begin
+  GetMem(Buf, BENCHMARK_FILL_SLICE * SizeOf(Longword));
+  try
+    // Touch buffer pages before timing
+    FillChar(Buf^, BENCHMARK_FILL_SLICE * SizeOf(Longword), 0);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TFillLongWordProc(RawProc);
+      for s := 0 to BENCHMARK_FILL_SLICES - 1 do
+        Proc(Buf^, BENCHMARK_FILL_SLICE, $A55A1234 xor Cardinal(s));
+    end;
+    BenchmarkSinkU := Buf^;
+  finally
+    FreeMem(Buf);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TFastRoundSingleProc
+// Shared by: FastTrunc, FastRound, FastFloorSingle, FastCeilSingle
+//------------------------------------------------------------------------------
+procedure Benchmark_FastRoundSingle(const Profiler: IBindingProfiler);
+type
+  PBenchFloatArray = ^TBenchFloatArray;
+  TBenchFloatArray = array[0..BENCHMARK_ROUND_COUNT - 1] of TFloat;
+var
+  Values: PBenchFloatArray;
+  RawProc: Pointer;
+  Proc: TFastRoundSingleProc;
+  i, Acc: Integer;
+begin
+  GetMem(Values, BENCHMARK_ROUND_COUNT * SizeOf(TFloat));
+  try
+    for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
+      Values[i] := ((i and 2047) - 1024) * 0.375;
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TFastRoundSingleProc(RawProc);
+      for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
+        Acc := Acc xor Proc(Values[i]);
+    end;
+    BenchmarkSinkI := Acc;
+  finally
+    FreeMem(Values);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TFastRoundDoubleProc
+// Shared by: FastFloorDouble, FastCeilDouble
+//------------------------------------------------------------------------------
+procedure Benchmark_FastRoundDouble(const Profiler: IBindingProfiler);
+type
+  PBenchDoubleArray = ^TBenchDoubleArray;
+  TBenchDoubleArray = array[0..BENCHMARK_ROUND_COUNT - 1] of Double;
+var
+  Values: PBenchDoubleArray;
+  RawProc: Pointer;
+  Proc: TFastRoundDoubleProc;
+  i, Acc: Integer;
+begin
+  GetMem(Values, BENCHMARK_ROUND_COUNT * SizeOf(Double));
+  try
+    for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
+      Values[i] := ((i and 2047) - 1024) * 0.375;
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TFastRoundDoubleProc(RawProc);
+      for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
+        Acc := Acc xor Proc(Values[i]);
+    end;
+    BenchmarkSinkI := Acc;
+  finally
+    FreeMem(Values);
+  end;
+end;
+
+procedure RegisterBenchmarks;
+begin
+  LowLevelRegistry[@@FillLongWord].RegisterBenchmark(Benchmark_FillLongWord);
+  LowLevelRegistry[@@FastTrunc].RegisterBenchmark(Benchmark_FastRoundSingle);
+  LowLevelRegistry[@@FastRound].RegisterBenchmark(Benchmark_FastRoundSingle);
+  LowLevelRegistry[@@FastFloorSingle].RegisterBenchmark(Benchmark_FastRoundSingle);
+  LowLevelRegistry[@@FastFloorDouble].RegisterBenchmark(Benchmark_FastRoundDouble);
+  LowLevelRegistry[@@FastCeilSingle].RegisterBenchmark(Benchmark_FastRoundSingle);
+  LowLevelRegistry[@@FastCeilDouble].RegisterBenchmark(Benchmark_FastRoundDouble);
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
 //      Bindings
 //
 //------------------------------------------------------------------------------
@@ -2316,6 +2439,10 @@ begin
   LowLevelRegistry.RegisterBinding(@@FastCeilSingle, 'FastCeilSingle');
   LowLevelRegistry.RegisterBinding(@@FastCeilDouble, 'FastCeilDouble');
 
+{$if defined(BINDING_PROFILING)}
+  RegisterBenchmarks;
+{$ifend}
+
   LowLevelRegistry[@@FillLongWord].Add(         @FillLongWord_Pas,      [isPascal]).Name := 'FillLongWord_Pas';
   LowLevelRegistry[@@FastTrunc].Add(            @FastTrunc_Pas,         [isPascal]).Name := 'FastTrunc_Pas';
   LowLevelRegistry[@@FastRound].Add(            @FastRound_Pas,         [isPascal]).Name := 'FastRound_Pas';
@@ -2330,7 +2457,7 @@ begin
 
 {$if (not defined(PUREPASCAL)) and (not defined(OMIT_SSE2))}
   // FillLongWord_ASM is faster than FillLongword_SSE2_Unrolled in most cases
-  LowLevelRegistry[@@FillLongWord].Add(         @FillLongWord_ASM,      [isSSE2]).Name := 'FillLongWord_ASM';
+  LowLevelRegistry[@@FillLongWord].Add(         @FillLongWord_ASM,      [isSSE2]).Name := 'FillLongWord_ASM_SSE2';
 
   LowLevelRegistry[@@FillLongWord].Add(         @FillLongword_SSE2_Unrolled, [isSSE2], BindingPriorityWorse).Name := 'FillLongword_SSE2_Unrolled';
 {$if defined(FPC) or (CompilerVersion >= 35.0)} // AVX supported from Delphi 11
