@@ -366,6 +366,9 @@ const
   SCRIPT_VISATTR_DIACRITIC          = $0020; // fDiacritic : 1
   SCRIPT_VISATTR_ZERO_WIDTH         = $0040; // fZeroWidth : 1
 
+  // SCRIPT_STATE
+  STATE_BIDILEVEL = $1F;//uBidiLevel mask
+
 type
   TScriptState = Word;
   PScriptState = ^TScriptState;
@@ -1863,7 +1866,8 @@ var
         Include(Flags, sgfWhitespace);
       if ((GlyphProps[k].sva and SCRIPT_VISATTR_ZERO_WIDTH) <> 0) then
         Include(Flags, sgfZeroWidth);
-
+      if isRtl then
+         Include(Flags, sgfRightOrg);
       OutGlyphs[OutGlyphCount].GlyphID := Glyphs[k];
       OutGlyphs[OutGlyphCount].Cluster := RunStart + ACharStart;
       OutGlyphs[OutGlyphCount].AdvanceX := Advances[k] * Scale;
@@ -1936,6 +1940,8 @@ begin
   State := 0;
   MaxItems := Max(16, ALength + 2);
   ItemCount := 0;
+  if ATextLayout.RightToLeft then
+     State := 1; // initial STATE_BIDILEVEL
   HasOpenType := Assigned(GScriptItemizeOpenType) and Assigned(GScriptShapeOpenType) and Assigned(GScriptPlaceOpenType);
 
   if (HasOpenType) then
@@ -1993,16 +1999,20 @@ begin
   AFontFace.BeginSession;
   NeedBreakpoints := not ATextLayout.SingleLine;
   try
+    Setlength(ARun.RunsDir, ItemCount);
+
     for ItemIdx := 0 to ItemCount - 1 do
     begin
       RunStart := Items[ItemIdx].iCharPos;
       RunLen := Items[ItemIdx + 1].iCharPos - RunStart;
+      ARun.RunsDir[ItemIdx].spanStart := OutClusterCount;
+      ARun.RunsDir[ItemIdx].spanLevel := Items[ItemIdx].a.s and STATE_BIDILEVEL;
       if (RunLen <= 0) then
         Continue;
 
       RunChars := PText + RunStart;
       ItemAnalysis := Items[ItemIdx].a;
-
+      ItemAnalysis.Flags :=  ItemAnalysis.Flags or SCRIPT_ANALYSIS_LOGICAL;
       if NeedBreakpoints then
       begin
         SetLength(LogAttr, RunLen);
@@ -2114,44 +2124,28 @@ begin
           CharProps[c] := SCRIPT_CHARPROP_CAN_GLYPH_ALONE;
       end;
 
-      IsRTL := ((ItemAnalysis.Flags and SCRIPT_ANALYSIS_RTL) <> 0);
+      IsRTL := ((ItemAnalysis.Flags and SCRIPT_ANALYSIS_RTL) <> 0); // used in EmitCluster
 
-      if (not IsRTL) then
+      c := 0;
+      while (c < RunLen) do
       begin
-        c := 0;
-        while (c < RunLen) do
-        begin
-          GlyphStart := LogClust[c];
-          cEnd := c + 1;
-          while (cEnd < RunLen) and (LogClust[cEnd] = GlyphStart) do
-            Inc(cEnd);
+        GlyphStart := LogClust[c];
+        cEnd := c + 1;
+        while (cEnd < RunLen) and (LogClust[cEnd] = GlyphStart) do
+          Inc(cEnd);
 
-          if (cEnd < RunLen) then
-            GlyphEnd := LogClust[cEnd]
-          else
-            GlyphEnd := GlyphCount;
+        if (cEnd < RunLen) then
+          GlyphEnd := LogClust[cEnd]
+        else
+          GlyphEnd := GlyphCount;
 
-          EmitCluster(c, cEnd, GlyphStart, GlyphEnd);
-          c := cEnd;
-        end;
-      end else
-      begin
-        // Defensive handling for RTL script items (visual glyph order runs right-to-left)
-        c := 0;
-        PrevGlyphEnd := GlyphCount;
-        while (c < RunLen) do
-        begin
-          GlyphStart := LogClust[c];
-          cEnd := c + 1;
-          while (cEnd < RunLen) and (LogClust[cEnd] = GlyphStart) do
-            Inc(cEnd);
-
-          GlyphEnd := PrevGlyphEnd;
-          EmitCluster(c, cEnd, GlyphStart, GlyphEnd);
-          PrevGlyphEnd := GlyphStart;
-          c := cEnd;
-        end;
+        EmitCluster(c, cEnd, GlyphStart, GlyphEnd);
+        c := cEnd;
       end;
+
+      with ARun.RunsDir[ItemIdx] do
+        spanLength := OutClusterCount - spanStart;
+
     end;
 
     // Legacy TrueType 'kern' table fallback when the font lacks an OpenType GPOS table
