@@ -332,7 +332,7 @@ var
 begin
   if (Weights and $00FFFFFF) = $00FFFFFF then
   begin
-    Background := Foreground;
+    Background := Foreground or $FF000000; // An opaque background stays opaque
     Exit;
   end;
 

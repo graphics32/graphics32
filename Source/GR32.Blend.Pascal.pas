@@ -580,7 +580,7 @@ end;
 // - The result is built in a register (no byte writes to Result).
 //
 // - Unlike BlendRegRGB_Pas, the alpha is defined (taken from B) and only a
-//   full weight in all three channels ($FFFFFF) returns F.
+//   full weight in all three channels ($FFFFFF) returns F (with alpha 255).
 //------------------------------------------------------------------------------
 function BlendRegRGB_Pas_Sanyin(F, B: TColor32; W: Cardinal): TColor32;
 var
@@ -596,7 +596,7 @@ begin
 
   if (W = $00FFFFFF) then
   begin
-    Result := F;
+    Result := F or $FF000000; // An opaque background stays opaque
     Exit;
   end;
 
@@ -676,7 +676,7 @@ begin
 
   if (W = $00FFFFFF) then
   begin
-    B := F;
+    B := F or $FF000000; // An opaque background stays opaque
     Exit;
   end;
 
@@ -782,7 +782,7 @@ begin
     Wx := PWord(W)^ or (Cardinal(PByteArray(W)[2]) shl 16);
 
     if (Wx = $00FFFFFF) then
-      Dst^ := Color
+      Dst^ := Color or $FF000000 // An opaque background stays opaque
     else
     if (Wx <> 0) then
     begin
@@ -823,7 +823,7 @@ begin
     Wx := PWord(W)^ or (Cardinal(PByteArray(W)[2]) shl 16);
 
     if (Wx = $00FFFFFF) then
-      Dst^ := Color
+      Dst^ := Color or $FF000000 // An opaque background stays opaque
     else
     if (Wx <> 0) then
     begin

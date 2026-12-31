@@ -1680,7 +1680,7 @@ end;
 //   Rx = Round((Fx * Wx + Bx * (255 - Wx)) / 255), x = r, g, b
 //   Ra = Ba
 //
-// - W = $FFFFFF returns F.
+// - W = $FFFFFF returns F with alpha 255, so an opaque background stays opaque.
 //
 // - Unlike BlendRegRGB_SSE2, uses the same channel order as the Pascal
 //   version, divides by 255 and does not change the alpha channel.
@@ -1695,6 +1695,7 @@ asm
         // EDX = B
         // ECX = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        EAX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, EAX
         MOVD      XMM1, EDX
         AND       ECX, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1719,7 +1720,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      EDX, XMM0
-        CMOVE     EDX, EAX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     EDX, EAX         // W = $FFFFFF: result = F with alpha 255
         MOV       EAX, EDX
 
 {$elseif defined(TARGET_X64)}
@@ -1727,6 +1728,7 @@ asm
         // EDX = B
         // R8D = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        ECX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, ECX
         MOVD      XMM1, EDX
         AND       R8D, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1751,7 +1753,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      R9D, XMM0
-        CMOVE     R9D, ECX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     R9D, ECX         // W = $FFFFFF: result = F with alpha 255
         MOV       EAX, R9D
 {$ifend}
 end;
@@ -1771,6 +1773,7 @@ asm
         // EDX = @B
         // ECX = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        EAX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, EAX
         MOVD      XMM1, [EDX]
         AND       ECX, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1795,7 +1798,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      ECX, XMM0
-        CMOVE     ECX, EAX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     ECX, EAX         // W = $FFFFFF: result = F with alpha 255
         MOV       [EDX], ECX
 
 {$elseif defined(TARGET_X64)}
@@ -1803,6 +1806,7 @@ asm
         // RDX = @B
         // R8D = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        ECX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, ECX
         MOVD      XMM1, [RDX]
         AND       R8D, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1827,7 +1831,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      R9D, XMM0
-        CMOVE     R9D, ECX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     R9D, ECX         // W = $FFFFFF: result = F with alpha 255
         MOV       [RDX], R9D
 {$ifend}
 end;
@@ -1847,6 +1851,7 @@ asm
         // EDX = B
         // ECX = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        EAX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, EAX
         MOVD      XMM1, EDX
         AND       ECX, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1870,7 +1875,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      EDX, XMM0
-        CMOVE     EDX, EAX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     EDX, EAX         // W = $FFFFFF: result = F with alpha 255
         MOV       EAX, EDX
 
 {$elseif defined(TARGET_X64)}
@@ -1878,6 +1883,7 @@ asm
         // EDX = B
         // R8D = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        ECX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, ECX
         MOVD      XMM1, EDX
         AND       R8D, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1901,7 +1907,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      R9D, XMM0
-        CMOVE     R9D, ECX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     R9D, ECX         // W = $FFFFFF: result = F with alpha 255
         MOV       EAX, R9D
 {$ifend}
 end;
@@ -1921,6 +1927,7 @@ asm
         // EDX = @B
         // ECX = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        EAX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, EAX
         MOVD      XMM1, [EDX]
         AND       ECX, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1944,7 +1951,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      ECX, XMM0
-        CMOVE     ECX, EAX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     ECX, EAX         // W = $FFFFFF: result = F with alpha 255
         MOV       [EDX], ECX
 
 {$elseif defined(TARGET_X64)}
@@ -1952,6 +1959,7 @@ asm
         // RDX = @B
         // R8D = W (byte 0 = R, byte 1 = G, byte 2 = B weight; byte 3 ignored)
 
+        OR        ECX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM0, ECX
         MOVD      XMM1, [RDX]
         AND       R8D, $00FFFFFF  // Ignore byte 3 (it belongs to the next pixel)
@@ -1975,7 +1983,7 @@ asm
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      R9D, XMM0
-        CMOVE     R9D, ECX         // W = $FFFFFF: result = F (including alpha)
+        CMOVE     R9D, ECX         // W = $FFFFFF: result = F with alpha 255
         MOV       [RDX], R9D
 {$ifend}
 end;
@@ -1989,7 +1997,7 @@ end;
 //   BlendRegRGB_SSE2_Sanyin. Weights holds 3 bytes (R, G, B) per pixel.
 //
 // - Uses PTEST for 4-pixel early exit (skipping blocks with all weights = 0 or
-//   filling blocks with all weights $FF with Color).
+//   filling blocks with all weights $FF with Color, alpha = 255).
 //
 // - Processes 4 pixels per iteration.
 //
@@ -2004,6 +2012,7 @@ asm
         TEST      R9D, R9D
         JLE       @Exit
 
+        OR        R8D, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM4, R8D
         PMOVZXBW  XMM4, XMM4
         PUNPCKLQDQ XMM4, XMM4                  // XMM4 <- F words, 2 pixels
@@ -2052,7 +2061,7 @@ asm
         PMULHUW   XMM2, DQWORD PTR [SSE_01010101_ALIGNED]
 
         PACKUSWB  XMM5, XMM2
-        // Fully covered pixels: Color (including alpha)
+        // Fully covered pixels: Color with alpha 255
         MOVDQA    XMM1, XMM5
         PXOR      XMM1, XMM6
         PAND      XMM1, XMM0
@@ -2106,6 +2115,7 @@ asm
         TEST      EBX, EBX
         JLE       @Done
 
+        OR        ECX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM4, ECX
         PMOVZXBW  XMM4, XMM4
         PUNPCKLQDQ XMM4, XMM4
@@ -2226,6 +2236,7 @@ asm
         JLE       @Exit
 
         PXOR      XMM7, XMM7                   // XMM7 <- 0
+        OR        R8D, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM4, R8D
         PUNPCKLBW XMM4, XMM7
         PUNPCKLQDQ XMM4, XMM4                  // XMM4 <- F words, 2 pixels
@@ -2290,7 +2301,7 @@ asm
         PMULHUW   XMM2, DQWORD PTR [SSE_01010101_ALIGNED]
 
         PACKUSWB  XMM5, XMM2
-        // Fully covered pixels: Color (including alpha)
+        // Fully covered pixels: Color with alpha 255
         MOVDQA    XMM1, XMM5
         PXOR      XMM1, XMM6
         PAND      XMM1, XMM0
@@ -2347,6 +2358,7 @@ asm
         JLE       @Done
 
         PXOR      XMM7, XMM7
+        OR        ECX, $FF000000  // Full weight: the result alpha is 255
         MOVD      XMM4, ECX
         PUNPCKLBW XMM4, XMM7
         PUNPCKLQDQ XMM4, XMM4
