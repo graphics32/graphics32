@@ -3495,17 +3495,20 @@ asm
 
         // Test if:
         // - Weight is 0 (i.e. clear RGB to zero)
-        // - Weight is 255 (i.e. no scale)
-        AND       ECX, $000000FF
+        // - Weight >= 255 (i.e. no scale)
+        TEST      ECX, ECX
         JZ        @Clear
-        TEST      ECX, $000000FF
-        JE        @Done
+        CMP       ECX, 255
+        JAE       @Done
 
         // Weight = Weight * $8081
         IMUL      ECX, ECX, $8081
         MOVD      XMM0, ECX
         // 1*Byte -> 4*DWord
         PSHUFD    XMM0, XMM0, 0                 // XMM0[0..3] <- XMM0[0][0]
+        // Preserve Alpha: set alpha lane weight to 255 * $8081 ($007F80FF)
+        MOV       ECX, 255 * $8081
+        PINSRD    XMM0, ECX, 3                  // XMM0[3] <- 255 * $8081
 
 @Loop:
         // Load dest
@@ -3559,17 +3562,20 @@ asm
 
         // Test if:
         // - Weight is 0 (i.e. clear RGB to zero)
-        // - Weight is 255 (i.e. no scale)
-        AND       R8D, $000000FF
+        // - Weight >= 255 (i.e. no scale)
+        TEST      R8D, R8D
         JZ        @Clear
-        TEST      R8D, $000000FF
-        JE        @Done
+        CMP       R8D, 255
+        JAE       @Done
 
         // Weight = Weight * $8081
         IMUL      R8D, R8D, $8081
         MOVD      XMM0, R8D                     // XMM0 <- Weight * $8081
         // 1*Byte -> 4*DWord
         PSHUFD    XMM0, XMM0, 0                 // XMM0[0..3] <- XMM0[0][0]
+        // Preserve Alpha: set alpha lane weight to 255 * $8081 ($007F80FF)
+        MOV       R8D, 255 * $8081
+        PINSRD    XMM0, R8D, 3                  // XMM0[3] <- 255 * $8081
 
 @Loop:
         // Load dest
