@@ -77,12 +77,22 @@ procedure MergeMemEx_Reference(Foreground: TColor32; var Background: TColor32; M
 procedure MergeLine_Reference(Source, Destination: PColor32; Count: Cardinal);
 procedure MergeLineEx_Reference(Source, Destination: PColor32; Count: Cardinal; Master: Cardinal);
 
+function ColorAdd_Reference(C1, C2: TColor32): TColor32;
+function ColorSub_Reference(C1, C2: TColor32): TColor32;
+function ColorMax_Reference(C1, C2: TColor32): TColor32;
+function ColorMin_Reference(C1, C2: TColor32): TColor32;
+function ColorDifference_Reference(C1, C2: TColor32): TColor32;
+function ColorExclusion_Reference(C1, C2: TColor32): TColor32;
+function ColorScreen_Reference(B, S: TColor32): TColor32;
 function ColorModulate_Reference(Color1, Color2: TColor32): TColor32;
 function LightenReg_Reference(Color: TColor32; Amount: Integer): TColor32;
 function ColorScale_Reference(Color: TColor32; W: Cardinal): TColor32;
 function ColorDiv_Reference(Color1, Color2: TColor32): TColor32;
 function ColorDodge_Reference(B, S: TColor32): TColor32;
 function ColorBurn_Reference(B, S: TColor32): TColor32;
+function BlendColorAdd_Reference(C1, C2: TColor32): TColor32;
+function BlendColorModulate_Reference(C1, C2: TColor32): TColor32;
+procedure ScaleMems_Reference(Dst: PColor32; Count: Integer; Weight: Cardinal);
 
 implementation
 
@@ -602,6 +612,145 @@ begin
   Background := MergeReg_Reference(TempColor.ARGB, Background);
 end;
 
+
+function ColorAdd_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := Min(Integer(C1e.A) + C2e.A, $FF);
+  Res.R := Min(Integer(C1e.R) + C2e.R, $FF);
+  Res.G := Min(Integer(C1e.G) + C2e.G, $FF);
+  Res.B := Min(Integer(C1e.B) + C2e.B, $FF);
+end;
+
+function ColorSub_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := Max(Integer(C1e.A) - C2e.A, 0);
+  Res.R := Max(Integer(C1e.R) - C2e.R, 0);
+  Res.G := Max(Integer(C1e.G) - C2e.G, 0);
+  Res.B := Max(Integer(C1e.B) - C2e.B, 0);
+end;
+
+function ColorMax_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := Max(C1e.A, C2e.A);
+  Res.R := Max(C1e.R, C2e.R);
+  Res.G := Max(C1e.G, C2e.G);
+  Res.B := Max(C1e.B, C2e.B);
+end;
+
+function ColorMin_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := Min(C1e.A, C2e.A);
+  Res.R := Min(C1e.R, C2e.R);
+  Res.G := Min(C1e.G, C2e.G);
+  Res.B := Min(C1e.B, C2e.B);
+end;
+
+function ColorDifference_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := Abs(Integer(C1e.A) - C2e.A);
+  Res.R := Abs(Integer(C1e.R) - C2e.R);
+  Res.G := Abs(Integer(C1e.G) - C2e.G);
+  Res.B := Abs(Integer(C1e.B) - C2e.B);
+end;
+
+function ColorExclusion_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := EnsureRange(Round(C1e.A + C2e.A - 2.0 * C1e.A * C2e.A * COne255th), 0, $FF);
+  Res.R := EnsureRange(Round(C1e.R + C2e.R - 2.0 * C1e.R * C2e.R * COne255th), 0, $FF);
+  Res.G := EnsureRange(Round(C1e.G + C2e.G - 2.0 * C1e.G * C2e.G * COne255th), 0, $FF);
+  Res.B := EnsureRange(Round(C1e.B + C2e.B - 2.0 * C1e.B * C2e.B * COne255th), 0, $FF);
+end;
+
+function ColorScreen_Reference(B, S: TColor32): TColor32;
+var
+  Be: TColor32Entry absolute B;
+  Se: TColor32Entry absolute S;
+  Res: TColor32Entry absolute Result;
+begin
+  Res.A := EnsureRange(Round(Be.A + Se.A - Be.A * Se.A * COne255th), 0, $FF);
+  Res.R := EnsureRange(Round(Be.R + Se.R - Be.R * Se.R * COne255th), 0, $FF);
+  Res.G := EnsureRange(Round(Be.G + Se.G - Be.G * Se.G * COne255th), 0, $FF);
+  Res.B := EnsureRange(Round(Be.B + Se.B - Be.B * Se.B * COne255th), 0, $FF);
+end;
+
+function BlendColorAdd_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+  Wa, InvWa: Integer;
+begin
+  Wa := C1e.A;
+  InvWa := 255 - Wa;
+  Res.A := EnsureRange(Round((Min(Integer(C1e.A) + C2e.A, $FF) * Wa + C2e.A * InvWa) * COne255th), 0, $FF);
+  Res.R := EnsureRange(Round((Min(Integer(C1e.R) + C2e.R, $FF) * Wa + C2e.R * InvWa) * COne255th), 0, $FF);
+  Res.G := EnsureRange(Round((Min(Integer(C1e.G) + C2e.G, $FF) * Wa + C2e.G * InvWa) * COne255th), 0, $FF);
+  Res.B := EnsureRange(Round((Min(Integer(C1e.B) + C2e.B, $FF) * Wa + C2e.B * InvWa) * COne255th), 0, $FF);
+end;
+
+function BlendColorModulate_Reference(C1, C2: TColor32): TColor32;
+var
+  C1e: TColor32Entry absolute C1;
+  C2e: TColor32Entry absolute C2;
+  Res: TColor32Entry absolute Result;
+  Wa, InvWa: Integer;
+  Ta, Tr, Tg, Tb: Integer;
+begin
+  Wa := C1e.A;
+  InvWa := 255 - Wa;
+  Ta := Round(C1e.A * C2e.A * COne255th);
+  Tr := Round(C1e.R * C2e.R * COne255th);
+  Tg := Round(C1e.G * C2e.G * COne255th);
+  Tb := Round(C1e.B * C2e.B * COne255th);
+  Res.A := EnsureRange(Round((Ta * Wa + C2e.A * InvWa) * COne255th), 0, $FF);
+  Res.R := EnsureRange(Round((Tr * Wa + C2e.R * InvWa) * COne255th), 0, $FF);
+  Res.G := EnsureRange(Round((Tg * Wa + C2e.G * InvWa) * COne255th), 0, $FF);
+  Res.B := EnsureRange(Round((Tb * Wa + C2e.B * InvWa) * COne255th), 0, $FF);
+end;
+
+// Scales RGB channels by Weight (0..255), leaving Alpha unchanged.
+procedure ScaleMems_Reference(Dst: PColor32; Count: Integer; Weight: Cardinal);
+var
+  C: TColor32Entry;
+begin
+  if (Count <= 0) or (Weight >= 255) then
+    Exit;
+
+  while Count > 0 do
+  begin
+    C.ARGB := Dst^;
+    C.R := Round(C.R * Weight * COne255th);
+    C.G := Round(C.G * Weight * COne255th);
+    C.B := Round(C.B * Weight * COne255th);
+    Dst^ := C.ARGB;
+    Inc(Dst);
+    Dec(Count);
+  end;
+end;
 
 function ColorModulate_Reference(Color1, Color2: TColor32): TColor32;
 var

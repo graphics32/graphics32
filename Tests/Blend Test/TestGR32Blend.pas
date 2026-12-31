@@ -52,7 +52,8 @@ uses
   GR32_Blend,
   GR32_Bindings,
 
-  GR32.DUnitx;
+  GR32.DUnitx,
+  GR32.Blend.FidelityReport;
 
 type
   TestcaseThresholdAttribute = class abstract(TCustomAttribute)
@@ -117,19 +118,32 @@ type
     FBackgroundPostguard: PColor32;
     FReference: PColor32Array;
   protected
+    FCurrentBindingName: string;
+    FCurrentImplName: string;
+    FCurrentInstructionSupport: TInstructionSupport;
+    FBound: Boolean;
+    FFidelityRecorded: Boolean;
+
     FMaxDifferenceLimit: Byte;
-    FTestCount: integer;
-    FErrorCount: integer;
-    FErrorCountLimit: integer;
-    FMaxAbsoluteDifference: integer;
-    FDifferenceCount: integer;
-    FDifferenceSum: integer;
+    FTestCount: Int64;
+    FErrorCount: Int64;
+    FExceedCount: Int64;
+    FErrorCountLimit: Int64;
+    FMaxAbsoluteDifference: Integer;
+    FDifferenceCount: Int64;
+    FAbsDifferenceSum: Int64;
+    FSignedDifferenceSum: Int64;
+    FContractViolations: Int64;
+    FWorstErrorDiff: Integer;
+    FWorstErrorMsg: string;
+    FFirstContractViolationMsg: string;
 
     procedure DoCheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const); overload;
     procedure CheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte = 1); overload;
     procedure CheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const); overload;
     procedure CheckBlendColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte = 1); overload;
     procedure CheckBlendColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const); overload;
+    procedure FinishFidelityCheck;
 
     function GetThreshold<T: TestcaseThresholdAttribute>(AMethod: TRttiMethod; const AFunctionInfo: IFunctionInfo; ADefault: integer): integer;
     function BindImplementation: boolean;
@@ -276,6 +290,56 @@ type
     [TestCaseSource('GR32_Blend', 'ColorBurn')]
     [MaxError([isPascal], 1)]
     procedure TestColorBurn(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorAdd')]
+    [MaxError(0)]
+    procedure TestColorAdd(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorSub')]
+    [MaxError(0)]
+    procedure TestColorSub(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorMax')]
+    [MaxError(0)]
+    procedure TestColorMax(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorMin')]
+    [MaxError(0)]
+    procedure TestColorMin(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorDifference')]
+    [MaxError(0)]
+    procedure TestColorDifference(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorExclusion')]
+    [MaxError(3)]
+    procedure TestColorExclusion(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ColorScreen')]
+    [MaxError(1)]
+    procedure TestColorScreen(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'BlendColorAdd')]
+    [MaxError(1)]
+    procedure TestBlendColorAdd(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'BlendColorModulate')]
+    [MaxError(2)]
+    procedure TestBlendColorModulate(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'ScaleMems')]
+    [MaxError(2)]
+    procedure TestScaleMems(const ImplName: string);
   end;
 
 implementation
@@ -368,6 +432,11 @@ begin
     // Apply binding
     Binding.BindVariable^ := Impl.Proc;
 
+    FCurrentBindingName := TestCaseSource.BindingName;
+    FCurrentImplName := ChildMethodName;
+    FCurrentInstructionSupport := Impl.InstructionSupport;
+    FBound := True;
+
     // Apply custom error tolerances
     FMaxDifferenceLimit := GetThreshold<MaxErrorAttribute>(RttiMethod, Impl, FMaxDifferenceLimit);
     FErrorCountLimit := GetThreshold<MaxErrorCountAttribute>(RttiMethod, Impl, FErrorCountLimit);
@@ -382,14 +451,26 @@ procedure TTestBlendModes.SetUp;
 begin
   BlendRegistry.RebindAll(nil, True);
 
+  FCurrentBindingName := '';
+  FCurrentImplName := '';
+  FCurrentInstructionSupport := [];
+  FBound := False;
+  FFidelityRecorded := False;
+
   FErrorCountLimit := -1;
   FMaxDifferenceLimit := 0;
 
   FTestCount := 0;
   FErrorCount := 0;
+  FExceedCount := 0;
   FMaxAbsoluteDifference := 0;
   FDifferenceCount := 0;
-  FDifferenceSum := 0;
+  FAbsDifferenceSum := 0;
+  FSignedDifferenceSum := 0;
+  FContractViolations := 0;
+  FWorstErrorDiff := 0;
+  FWorstErrorMsg := '';
+  FFirstContractViolationMsg := '';
 
   GetMem(FForegroundPreguard, (256 + 2) * SizeOf(TColor32));
   GetMem(FBackgroundPreguard, (256 + 2) * SizeOf(TColor32));
@@ -411,43 +492,108 @@ begin
   FBackgroundPostguard^ := $315191e1;
 end;
 
-procedure TTestBlendModes.TearDown;
+procedure TTestBlendModes.FinishFidelityCheck;
+var
+  Rec: TBlendFidelityRecord;
+  AvgAbs, MeanBias: Double;
 begin
-  Assert.AreEqual(Cardinal($315191e1), FForegroundPreguard^, 'Memory underrun in foreground bytes');
-  Assert.AreEqual(Cardinal($3456789a), FBackgroundPreguard^, 'Memory underrun in background bytes');
-  Assert.AreEqual(Cardinal($3456789a), FForegroundPostguard^, 'Memory overrun in foreground bytes');
-  Assert.AreEqual(Cardinal($315191e1), FBackgroundPostguard^, 'Memory overrun in background bytes');
+  if (not FBound) or FFidelityRecorded then
+    Exit;
+  FFidelityRecorded := True;
 
-  if (FDifferenceCount > 0) then
+  Rec.BindingName := FCurrentBindingName;
+  Rec.ImplName := FCurrentImplName;
+  Rec.InstructionSupport := FCurrentInstructionSupport;
+  Rec.TestCount := FTestCount;
+  Rec.ErrorPixelCount := FErrorCount;
+  Rec.DiffChannelCount := FDifferenceCount;
+  Rec.AbsDiffSum := FAbsDifferenceSum;
+  Rec.SignedDiffSum := FSignedDifferenceSum;
+  Rec.MaxError := FMaxAbsoluteDifference;
+  Rec.MaxErrorLimit := FMaxDifferenceLimit;
+  Rec.ContractViolations := FContractViolations;
+  Rec.Passed := (FContractViolations = 0) and
+                (FMaxAbsoluteDifference <= FMaxDifferenceLimit) and
+                ((FErrorCountLimit = -1) or (FErrorCount <= FErrorCountLimit));
+
+  if FContractViolations > 0 then
+    Rec.FailureSummary := Format('%d contract violation(s); first: %s', [FContractViolations, FFirstContractViolationMsg])
+  else if FMaxAbsoluteDifference > FMaxDifferenceLimit then
+    Rec.FailureSummary := Format('MaxErr %d > limit %d (%d pixels exceeded); worst: %s',
+      [FMaxAbsoluteDifference, FMaxDifferenceLimit, FExceedCount, FWorstErrorMsg])
+  else if (FErrorCountLimit <> -1) and (FErrorCount > FErrorCountLimit) then
+    Rec.FailureSummary := Format('Error count %d > limit %d', [FErrorCount, FErrorCountLimit])
+  else
+    Rec.FailureSummary := '';
+
+  TBlendFidelityCollector.RecordResult(Rec);
+
+  if (FDifferenceCount > 0) or (FContractViolations > 0) then
+  begin
+    AvgAbs := Rec.AvgAbsErr;
+    MeanBias := Rec.MeanBias;
     Status(Format('***'#13+
-      'Errors: %.0n = %.1n %% (Limit: %d)'#13+
+      'Errors: %.0n = %.2n %% (Limit: %d)'#13+
       'Differences: %.0n'#13+
-      'Average difference: %.2n'#13+
+      'AvgAbsErr: %.2n | MeanBias: %.4n'#13+
       'Max difference: %d (Limit: %d)',
-      [FErrorCount*1.0, FErrorCount/FTestCount*100, FErrorCountLimit, FDifferenceCount*1.0, FDifferenceSum/FDifferenceCount, FMaxAbsoluteDifference, FMaxDifferenceLimit]));
+      [FErrorCount * 1.0, Rec.ErrorPct, FErrorCountLimit,
+       FDifferenceCount * 1.0, AvgAbs, MeanBias,
+       FMaxAbsoluteDifference, FMaxDifferenceLimit]));
+  end;
 
-  // This is just for verification that we're testing against the strictest possible criteria
-  if (FMaxAbsoluteDifference < FMaxDifferenceLimit) then
-    Status(Format('***'#13+'Expected max difference: %d, Actual: %d', [FMaxDifferenceLimit, FMaxAbsoluteDifference]));
+  if not Rec.Passed then
+    Assert.Fail(Rec.FailureSummary)
+  else
+    Assert.AreEqual(0, 0);
+end;
 
-  if (FErrorCountLimit > 0) and (FErrorCount < FErrorCountLimit) then
-    Status(Format('***'#13+'Expected errors: %d, Actual: %d', [FErrorCountLimit, FErrorCount]));
+procedure TTestBlendModes.TearDown;
+var
+  Rec: TBlendFidelityRecord;
+begin
+  try
+    if FBound and (not FFidelityRecorded) then
+    begin
+      FFidelityRecorded := True;
+      Rec.BindingName := FCurrentBindingName;
+      Rec.ImplName := FCurrentImplName;
+      Rec.InstructionSupport := FCurrentInstructionSupport;
+      Rec.TestCount := FTestCount;
+      Rec.ErrorPixelCount := FErrorCount;
+      Rec.DiffChannelCount := FDifferenceCount;
+      Rec.AbsDiffSum := FAbsDifferenceSum;
+      Rec.SignedDiffSum := FSignedDifferenceSum;
+      Rec.MaxError := FMaxAbsoluteDifference;
+      Rec.MaxErrorLimit := FMaxDifferenceLimit;
+      Rec.ContractViolations := FContractViolations;
+      Rec.Passed := False;
+      Rec.FailureSummary := 'Aborted by assertion failure during test';
+      TBlendFidelityCollector.RecordResult(Rec);
+    end;
 
-  Dispose(FForegroundPreguard);
-  Dispose(FBackgroundPreguard);
-  Dispose(FReference);
+    Assert.AreEqual(Cardinal($315191e1), FForegroundPreguard^, 'Memory underrun in foreground bytes');
+    Assert.AreEqual(Cardinal($3456789a), FBackgroundPreguard^, 'Memory underrun in background bytes');
+    Assert.AreEqual(Cardinal($3456789a), FForegroundPostguard^, 'Memory overrun in foreground bytes');
+    Assert.AreEqual(Cardinal($315191e1), FBackgroundPostguard^, 'Memory overrun in background bytes');
+  finally
+    Dispose(FForegroundPreguard);
+    Dispose(FBackgroundPreguard);
+    Dispose(FReference);
 
-  // Clean up so that we leave the bindings in an usable state for other unit tests
-  BlendRegistry.RebindAll(nil, True);
+    // Clean up so that we leave the bindings in an usable state for other unit tests
+    BlendRegistry.RebindAll(nil, True);
+  end;
 end;
 
 procedure TTestBlendModes.DoCheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const);
 var
-  Msg, MsgExtra: string;
+  MsgExtra: string;
   DifferenceA: integer;
   DifferenceR: integer;
   DifferenceG: integer;
   DifferenceB: integer;
+  AbsA, AbsR, AbsG, AbsB: integer;
   MaxAbsoluteDifference: integer;
 begin
   Inc(FTestCount);
@@ -457,47 +603,49 @@ begin
   DifferenceG := ActualColor32.G - ExpectedColor32.G;
   DifferenceB := ActualColor32.B - ExpectedColor32.B;
 
-  MaxAbsoluteDifference := Max(Abs(DifferenceA), Abs(DifferenceR));
-  MaxAbsoluteDifference := Max(MaxAbsoluteDifference, Abs(DifferenceG));
-  MaxAbsoluteDifference := Max(MaxAbsoluteDifference, Abs(DifferenceB));
+  AbsA := Abs(DifferenceA);
+  AbsR := Abs(DifferenceR);
+  AbsG := Abs(DifferenceG);
+  AbsB := Abs(DifferenceB);
 
-  FDifferenceSum := FDifferenceSum + DifferenceA + DifferenceR + DifferenceG + DifferenceB;
+  MaxAbsoluteDifference := Max(AbsA, AbsR);
+  MaxAbsoluteDifference := Max(MaxAbsoluteDifference, AbsG);
+  MaxAbsoluteDifference := Max(MaxAbsoluteDifference, AbsB);
 
   if (MaxAbsoluteDifference > 0) then
   begin
     Inc(FErrorCount);
 
-    FMaxAbsoluteDifference := Max(FMaxAbsoluteDifference, MaxAbsoluteDifference);
+    FAbsDifferenceSum := FAbsDifferenceSum + AbsA + AbsR + AbsG + AbsB;
+    FSignedDifferenceSum := FSignedDifferenceSum + DifferenceA + DifferenceR + DifferenceG + DifferenceB;
 
-    if (DifferenceA <> 0) then
+    if (MaxAbsoluteDifference > FMaxAbsoluteDifference) then
+      FMaxAbsoluteDifference := MaxAbsoluteDifference;
+
+    if (AbsA <> 0) then
       Inc(FDifferenceCount);
-    if (DifferenceR <> 0) then
+    if (AbsR <> 0) then
       Inc(FDifferenceCount);
-    if (DifferenceG <> 0) then
+    if (AbsG <> 0) then
       Inc(FDifferenceCount);
-    if (DifferenceB <> 0) then
+    if (AbsB <> 0) then
       Inc(FDifferenceCount);
 
-    if (MaxAbsoluteDifference > MaxDifferenceLimit) or ((FErrorCountLimit <> -1) and (FErrorCount > FErrorCountLimit)) then
+    if (MaxAbsoluteDifference > MaxDifferenceLimit) then
     begin
-      if (FErrorCountLimit <> -1) and (FErrorCount > FErrorCountLimit) then
-        Status(Format('Error limit exceeded: %d', [FErrorCount]));
-
-      if (MaxAbsoluteDifference > MaxDifferenceLimit) then
-        Status(Format('Difference threshold exceeded: %d (max allowed: %d)', [MaxAbsoluteDifference, MaxDifferenceLimit]));
-
-      if (AExtra <> '') then
-        MsgExtra := Format(AExtra, AExtraParams)
-      else
-        MsgExtra := '';
-
-      Msg := Format('Expected:%.8X, Actual:%.8X, Dif:%.2X%.2X%.2X%.2X %s',
-        [ExpectedColor32.ARGB, ActualColor32.ARGB, Abs(DifferenceA), Abs(DifferenceR), Abs(DifferenceG), Abs(DifferenceB), MsgExtra]);
-      Assert.Fail(Msg);
-    end else
-      Assert.AreEqual(0, 0);
-  end else
-    Assert.AreEqual(0, 0);
+      Inc(FExceedCount);
+      if (MaxAbsoluteDifference > FWorstErrorDiff) then
+      begin
+        FWorstErrorDiff := MaxAbsoluteDifference;
+        if (AExtra <> '') then
+          MsgExtra := Format(AExtra, AExtraParams)
+        else
+          MsgExtra := '';
+        FWorstErrorMsg := Format('Expected:%.8X, Actual:%.8X, Dif:%.2X%.2X%.2X%.2X %s',
+          [ExpectedColor32.ARGB, ActualColor32.ARGB, AbsA, AbsR, AbsG, AbsB, MsgExtra]);
+      end;
+    end;
+  end;
 end;
 
 procedure TTestBlendModes.CheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte);
@@ -522,12 +670,16 @@ begin
   // Blend contract: when background alpha is $FF, result alpha must be exact $FF.
   if (ActualColor32.A <> $FF) then
   begin
-    if (AExtra <> '') then
-      MsgExtra := ' ' + Format(AExtra, AExtraParams)
-    else
-      MsgExtra := '';
-    Assert.Fail(Format('Expected alpha:$FF, Actual alpha:%.2X (Expected:%.8X, Actual:%.8X)%s',
-      [ActualColor32.A, ExpectedColor32.ARGB, ActualColor32.ARGB, MsgExtra]));
+    Inc(FContractViolations);
+    if FFirstContractViolationMsg = '' then
+    begin
+      if (AExtra <> '') then
+        MsgExtra := ' ' + Format(AExtra, AExtraParams)
+      else
+        MsgExtra := '';
+      FFirstContractViolationMsg := Format('Expected alpha:$FF, Actual alpha:%.2X (Expected:%.8X, Actual:%.8X)%s',
+        [ActualColor32.A, ExpectedColor32.ARGB, ActualColor32.ARGB, MsgExtra]);
+    end;
   end;
 
   DoCheckColor(ExpectedColor32, ActualColor32, MaxDifferenceLimit, AExtra, AExtraParams);
@@ -535,10 +687,11 @@ end;
 
 procedure TTestBlendModes.TestBlendReg(const ImplName: string);
 var
-  BlendColor32    : TColor32Entry;
-  CombinedColor32 : TColor32Entry;
-  ExpectedColor32 : TColor32Entry;
-  RefIndex, Index : Integer;
+  BlendColor32      : TColor32Entry;
+  BackgroundColor32 : TColor32Entry;
+  CombinedColor32   : TColor32Entry;
+  ExpectedColor32   : TColor32Entry;
+  RefIndex, Index   : Integer;
 begin
   if not BindImplementation then
     Exit;
@@ -564,23 +717,31 @@ begin
     for Index := 0 to High(Byte) do
     begin
       BlendColor32.A := Index;
-      ExpectedColor32.ARGB := BlendReg_Reference(BlendColor32.ARGB, clBlack32);
-      CombinedColor32.ARGB := BlendReg(BlendColor32.ARGB, clBlack32);
+      BackgroundColor32.A := $FF;
+      BackgroundColor32.R := not Byte(RefIndex);
+      BackgroundColor32.G := Byte(Index);
+      BackgroundColor32.B := Byte((RefIndex * 7) xor Index);
+
+      ExpectedColor32.ARGB := BlendReg_Reference(BlendColor32.ARGB, BackgroundColor32.ARGB);
+      CombinedColor32.ARGB := BlendReg(BlendColor32.ARGB, BackgroundColor32.ARGB);
 
       CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
         '(RefIndex: %d, Index: %d, BlendReg(FG:%.8X, BG:%.8X))',
-        [RefIndex, Index, BlendColor32.ARGB, clBlack32]);
+        [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendRegEx(const ImplName: string);
 var
-  BlendColor32    : TColor32Entry;
-  CombinedColor32 : TColor32Entry;
-  ExpectedColor32 : TColor32Entry;
-  RefIndex, Index : Integer;
-  MasterIndex     : Integer;
+  BlendColor32      : TColor32Entry;
+  BackgroundColor32 : TColor32Entry;
+  CombinedColor32   : TColor32Entry;
+  ExpectedColor32   : TColor32Entry;
+  RefIndex, Index   : Integer;
+  MasterIndex       : Integer;
 begin
   if not BindImplementation then
     Exit;
@@ -605,26 +766,33 @@ begin
     BlendColor32.R := RefIndex shr 2;
     for Index := 0 to High(Byte) do
     begin
+      BackgroundColor32.A := $FF;
+      BackgroundColor32.R := not Byte(RefIndex);
+      BackgroundColor32.G := Byte(Index);
+      BackgroundColor32.B := Byte((RefIndex * 7) xor Index);
       for MasterIndex := 0 to 7 do
       begin
         BlendColor32.A := Index;
-        ExpectedColor32.ARGB := BlendRegEx_Reference(BlendColor32.ARGB, clBlack32, TColor32(MasterIndex shl 5));
-        CombinedColor32.ARGB := BlendRegEx(BlendColor32.ARGB, clBlack32, TColor32(MasterIndex shl 5));
+        ExpectedColor32.ARGB := BlendRegEx_Reference(BlendColor32.ARGB, BackgroundColor32.ARGB, TColor32(MasterIndex shl 5));
+        CombinedColor32.ARGB := BlendRegEx(BlendColor32.ARGB, BackgroundColor32.ARGB, TColor32(MasterIndex shl 5));
 
         CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
           '(RefIndex: %d, Index: %d, Master: %d, BlendRegEx(FG:%.8X, BG:%.8X, Master:%d))',
-          [RefIndex, Index, MasterIndex shl 5, BlendColor32.ARGB, clBlack32, MasterIndex shl 5]);
+          [RefIndex, Index, MasterIndex shl 5, BlendColor32.ARGB, BackgroundColor32.ARGB, MasterIndex shl 5]);
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendMem(const ImplName: string);
 var
-  BlendColor32    : TColor32Entry;
-  CombinedColor32 : TColor32Entry;
-  ExpectedColor32 : TColor32Entry;
-  RefIndex, Index : Integer;
+  BlendColor32      : TColor32Entry;
+  BackgroundColor32 : TColor32Entry;
+  CombinedColor32   : TColor32Entry;
+  ExpectedColor32   : TColor32Entry;
+  RefIndex, Index   : Integer;
 begin
   if not BindImplementation then
     Exit;
@@ -638,27 +806,34 @@ begin
     for Index := 0 to High(Byte) do
     begin
       BlendColor32.A := Index;
+      BackgroundColor32.A := $FF;
+      BackgroundColor32.R := not Byte(RefIndex);
+      BackgroundColor32.G := Byte(Index);
+      BackgroundColor32.B := Byte((RefIndex * 7) xor Index);
 
-      ExpectedColor32.ARGB := clBlack32;
+      ExpectedColor32.ARGB := BackgroundColor32.ARGB;
       BlendMem_Reference(BlendColor32.ARGB, ExpectedColor32.ARGB);
 
-      CombinedColor32.ARGB := clBlack32;
+      CombinedColor32.ARGB := BackgroundColor32.ARGB;
       BlendMem(BlendColor32.ARGB, CombinedColor32.ARGB);
 
       CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
         '(RefIndex: %d, Index: %d, BlendMem(FG:%.8X, BG:%.8X))',
-        [RefIndex, Index, BlendColor32.ARGB, clBlack32]);
+        [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendMemEx(const ImplName: string);
 var
-  BlendColor32    : TColor32Entry;
-  CombinedColor32 : TColor32Entry;
-  ExpectedColor32 : TColor32Entry;
-  RefIndex, Index : Integer;
-  MasterIndex     : Integer;
+  BlendColor32      : TColor32Entry;
+  BackgroundColor32 : TColor32Entry;
+  CombinedColor32   : TColor32Entry;
+  ExpectedColor32   : TColor32Entry;
+  RefIndex, Index   : Integer;
+  MasterIndex       : Integer;
 begin
   if not BindImplementation then
     Exit;
@@ -670,22 +845,28 @@ begin
     BlendColor32.R := RefIndex shr 2;
     for Index := 0 to High(Byte) do
     begin
+      BackgroundColor32.A := $FF;
+      BackgroundColor32.R := not Byte(RefIndex);
+      BackgroundColor32.G := Byte(Index);
+      BackgroundColor32.B := Byte((RefIndex * 7) xor Index);
       for MasterIndex := 0 to 7 do
       begin
         BlendColor32.A := Index;
 
-        ExpectedColor32.ARGB := clBlack32;
+        ExpectedColor32.ARGB := BackgroundColor32.ARGB;
         BlendMemEx_Reference(BlendColor32.ARGB, ExpectedColor32.ARGB, TColor32(MasterIndex shl 5));
 
-        CombinedColor32.ARGB := clBlack32;
+        CombinedColor32.ARGB := BackgroundColor32.ARGB;
         BlendMemEx(BlendColor32.ARGB, CombinedColor32.ARGB, TColor32(MasterIndex shl 5));
 
         CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
           '(RefIndex: %d, Index: %d, Master: %d, BlendMemEx(FG:%.8X, BG:%.8X, Master:%d))',
-          [RefIndex, Index, MasterIndex shl 5, BlendColor32.ARGB, clBlack32, MasterIndex shl 5]);
+          [RefIndex, Index, MasterIndex shl 5, BlendColor32.ARGB, BackgroundColor32.ARGB, MasterIndex shl 5]);
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendMems(const ImplName: string);
@@ -744,6 +925,8 @@ begin
   DoTestColor($00FF7F00);
   DoTestColor($80FF7F00);
   DoTestColor($FFFF7F00);
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendLine(const ImplName: string);
@@ -756,23 +939,28 @@ procedure TTestBlendModes.TestBlendLine(const ImplName: string);
   begin
     for Index := 0 to Count-1 do
     begin
-      FBackground^[Index] := clBlack32;
-      FForeground^[Index] := clWhite32;
+      TColor32Entry(FBackground^[Index]).A := $FF;
+      TColor32Entry(FBackground^[Index]).R := not Byte(Index);
+      TColor32Entry(FBackground^[Index]).G := Byte(Index * 3);
+      TColor32Entry(FBackground^[Index]).B := Byte(Index * 7);
+      FReference^[Index] := FBackground^[Index];
+
       TColor32Entry(FForeground^[Index]).A := Index;
+      TColor32Entry(FForeground^[Index]).R := Byte(Index);
+      TColor32Entry(FForeground^[Index]).G := Byte(Index shr 1);
+      TColor32Entry(FForeground^[Index]).B := not Byte(Index);
     end;
 
+    BlendLine_Reference(PColor32(FForeground), PColor32(FReference), Count);
     BlendLine(PColor32(FForeground), PColor32(FBackground), Count);
 
     for Index := 0 to Count-1 do
     begin
-      ExpectedColor32.ARGB := clBlack32;
-
-      BlendMem_Reference(FForeground^[Index], ExpectedColor32.ARGB);
-
+      ExpectedColor32.ARGB := FReference^[Index];
       CombinedColor32.ARGB := FBackground^[Index];
 
       CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
-        '(Index: %d, Count: %d, BlendLine(FG:%.8X, BG:%.8X))', [Index, Count, FForeground^[Index], clBlack32]);
+        '(Index: %d, Count: %d, BlendLine(FG:%.8X))', [Index, Count, FForeground^[Index]]);
     end;
   end;
 
@@ -792,6 +980,8 @@ begin
   DoTest(255);
   // Even count
   DoTest(256);
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendLineEx(const ImplName: string);
@@ -804,16 +994,21 @@ procedure TTestBlendModes.TestBlendLineEx(const ImplName: string);
   begin
     for Index := 0 to High(Byte) do
     begin
-      FForeground^[Index] := clWhite32;
       TColor32Entry(FForeground^[Index]).A := Index;
+      TColor32Entry(FForeground^[Index]).R := Byte(Index);
+      TColor32Entry(FForeground^[Index]).G := Byte(Index shr 1);
+      TColor32Entry(FForeground^[Index]).B := not Byte(Index);
     end;
 
     for MasterIndex := 0 to 7 do
     begin
       for Index := 0 to High(Byte) do
       begin
-        FBackground^[Index] := clBlack32;
-        FReference^[Index] := clBlack32;
+        TColor32Entry(FBackground^[Index]).A := $FF;
+        TColor32Entry(FBackground^[Index]).R := not Byte(Index);
+        TColor32Entry(FBackground^[Index]).G := Byte(Index * 3);
+        TColor32Entry(FBackground^[Index]).B := Byte(Index * 7);
+        FReference^[Index] := FBackground^[Index];
       end;
 
       BlendLineEx_Reference(PColor32(FForeground), PColor32(FReference), Count, TColor32(MasterIndex shl 5));
@@ -825,8 +1020,8 @@ procedure TTestBlendModes.TestBlendLineEx(const ImplName: string);
         ActualColor32.ARGB := FBackground^[Index];
 
         CheckBlendColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit,
-          'Index: %d, Count: %d, BlendLineEx(FG:%.8X, BG:%.8X, Master:%d)',
-          [Index, Count, FForeground^[Index], clBlack32, MasterIndex shl 5]);
+          'Index: %d, Count: %d, BlendLineEx(FG:%.8X, Master:%d)',
+          [Index, Count, FForeground^[Index], MasterIndex shl 5]);
       end;
     end;
   end;
@@ -849,6 +1044,8 @@ begin
   DoTest(255);
   // Even count
   DoTest(256);
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendRegRGB(const ImplName: string);
@@ -895,6 +1092,8 @@ begin
         [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendMemRGB(const ImplName: string);
@@ -940,6 +1139,8 @@ begin
         [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestBlendLineRGB(const ImplName: string);
@@ -1018,6 +1219,8 @@ begin
   DoTestColor($00FF7F00);
   DoTestColor($80FF7F00);
   DoTestColor($FF204080);
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.DoCheckCombine(CheckCombineProc: TCheckCombine);
@@ -1095,6 +1298,8 @@ begin
       CheckColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit, 'CombineReg(FG:%.8X, BG:%.8X, Weight:%d)', [ForeGround, Background, Weight]);
     end
   );
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestCombineMem(const ImplName: string);
@@ -1119,31 +1324,50 @@ begin
       CheckColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit, 'Combinemem(FG:%.8X, BG:%.8X, Weight:%d)', [ForeGround, Background, Weight]);
     end
   );
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestCombineLine(const ImplName: string);
+const
+  CWeights: array [0..7] of Cardinal = (0, 1, 64, 127, 128, 192, 254, 255);
 var
   ExpectedColor32 : TColor32Entry;
-  Index           : Integer;
+  Index, WIdx     : Integer;
+  Weight          : Cardinal;
 begin
   if not BindImplementation then
     Exit;
 
-  for Index := 0 to High(Byte) do
+  for WIdx := 0 to High(CWeights) do
   begin
-    FBackground^[Index] := clBlack32;
-    FForeground^[Index] := clWhite32;
-    TColor32Entry(FForeground^[Index]).A := Index;
+    Weight := CWeights[WIdx];
+    for Index := 0 to High(Byte) do
+    begin
+      TColor32Entry(FBackground^[Index]).A := Byte(Index * 5);
+      TColor32Entry(FBackground^[Index]).R := not Byte(Index);
+      TColor32Entry(FBackground^[Index]).G := Byte(Index * 3);
+      TColor32Entry(FBackground^[Index]).B := Byte(Index * 7);
+      FReference^[Index] := FBackground^[Index];
+
+      TColor32Entry(FForeground^[Index]).A := Index;
+      TColor32Entry(FForeground^[Index]).R := Byte(Index);
+      TColor32Entry(FForeground^[Index]).G := not Byte(Index);
+      TColor32Entry(FForeground^[Index]).B := Byte(Index shr 1);
+    end;
+
+    CombineLine_Reference(PColor32(FForeground), PColor32(FReference), 256, Weight);
+    CombineLine(PColor32(FForeground), PColor32(FBackground), 256, Weight);
+
+    for Index := 0 to High(Byte) do
+    begin
+      ExpectedColor32.ARGB := FReference^[Index];
+      CheckColor(ExpectedColor32, TColor32Entry(FBackground^[Index]), FMaxDifferenceLimit,
+        'CombineLine(FG:%.8X, BG:%.8X, Weight:%d)', [FForeground^[Index], FBackground^[Index], Weight]);
+    end;
   end;
 
-  CombineLine(PColor32(FForeground), PColor32(FBackground), 256, $FF);
-
-  for Index := 0 to High(Byte) do
-  begin
-    ExpectedColor32.ARGB := (Index shl 24) or $FFFFFF;
-
-    CheckColor(ExpectedColor32, TColor32Entry(FBackground^[Index]), FMaxDifferenceLimit, 'CombineLine(FG:%.8X, BG:%.8X, Weight:%d)', [FForeground^[Index], FBackground^[Index], 255]);
-  end;
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeReg(const ImplName: string);
@@ -1181,7 +1405,6 @@ begin
   Assert.AreEqual(0, Cardinal(CombinedColor32.R));
   CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
 
-  MergeColor32.ARGB := clBlack32;
   for RefIndex := 0 to High(Byte) do
   begin
     BlendColor32.B := RefIndex;
@@ -1189,10 +1412,13 @@ begin
     BlendColor32.R := RefIndex shr 2;
     for AlphaIndex := 0 to Length(CAlphaValues) - 1 do
     begin
-      BlendColor32.A := AlphaIndex shl 4;
+      BlendColor32.A := CAlphaValues[AlphaIndex];
       for Index := 0 to High(Byte) do
       begin
         MergeColor32.A := Index;
+        MergeColor32.R := not Byte(RefIndex);
+        MergeColor32.G := Byte(RefIndex xor Index);
+        MergeColor32.B := Byte(Index);
 
         ExpectedColor32.ARGB := MergeReg_Reference(BlendColor32.ARGB, MergeColor32.ARGB);
         CombinedColor32.ARGB := MergeReg(BlendColor32.ARGB, MergeColor32.ARGB);
@@ -1202,6 +1428,8 @@ begin
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeRegEx(const ImplName: string);
@@ -1235,7 +1463,6 @@ begin
   Assert.AreEqual(0, Cardinal(CombinedColor32.R));
   CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
 
-  MergeColor32.ARGB := clBlack32;
   for RefIndex := 0 to High(Byte) do
   begin
     BlendColor32.B := RefIndex;
@@ -1243,12 +1470,15 @@ begin
     BlendColor32.R := RefIndex shr 2;
     for AlphaIndex := 0 to Length(CAlphaValues) - 1 do
     begin
-      BlendColor32.A := AlphaIndex shl 4;
+      BlendColor32.A := CAlphaValues[AlphaIndex];
       for Index := 0 to High(Byte) do
       begin
+        MergeColor32.A := Index;
+        MergeColor32.R := not Byte(RefIndex);
+        MergeColor32.G := Byte(RefIndex xor Index);
+        MergeColor32.B := Byte(Index);
         for MasterIndex := 0 to 7 do
         begin
-          MergeColor32.A := Index;
           ExpectedColor32.ARGB := MergeRegEx_Reference(BlendColor32.ARGB, MergeColor32.ARGB, TColor32(MasterIndex shl 5));
           CombinedColor32.ARGB := MergeRegEx(BlendColor32.ARGB, MergeColor32.ARGB, TColor32(MasterIndex shl 5));
 
@@ -1259,6 +1489,8 @@ begin
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeMem(const ImplName: string);
@@ -1293,11 +1525,13 @@ begin
     BlendColor32.R := RefIndex shr 2;
     for AlphaIndex := 0 to Length(CAlphaValues) - 1 do
     begin
-      BlendColor32.A := AlphaIndex shl 4;
+      BlendColor32.A := CAlphaValues[AlphaIndex];
       for Index := 0 to High(Byte) do
       begin
-        MergeColor32.ARGB := clBlack32;
         MergeColor32.A := Index;
+        MergeColor32.R := not Byte(RefIndex);
+        MergeColor32.G := Byte(RefIndex xor Index);
+        MergeColor32.B := Byte(Index);
         ExpectedColor32 := MergeColor32;
         CombinedColor32 := MergeColor32;
         MergeMem_Reference(BlendColor32.ARGB, ExpectedColor32.ARGB);
@@ -1309,6 +1543,8 @@ begin
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeMemEx(const ImplName: string);
@@ -1337,7 +1573,6 @@ begin
   Assert.AreEqual(0, Cardinal(CombinedColor32.R));
   CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
 
-  MergeColor32.ARGB := clBlack32;
   for RefIndex := 0 to High(Byte) do
   begin
     BlendColor32.B := RefIndex;
@@ -1345,13 +1580,15 @@ begin
     BlendColor32.R := RefIndex shr 2;
     for AlphaIndex := 0 to Length(CAlphaValues) - 1 do
     begin
-      BlendColor32.A := AlphaIndex shl 4;
+      BlendColor32.A := CAlphaValues[AlphaIndex];
       for Index := 0 to High(Byte) do
       begin
+        MergeColor32.A := Index;
+        MergeColor32.R := not Byte(RefIndex);
+        MergeColor32.G := Byte(RefIndex xor Index);
+        MergeColor32.B := Byte(Index);
         for MasterIndex := 0 to 7 do
         begin
-          MergeColor32.ARGB := clBlack32;
-          MergeColor32.A := Index;
           ExpectedColor32 := MergeColor32;
           CombinedColor32 := MergeColor32;
           MergeMemEx_Reference(BlendColor32.ARGB, ExpectedColor32.ARGB, TColor32(MasterIndex shl 5));
@@ -1364,6 +1601,8 @@ begin
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeLine(const ImplName: string);
@@ -1414,8 +1653,12 @@ begin
     begin
       for Index := 0 to High(Byte) do
       begin
-        FBackground^[Index] := clBlack32;
         TColor32Entry(FBackground^[Index]).A := CAlphaValues[AlphaIndex];
+        TColor32Entry(FBackground^[Index]).R := not Byte(RefIndex);
+        TColor32Entry(FBackground^[Index]).G := Byte(RefIndex xor Index);
+        TColor32Entry(FBackground^[Index]).B := Byte(Index);
+        FReference^[Index] := FBackground^[Index];
+
         BlendColor32.B := RefIndex;
         BlendColor32.G := RefIndex shr 1;
         BlendColor32.R := RefIndex shr 2;
@@ -1423,19 +1666,20 @@ begin
         FForeground^[Index] := BlendColor32.ARGB;
       end;
 
+      MergeLine_Reference(PColor32(FForeground), PColor32(FReference), 256);
       MergeLine(PColor32(FForeground), PColor32(FBackground), 256);
 
       for Index := 0 to High(Byte) do
       begin
-        BlendColor32.ARGB := clBlack32;
-        BlendColor32.A := CAlphaValues[AlphaIndex];
-        ExpectedColor32.ARGB := MergeReg_Reference(FForeground^[Index], BlendColor32.ARGB);
+        ExpectedColor32.ARGB := FReference^[Index];
         MergedColor32.ARGB := FBackground^[Index];
 
-        CheckColor(ExpectedColor32, MergedColor32, FMaxDifferenceLimit, 'Incorrect result (Index: %d, Merge(FG: %.8X, BG: %.8X) -> %.8X)', [Index, FForeground^[Index], BlendColor32.ARGB, MergedColor32.ARGB]);
+        CheckColor(ExpectedColor32, MergedColor32, FMaxDifferenceLimit, 'Incorrect result (Index: %d, Merge(FG: %.8X) -> %.8X)', [Index, FForeground^[Index], MergedColor32.ARGB]);
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeMems(const ImplName: string);
@@ -1496,6 +1740,8 @@ begin
   DoTestColor($00FF7F00);
   DoTestColor($80FF7F00);
   DoTestColor($FFFF7F00);
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestMergeLineEx(const ImplName: string);
@@ -1525,8 +1771,12 @@ begin
       begin
         for Index := 0 to High(Byte) do
         begin
-          FBackground^[Index] := clBlack32;
           TColor32Entry(FBackground^[Index]).A := CAlphaValues[AlphaIndex];
+          TColor32Entry(FBackground^[Index]).R := not Byte(RefIndex);
+          TColor32Entry(FBackground^[Index]).G := Byte(RefIndex xor Index);
+          TColor32Entry(FBackground^[Index]).B := Byte(Index);
+          FReference^[Index] := FBackground^[Index];
+
           BlendColor32.B := RefIndex;
           BlendColor32.G := RefIndex shr 1;
           BlendColor32.R := RefIndex shr 2;
@@ -1534,22 +1784,23 @@ begin
           FForeground^[Index] := BlendColor32.ARGB;
         end;
 
+        MergeLineEx_Reference(PColor32(FForeground), PColor32(FReference), 256, TColor32(MasterIndex shl 5));
         MergeLineEx(PColor32(FForeground), PColor32(FBackground), 256, TColor32(MasterIndex shl 5));
 
         for Index := 0 to High(Byte) do
         begin
-          BlendColor32.ARGB := clBlack32;
-          BlendColor32.A := CAlphaValues[AlphaIndex];
           MergedColor32.ARGB := FBackground^[Index];
-          ExpectedColor32.ARGB := MergeRegEx_Reference(FForeground^[Index], BlendColor32.ARGB, TColor32(MasterIndex shl 5));
+          ExpectedColor32.ARGB := FReference^[Index];
 
           CheckColor(ExpectedColor32, MergedColor32, FMaxDifferenceLimit,
-            '(Index: %d, RefIndex: %d, Alpha Index: %d, MergeRegEx(FG: %.8X, BG: %.8X, Master: %d))',
-            [Index, RefIndex, AlphaIndex, FForeground^[Index], BlendColor32.ARGB, MasterIndex shl 5]);
+            '(Index: %d, RefIndex: %d, Alpha Index: %d, MergeLineEx(FG: %.8X, Master: %d))',
+            [Index, RefIndex, AlphaIndex, FForeground^[Index], MasterIndex shl 5]);
         end;
       end;
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestColorModulate(const ImplName: string);
@@ -1585,6 +1836,8 @@ begin
         [RefIndex, Index, Color1.ARGB, Color2.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestLightenReg(const ImplName: string);
@@ -1618,6 +1871,8 @@ begin
     for Index := -High(Byte) to High(Byte) do
       DoTest(Color32.ARGB, Index);
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestColorScale(const ImplName: string);
@@ -1668,6 +1923,8 @@ begin
       for W in [Cardinal(65024), 65025, 65535, 65536, $00FFFFFF, $7FFFFFFF, $FFFFFFFF] do
         DoTest(Color32.ARGB, W);
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestColorDiv(const ImplName: string);
@@ -1708,6 +1965,8 @@ begin
         [RefIndex, Index, Color1.ARGB, Color2.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestColorDodge(const ImplName: string);
@@ -1748,6 +2007,8 @@ begin
         [RefIndex, Index, ColorB.ARGB, ColorS.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
 end;
 
 procedure TTestBlendModes.TestColorBurn(const ImplName: string);
@@ -1788,6 +2049,361 @@ begin
         [RefIndex, Index, ColorB.ARGB, ColorS.ARGB]);
     end;
   end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorAdd(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorAdd_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorAdd(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorAdd(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorSub(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorSub_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorSub(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorSub(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorMax(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorMax_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorMax(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorMax(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorMin(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorMin_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorMin(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorMin(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorDifference(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorDifference_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorDifference(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorDifference(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorExclusion(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorExclusion_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := ColorExclusion(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorExclusion(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestColorScreen(const ImplName: string);
+var
+  ColorB, ColorS  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    ColorB.A := RefIndex;
+    ColorB.R := not Byte(RefIndex);
+    ColorB.G := RefIndex shr 1;
+    ColorB.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      ColorS.A := Index;
+      ColorS.R := Index;
+      ColorS.G := not Byte(Index);
+      ColorS.B := Index shr 2;
+
+      ExpectedColor32.ARGB := ColorScreen_Reference(ColorB.ARGB, ColorS.ARGB);
+      CombinedColor32.ARGB := ColorScreen(ColorB.ARGB, ColorS.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(ColorScreen(B:%.8X, S:%.8X))', [ColorB.ARGB, ColorS.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestBlendColorAdd(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := BlendColorAdd_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := BlendColorAdd(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(BlendColorAdd(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestBlendColorModulate(const ImplName: string);
+var
+  Color1, Color2  : TColor32Entry;
+  CombinedColor32 : TColor32Entry;
+  ExpectedColor32 : TColor32Entry;
+  RefIndex, Index : Integer;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for RefIndex := 0 to High(Byte) do
+  begin
+    Color1.A := RefIndex;
+    Color1.R := not Byte(RefIndex);
+    Color1.G := RefIndex shr 1;
+    Color1.B := Byte(RefIndex * 7);
+
+    for Index := 0 to High(Byte) do
+    begin
+      Color2.A := Index;
+      Color2.R := Index;
+      Color2.G := not Byte(Index);
+      Color2.B := Index shr 2;
+
+      ExpectedColor32.ARGB := BlendColorModulate_Reference(Color1.ARGB, Color2.ARGB);
+      CombinedColor32.ARGB := BlendColorModulate(Color1.ARGB, Color2.ARGB);
+
+      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(BlendColorModulate(C1:%.8X, C2:%.8X))', [Color1.ARGB, Color2.ARGB]);
+    end;
+  end;
+
+  FinishFidelityCheck;
+end;
+
+procedure TTestBlendModes.TestScaleMems(const ImplName: string);
+const
+  CWeights: array [0..7] of Cardinal = (0, 1, 64, 127, 128, 192, 254, 255);
+var
+  ExpectedColor32 : TColor32Entry;
+  Index, WIdx     : Integer;
+  Weight          : Cardinal;
+begin
+  if not BindImplementation then
+    Exit;
+
+  for WIdx := 0 to High(CWeights) do
+  begin
+    Weight := CWeights[WIdx];
+
+    for Index := 0 to High(Byte) do
+    begin
+      TColor32Entry(FBackground^[Index]).A := Index;
+      TColor32Entry(FBackground^[Index]).R := not Byte(Index);
+      TColor32Entry(FBackground^[Index]).G := Byte(Index * 3);
+      TColor32Entry(FBackground^[Index]).B := Byte(Index * 7);
+      FReference^[Index] := FBackground^[Index];
+    end;
+
+    ScaleMems_Reference(PColor32(FReference), 256, Weight);
+    ScaleMems(PColor32(FBackground), 256, Weight);
+
+    for Index := 0 to High(Byte) do
+    begin
+      ExpectedColor32.ARGB := FReference^[Index];
+      CheckColor(ExpectedColor32, TColor32Entry(FBackground^[Index]), FMaxDifferenceLimit,
+        '(ScaleMems(Idx:%d, W:%u))', [Index, Weight]);
+    end;
+  end;
+
+  FinishFidelityCheck;
 end;
 
 { TTestBlendTables }

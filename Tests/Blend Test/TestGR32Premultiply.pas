@@ -16,7 +16,8 @@ uses
   GR32_Blend,
   GR32_Bindings,
   GR32_LowLevel,
-  GR32.DUnitx;
+  GR32.DUnitx,
+  GR32.Blend.FidelityReport;
 
 type
   [TestFixture]
@@ -29,7 +30,25 @@ type
     procedure CheckLineImplementation(const Name: string; PremultProc, UnpremultProc: TPremultiplyLine);
     procedure CheckAllCombinations(const Name: string; PremultProc, UnpremultProc: TPremultiplyMem);
     procedure CheckAllCombinationsLine(const Name: string; PremultProc, UnpremultProc: TPremultiplyLine);
+    procedure RecordAndAssertFidelity(const ABindingName, AImplName: string;
+      AISA: TInstructionSupport; Expected, Actual: TBitmap32; AMaxLoss: Integer);
   public
+    [Test]
+    [TestCaseSource('GR32_Blend', 'PremultiplyMem')]
+    procedure TestPremultiplyMemFidelity(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'UnpremultiplyMem')]
+    procedure TestUnpremultiplyMemFidelity(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'PremultiplyLine')]
+    procedure TestPremultiplyLineFidelity(const ImplName: string);
+
+    [Test]
+    [TestCaseSource('GR32_Blend', 'UnpremultiplyLine')]
+    procedure TestUnpremultiplyLineFidelity(const ImplName: string);
+
     [Test]
     [TestCaseSource('GR32_Blend', 'PremultiplyMem')]
     procedure TestPremultiplyVariant(const ImplName: string);
@@ -246,6 +265,267 @@ begin
     Expected.Free;
     Actual.Free;
     Source.Free;
+  end;
+end;
+
+procedure TTestPremultiply.RecordAndAssertFidelity(const ABindingName, AImplName: string;
+  AISA: TInstructionSupport; Expected, Actual: TBitmap32; AMaxLoss: Integer);
+var
+  Rec: TBlendFidelityRecord;
+  x, y: Integer;
+  ExpPx, ActPx: TColor32Entry;
+  dA, dR, dG, dB, AbsA, AbsR, AbsG, AbsB, MaxDiff, WorstDiff: Integer;
+  ExceedCount: Int64;
+  WorstMsg, FirstAlphaMsg: string;
+begin
+  Rec := Default(TBlendFidelityRecord);
+  Rec.BindingName := ABindingName;
+  Rec.ImplName := AImplName;
+  Rec.InstructionSupport := AISA;
+  Rec.MaxErrorLimit := AMaxLoss;
+
+  WorstDiff := 0;
+  ExceedCount := 0;
+  WorstMsg := '';
+  FirstAlphaMsg := '';
+
+  for y := 0 to 255 do
+    for x := 0 to 255 do
+    begin
+      Inc(Rec.TestCount);
+      ExpPx.ARGB := Expected.Pixel[x, y];
+      ActPx.ARGB := Actual.Pixel[x, y];
+
+      dA := ActPx.A - ExpPx.A;
+      dR := ActPx.R - ExpPx.R;
+      dG := ActPx.G - ExpPx.G;
+      dB := ActPx.B - ExpPx.B;
+
+      AbsA := Abs(dA);
+      AbsR := Abs(dR);
+      AbsG := Abs(dG);
+      AbsB := Abs(dB);
+
+      if AbsA > 0 then
+      begin
+        Inc(Rec.ContractViolations);
+        if FirstAlphaMsg = '' then
+          FirstAlphaMsg := Format('Alpha mismatch at (Color=%d, Alpha=%d): Expected %.8X, Actual %.8X',
+            [x, y, ExpPx.ARGB, ActPx.ARGB]);
+      end;
+
+      MaxDiff := Max(Max(AbsA, AbsR), Max(AbsG, AbsB));
+      if MaxDiff > 0 then
+      begin
+        Inc(Rec.ErrorPixelCount);
+        Rec.AbsDiffSum := Rec.AbsDiffSum + AbsA + AbsR + AbsG + AbsB;
+        Rec.SignedDiffSum := Rec.SignedDiffSum + dA + dR + dG + dB;
+        if MaxDiff > Rec.MaxError then
+          Rec.MaxError := MaxDiff;
+        if AbsA <> 0 then Inc(Rec.DiffChannelCount);
+        if AbsR <> 0 then Inc(Rec.DiffChannelCount);
+        if AbsG <> 0 then Inc(Rec.DiffChannelCount);
+        if AbsB <> 0 then Inc(Rec.DiffChannelCount);
+
+        if MaxDiff > AMaxLoss then
+        begin
+          Inc(ExceedCount);
+          if MaxDiff > WorstDiff then
+          begin
+            WorstDiff := MaxDiff;
+            WorstMsg := Format('Expected:%.8X, Actual:%.8X at (Color=%d, Alpha=%d)',
+              [ExpPx.ARGB, ActPx.ARGB, x, y]);
+          end;
+        end;
+      end;
+    end;
+
+  Rec.Passed := (Rec.ContractViolations = 0) and (Rec.MaxError <= AMaxLoss);
+  if Rec.ContractViolations > 0 then
+    Rec.FailureSummary := Format('%d alpha contract violation(s); first: %s', [Rec.ContractViolations, FirstAlphaMsg])
+  else if Rec.MaxError > AMaxLoss then
+    Rec.FailureSummary := Format('MaxErr %d > limit %d (%d pixels exceeded); worst: %s',
+      [Rec.MaxError, AMaxLoss, ExceedCount, WorstMsg])
+  else
+    Rec.FailureSummary := '';
+
+  TBlendFidelityCollector.RecordResult(Rec);
+
+  if not Rec.Passed then
+    Assert.Fail(Rec.FailureSummary)
+  else
+    Assert.AreEqual(0, 0);
+end;
+
+procedure TTestPremultiply.TestPremultiplyMemFidelity(const ImplName: string);
+var
+  Binding: IBindingInfo;
+  Impl: IFunctionInfo;
+  Expected, Actual: TBitmap32;
+  x, y: Integer;
+  RefVal: Byte;
+begin
+  Binding := BlendRegistry.FindBinding('PremultiplyMem');
+  Assert.IsNotNull(Binding, 'PremultiplyMem binding not registered');
+  Impl := Binding.FindImplementation(ImplName);
+  Assert.IsNotNull(Impl, 'Implementation not found: ' + ImplName);
+  if not (Impl.InstructionSupport <= CPU.InstructionSupport) then
+  begin
+    Assert.Pass('Unsupported CPU instruction set for ' + ImplName);
+    Exit;
+  end;
+
+  Expected := TBitmap32.Create(256, 256);
+  Actual := TBitmap32.Create(256, 256);
+  try
+    for y := 0 to 255 do
+      for x := 0 to 255 do
+      begin
+        Actual.Pixel[x, y] := Color32(x, x, x, y);
+        if y = 0 then
+          Expected.Pixel[x, y] := 0
+        else
+        begin
+          RefVal := Round(x * y / 255.0);
+          Expected.Pixel[x, y] := Color32(RefVal, RefVal, RefVal, y);
+        end;
+      end;
+
+    TPremultiplyMem(Impl.Proc)(pointer(Actual.Bits), 256 * 256);
+    RecordAndAssertFidelity('PremultiplyMem', ImplName, Impl.InstructionSupport, Expected, Actual, 1);
+  finally
+    Expected.Free;
+    Actual.Free;
+  end;
+end;
+
+procedure TTestPremultiply.TestUnpremultiplyMemFidelity(const ImplName: string);
+var
+  Binding: IBindingInfo;
+  Impl: IFunctionInfo;
+  Expected, Actual: TBitmap32;
+  x, y: Integer;
+  ExpVal: Byte;
+begin
+  Binding := BlendRegistry.FindBinding('UnpremultiplyMem');
+  Assert.IsNotNull(Binding, 'UnpremultiplyMem binding not registered');
+  Impl := Binding.FindImplementation(ImplName);
+  Assert.IsNotNull(Impl, 'Implementation not found: ' + ImplName);
+  if not (Impl.InstructionSupport <= CPU.InstructionSupport) then
+  begin
+    Assert.Pass('Unsupported CPU instruction set for ' + ImplName);
+    Exit;
+  end;
+
+  Expected := TBitmap32.Create(256, 256);
+  Actual := TBitmap32.Create(256, 256);
+  try
+    for y := 0 to 255 do
+      for x := 0 to 255 do
+      begin
+        Actual.Pixel[x, y] := Color32(x, x, x, y);
+        if y = 0 then
+          Expected.Pixel[x, y] := 0
+        else
+        begin
+          ExpVal := Clamp(Round(x * 255.0 / y));
+          Expected.Pixel[x, y] := Color32(ExpVal, ExpVal, ExpVal, y);
+        end;
+      end;
+
+    TPremultiplyMem(Impl.Proc)(pointer(Actual.Bits), 256 * 256);
+    RecordAndAssertFidelity('UnpremultiplyMem', ImplName, Impl.InstructionSupport, Expected, Actual, 2);
+  finally
+    Expected.Free;
+    Actual.Free;
+  end;
+end;
+
+procedure TTestPremultiply.TestPremultiplyLineFidelity(const ImplName: string);
+var
+  Binding: IBindingInfo;
+  Impl: IFunctionInfo;
+  Source, Expected, Actual: TBitmap32;
+  x, y: Integer;
+  RefVal: Byte;
+begin
+  Binding := BlendRegistry.FindBinding('PremultiplyLine');
+  Assert.IsNotNull(Binding, 'PremultiplyLine binding not registered');
+  Impl := Binding.FindImplementation(ImplName);
+  Assert.IsNotNull(Impl, 'Implementation not found: ' + ImplName);
+  if not (Impl.InstructionSupport <= CPU.InstructionSupport) then
+  begin
+    Assert.Pass('Unsupported CPU instruction set for ' + ImplName);
+    Exit;
+  end;
+
+  Source := TBitmap32.Create(256, 256);
+  Expected := TBitmap32.Create(256, 256);
+  Actual := TBitmap32.Create(256, 256);
+  try
+    for y := 0 to 255 do
+      for x := 0 to 255 do
+      begin
+        Source.Pixel[x, y] := Color32(x, x, x, y);
+        if y = 0 then
+          Expected.Pixel[x, y] := 0
+        else
+        begin
+          RefVal := Round(x * y / 255.0);
+          Expected.Pixel[x, y] := Color32(RefVal, RefVal, RefVal, y);
+        end;
+      end;
+
+    TPremultiplyLine(Impl.Proc)(pointer(Source.Bits), pointer(Actual.Bits), 256 * 256);
+    RecordAndAssertFidelity('PremultiplyLine', ImplName, Impl.InstructionSupport, Expected, Actual, 1);
+  finally
+    Source.Free;
+    Expected.Free;
+    Actual.Free;
+  end;
+end;
+
+procedure TTestPremultiply.TestUnpremultiplyLineFidelity(const ImplName: string);
+var
+  Binding: IBindingInfo;
+  Impl: IFunctionInfo;
+  Source, Expected, Actual: TBitmap32;
+  x, y: Integer;
+  ExpVal: Byte;
+begin
+  Binding := BlendRegistry.FindBinding('UnpremultiplyLine');
+  Assert.IsNotNull(Binding, 'UnpremultiplyLine binding not registered');
+  Impl := Binding.FindImplementation(ImplName);
+  Assert.IsNotNull(Impl, 'Implementation not found: ' + ImplName);
+  if not (Impl.InstructionSupport <= CPU.InstructionSupport) then
+  begin
+    Assert.Pass('Unsupported CPU instruction set for ' + ImplName);
+    Exit;
+  end;
+
+  Source := TBitmap32.Create(256, 256);
+  Expected := TBitmap32.Create(256, 256);
+  Actual := TBitmap32.Create(256, 256);
+  try
+    for y := 0 to 255 do
+      for x := 0 to 255 do
+      begin
+        Source.Pixel[x, y] := Color32(x, x, x, y);
+        if y = 0 then
+          Expected.Pixel[x, y] := 0
+        else
+        begin
+          ExpVal := Clamp(Round(x * 255.0 / y));
+          Expected.Pixel[x, y] := Color32(ExpVal, ExpVal, ExpVal, y);
+        end;
+      end;
+
+    TPremultiplyLine(Impl.Proc)(pointer(Source.Bits), pointer(Actual.Bits), 256 * 256);
+    RecordAndAssertFidelity('UnpremultiplyLine', ImplName, Impl.InstructionSupport, Expected, Actual, 2);
+  finally
+    Source.Free;
+    Expected.Free;
+    Actual.Free;
   end;
 end;
 
