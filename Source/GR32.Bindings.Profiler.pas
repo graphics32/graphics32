@@ -110,6 +110,38 @@ const
   DEFAULT_NOISE_THRESHOLD = 0.03;
   MIN_TIMED_ROUNDS = 3;
   MAX_TIMED_ROUNDS = 25;
+  CPU_WARMUP_MS = 3;
+
+var
+  // Sink variable used by WarmUpCPU to prevent dead-code elimination.
+  GWarmupSink: Cardinal;
+
+// Brief spin loop to ramp the pinned core out of idle P-state / Turbo sleep
+// before the first live binding measurement.
+procedure WarmUpCPU(DurationMs: Cardinal);
+var
+  SW: TStopwatch;
+  BudgetTicks: Int64;
+  i: Integer;
+  Acc: Cardinal;
+begin
+  if (TStopwatch.Frequency <= 0) or (DurationMs = 0) then
+    Exit;
+
+  BudgetTicks := (TStopwatch.Frequency * Int64(DurationMs)) div 1000;
+  Acc := $12345678;
+  SW := TStopwatch.StartNew;
+  while (SW.ElapsedTicks < BudgetTicks) do
+  begin
+    for i := 1 to 1024 do
+    begin
+      Acc := Acc xor (Acc shl 13);
+      Acc := Acc xor (Acc shr 17);
+      Acc := Acc xor (Acc shl 5);
+    end;
+  end;
+  GWarmupSink := Acc;
+end;
 
 //------------------------------------------------------------------------------
 //
@@ -295,8 +327,12 @@ type
     procedure Resume;
 
     // Computes and assigns ProfileScore for every candidate.
-    // Returns False if any candidate received zero timed samples.
+    // Returns False if any candidate received zero timed samples or a
+    // degenerate non-positive score.
     function ApplyScores: Boolean;
+
+    // Number of timed rounds completed per candidate.
+    property Rounds: Integer read FRound;
   end;
 
 constructor TBindingProfilerSession.Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal);
@@ -408,12 +444,16 @@ end;
 function TBindingProfilerSession.ApplyScores: Boolean;
 var
   i, Count, ScoreIndex: Integer;
-  Score: Double;
+  Scores: TArray<Double>;
+  MaxScore: Double;
 begin
   // Ensure every candidate was timed at least once
   for i := 0 to High(FCandidates) do
     if (FSampleCounts[i] <= 0) then
       Exit(False);
+
+  SetLength(Scores, Length(FCandidates));
+  MaxScore := 0.0;
 
   for i := 0 to High(FCandidates) do
   begin
@@ -427,9 +467,20 @@ begin
     else
       ScoreIndex := 0;
 
-    Score := FSamples[i][ScoreIndex];
-    FCandidates[i].SetProfileScore(Score);
+    Scores[i] := FSamples[i][ScoreIndex];
+    if (Scores[i] < 0.0) then
+      Exit(False);
+    if (Scores[i] > MaxScore) then
+      MaxScore := Scores[i];
   end;
+
+  // Guard against degenerate zero-cost / dead-code-eliminated benchmarks where
+  // no candidate produced any measurable execution time.
+  if (MaxScore <= 0.0) then
+    Exit(False);
+
+  for i := 0 to High(FCandidates) do
+    FCandidates[i].SetProfileScore(Scores[i]);
 
   Result := True;
 end;
@@ -463,7 +514,8 @@ type
     function CollectEligibleCandidates(const Binding: IBindingInfo; out Candidates: TArray<IFunctionInfo>; out Signature: string): Boolean;
     function GetSectionName(Registry: TFunctionRegistry; const Binding: IBindingInfo): string;
     function TryLoadBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; const Candidates: TArray<IFunctionInfo>; const Signature: string): Boolean;
-    function ProfileBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean; out CacheUpdated: Boolean): Boolean;
+    function ProfileBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean;
+      AManageAffinity: Boolean; var AAffinityPinned: Boolean; var AWarmedUp: Boolean; out CacheUpdated: Boolean): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
@@ -749,7 +801,8 @@ begin
   Result := True;
 end;
 
-function TBindingProfilerEngine.ProfileBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean; out CacheUpdated: Boolean): Boolean;
+function TBindingProfilerEngine.ProfileBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean;
+  AManageAffinity: Boolean; var AAffinityPinned: Boolean; var AWarmedUp: Boolean; out CacheUpdated: Boolean): Boolean;
 var
   Candidates: TArray<IFunctionInfo>;
   Signature, Section: string;
@@ -757,7 +810,6 @@ var
   SessionIntf: IBindingProfiler;
   Fmt: TFormatSettings;
   i: Integer;
-  AffinitySet: Boolean;
   Stopwatch: TStopwatch;
   ProfileTimeMs: Double;
 begin
@@ -775,13 +827,22 @@ begin
   if (not AForce) and TryLoadBindingLocked(Registry, Binding, Candidates, Signature) then
     Exit(True);
 
-  // Run live benchmark session pinned to performance cores
-  Stopwatch := TStopwatch.StartNew;
-  Session := TBindingProfilerSession.Create(Candidates, FTimeBudgetMs);
-  SessionIntf := Session; // Keep reference-counted lifetime clean
+  // Lazily pin to performance cores and warm up CPU clock on first live miss
+  if (not AAffinityPinned) then
+    AAffinityPinned := SetPerformanceAffinityMask;
 
-  AffinitySet := SetPerformanceAffinityMask;
   try
+    if (not AWarmedUp) then
+    begin
+      WarmUpCPU(CPU_WARMUP_MS);
+      AWarmedUp := True;
+    end;
+
+    // Run live benchmark session
+    Stopwatch := TStopwatch.StartNew;
+    Session := TBindingProfilerSession.Create(Candidates, FTimeBudgetMs);
+    SessionIntf := Session; // Keep reference-counted lifetime clean
+
     try
       Binding.Benchmark(SessionIntf);
     except
@@ -791,11 +852,14 @@ begin
       Binding.ProfiledSignature := '';
       Exit(False);
     end;
+    Stopwatch.Stop;
   finally
-    if AffinitySet then
+    if AManageAffinity and AAffinityPinned then
+    begin
       RestoreAffinityMask;
+      AAffinityPinned := False;
+    end;
   end;
-  Stopwatch.Stop;
 
   if not Session.ApplyScores then
   begin
@@ -822,6 +886,7 @@ begin
     FCacheIni.WriteString(Section, 'Signature', Signature);
     Fmt := GetInvariantFormatSettings;
     FCacheIni.WriteString(Section, 'ProfileTimeMs', FloatToStrF(ProfileTimeMs, ffFixed, 15, 2, Fmt));
+    FCacheIni.WriteInteger(Section, 'Iterations', Session.Rounds);
     for i := 0 to High(Candidates) do
       FCacheIni.WriteString(Section, Candidates[i].Name, FloatToStrF(Candidates[i].ProfileScore, ffFixed, 15, 2, Fmt));
     FCacheDirty := True;
@@ -855,14 +920,16 @@ end;
 
 function TBindingProfilerEngine.ProfileBinding(Registry: TFunctionRegistry; const Binding: IBindingInfo; AForce: Boolean): Boolean;
 var
-  CacheUpdated: Boolean;
+  CacheUpdated, AffinityPinned, WarmedUp: Boolean;
 begin
   if not IsActive then
     Exit(False);
 
   FLock.Enter;
   try
-    Result := ProfileBindingLocked(Registry, Binding, AForce, CacheUpdated);
+    AffinityPinned := False;
+    WarmedUp := False;
+    Result := ProfileBindingLocked(Registry, Binding, AForce, True, AffinityPinned, WarmedUp, CacheUpdated);
     if CacheUpdated then
     begin
       // Profiling a single binding invalidates any previously recorded full-pass total
@@ -881,6 +948,7 @@ var
   Registry: TFunctionRegistry;
   Binding: IBindingInfo;
   CacheUpdated, AnyUpdated, AnyCached: Boolean;
+  AffinityPinned, WarmedUp: Boolean;
   TotalStopwatch: TStopwatch;
   TotalTimeMs: Double;
   Fmt: TFormatSettings;
@@ -896,27 +964,34 @@ begin
 
     AnyUpdated := False;
     AnyCached := False;
+    AffinityPinned := False;
+    WarmedUp := False;
     TotalStopwatch := TStopwatch.StartNew;
 
-    for Registry in Registries do
-    begin
-      for Binding in Registry do
+    try
+      for Registry in Registries do
       begin
-        if not Assigned(Binding.Benchmark) then
-          continue;
-
-        if ProfileBindingLocked(Registry, Binding, AForce, CacheUpdated) then
+        for Binding in Registry do
         begin
-          if CacheUpdated then
-            AnyUpdated := True
-          else
-            AnyCached := True;
+          if not Assigned(Binding.Benchmark) then
+            continue;
 
-          // Update bound function pointer with the newly profiled winner
-          Binding.BindVariable^ := Binding.FindFunction(nil);
-          Binding.NeedRebind := False;
+          if ProfileBindingLocked(Registry, Binding, AForce, False, AffinityPinned, WarmedUp, CacheUpdated) then
+          begin
+            if CacheUpdated then
+              AnyUpdated := True
+            else
+              AnyCached := True;
+
+            // Update bound function pointer with the newly profiled winner
+            Binding.BindVariable^ := Binding.FindFunction(nil);
+            Binding.NeedRebind := False;
+          end;
         end;
       end;
+    finally
+      if AffinityPinned then
+        RestoreAffinityMask;
     end;
 
     TotalStopwatch.Stop;

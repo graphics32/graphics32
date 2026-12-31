@@ -42,6 +42,7 @@ type
     procedure TestProfilerSkipsUnnamedVariants;
     procedure TestProfilerPauseResume;
     procedure TestProfilerExceptionSafety;
+    procedure TestProfilerZeroCostRejected;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
   end;
@@ -578,11 +579,13 @@ begin
       CheckTrue(Ini.ValueExists('Meta', 'TotalProfileTimeMs'), 'Full ProfileAll should record Meta.TotalProfileTimeMs');
 
       Ini.ReadSection(Section, Keys);
-      CheckEquals(4, Keys.Count);
+      CheckEquals(5, Keys.Count);
       CheckEquals('Signature', Keys[0]);
       CheckEquals('ProfileTimeMs', Keys[1], 'Per-binding ProfileTimeMs should be recorded');
-      CheckEquals('Fast', Keys[2], 'Fastest variant should be listed first');
-      CheckEquals('Slow', Keys[3], 'Slower variant should be listed after faster variant');
+      CheckEquals('Iterations', Keys[2], 'Per-binding Iterations should be recorded');
+      CheckTrue(Ini.ReadInteger(Section, 'Iterations', 0) >= 3, 'Iterations should be >= MIN_TIMED_ROUNDS');
+      CheckEquals('Fast', Keys[3], 'Fastest variant should be listed first');
+      CheckEquals('Slow', Keys[4], 'Slower variant should be listed after faster variant');
     finally
       Keys.Free;
       Ini.Free;
@@ -749,6 +752,46 @@ begin
     CheckFalse(InfoSlow.HasProfileScore);
     CheckFalse(InfoFast.HasProfileScore);
 
+    Binding.Rebind(nil, True);
+    CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure BenchmarkZeroCost(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+begin
+  Inc(GBenchmarkCallCount);
+  while Profiler.Next(RawProc) do
+  begin
+    // Pause immediately so elapsed time is 0 ticks
+    Profiler.Pause;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerZeroCostRejected;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'ZeroCostTest');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkZeroCost);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckFalse(InfoSlow.HasProfileScore, 'Zero-cost benchmark must be rejected');
+    CheckFalse(InfoFast.HasProfileScore, 'Zero-cost benchmark must be rejected');
+
+    // Must fall back to static priority
     Binding.Rebind(nil, True);
     CheckSame(@WorkSlow, PPointer(@@Proc)^);
   finally
