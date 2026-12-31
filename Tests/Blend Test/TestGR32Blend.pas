@@ -128,6 +128,8 @@ type
     procedure DoCheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const); overload;
     procedure CheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte = 1); overload;
     procedure CheckColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const); overload;
+    procedure CheckBlendColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte = 1); overload;
+    procedure CheckBlendColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const); overload;
 
     function GetThreshold<T: TestcaseThresholdAttribute>(AMethod: TRttiMethod; const AFunctionInfo: IFunctionInfo; ADefault: integer): integer;
     function BindImplementation: boolean;
@@ -464,6 +466,29 @@ begin
   DoCheckColor(ExpectedColor32, ActualColor32, MaxDifferenceLimit, AExtra, AExtraParams);
 end;
 
+procedure TTestBlendModes.CheckBlendColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte);
+begin
+  CheckBlendColor(ExpectedColor32, ActualColor32, MaxDifferenceLimit, '', []);
+end;
+
+procedure TTestBlendModes.CheckBlendColor(ExpectedColor32, ActualColor32: TColor32Entry; MaxDifferenceLimit: Byte; const AExtra: string; const AExtraParams: array of const);
+var
+  MsgExtra: string;
+begin
+  // Blend contract: when background alpha is $FF, result alpha must be exact $FF.
+  if (ActualColor32.A <> $FF) then
+  begin
+    if (AExtra <> '') then
+      MsgExtra := ' ' + Format(AExtra, AExtraParams)
+    else
+      MsgExtra := '';
+    Assert.Fail(Format('Expected alpha:$FF, Actual alpha:%.2X (Expected:%.8X, Actual:%.8X)%s',
+      [ActualColor32.A, ExpectedColor32.ARGB, ActualColor32.ARGB, MsgExtra]));
+  end;
+
+  DoCheckColor(ExpectedColor32, ActualColor32, MaxDifferenceLimit, AExtra, AExtraParams);
+end;
+
 procedure TTestBlendModes.TestBlendReg(const ImplName: string);
 var
   BlendColor32    : TColor32Entry;
@@ -474,7 +499,8 @@ begin
   if not BindImplementation then
     Exit;
 
-  // static test
+  // static test with non-opaque background (B.A <> $FF):
+  // Result RGB is defined, but result alpha is undefined.
   BlendColor32.A := $1A;
   BlendColor32.B := $2B;
   BlendColor32.G := $3C;
@@ -495,11 +521,11 @@ begin
     begin
       BlendColor32.A := Index;
       ExpectedColor32.ARGB := BlendReg_Reference(BlendColor32.ARGB, clBlack32);
-      ExpectedColor32.A := $FF;
       CombinedColor32.ARGB := BlendReg(BlendColor32.ARGB, clBlack32);
-      CombinedColor32.A := $FF;
 
-      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, BlendReg(FG:%.8X, BG:%.8X))',
+        [RefIndex, Index, BlendColor32.ARGB, clBlack32]);
     end;
   end;
 end;
@@ -522,11 +548,11 @@ begin
   BlendColor32.R := $28;
 
   ExpectedColor32.ARGB := BlendRegEx_Reference(BlendColor32.ARGB, clBlack32, TColor32(7 shl 5));
-  ExpectedColor32.A := $FF;
   CombinedColor32.ARGB := BlendRegEx(BlendColor32.ARGB, clBlack32, TColor32(7 shl 5));
-  CombinedColor32.A := $FF;
 
-  CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
+  CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+    '(Static, BlendRegEx(FG:%.8X, BG:%.8X, Master:%d))',
+    [BlendColor32.ARGB, clBlack32, 7 shl 5]);
 
   for RefIndex := 0 to High(Byte) do
   begin
@@ -539,11 +565,11 @@ begin
       begin
         BlendColor32.A := Index;
         ExpectedColor32.ARGB := BlendRegEx_Reference(BlendColor32.ARGB, clBlack32, TColor32(MasterIndex shl 5));
-        ExpectedColor32.A := $FF;
         CombinedColor32.ARGB := BlendRegEx(BlendColor32.ARGB, clBlack32, TColor32(MasterIndex shl 5));
-        CombinedColor32.A := $FF;
 
-        CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
+        CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+          '(RefIndex: %d, Index: %d, Master: %d, BlendRegEx(FG:%.8X, BG:%.8X, Master:%d))',
+          [RefIndex, Index, MasterIndex shl 5, BlendColor32.ARGB, clBlack32, MasterIndex shl 5]);
       end;
     end;
   end;
@@ -575,13 +601,9 @@ begin
       CombinedColor32.ARGB := clBlack32;
       BlendMem(BlendColor32.ARGB, CombinedColor32.ARGB);
 
-      // Documentation states that background is assumed to be opaque but then continues
-      // to explain what happens when it's not. This is probably a doc bug.
-      // BlendMem_Pas/Asm forces the Alpha to 255 but BlendMem_Reference doesn't.
-      ExpectedColor32.A := $FF;
-      CombinedColor32.A := $FF;
-
-      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, BlendMem(FG:%.8X, BG:%.8X))',
+        [RefIndex, Index, BlendColor32.ARGB, clBlack32]);
     end;
   end;
 end;
@@ -614,14 +636,8 @@ begin
         CombinedColor32.ARGB := clBlack32;
         BlendMemEx(BlendColor32.ARGB, CombinedColor32.ARGB, TColor32(MasterIndex shl 5));
 
-        // Documentation states that background is assumed to be opaque but then continues
-        // to explain what happens when it's not. This is probably a doc bug.
-        // BlendMemEx_Pas/Asm forces the Alpha to 255 but BlendMemEx_Reference doesn't.
-        ExpectedColor32.A := $FF;
-        CombinedColor32.A := $FF;
-
-        CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
-          '(RefIndex: %d, Index: %d, Master: %d, BlendMemEx(FG:%.8X, BG:%.8X, Master:%d)',
+        CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+          '(RefIndex: %d, Index: %d, Master: %d, BlendMemEx(FG:%.8X, BG:%.8X, Master:%d))',
           [RefIndex, Index, MasterIndex shl 5, BlendColor32.ARGB, clBlack32, MasterIndex shl 5]);
       end;
     end;
@@ -654,10 +670,9 @@ procedure TTestBlendModes.TestBlendMems(const ImplName: string);
       BlendMem_Reference(Color, ExpectedColor32.ARGB);
 
       CombinedColor32.ARGB := FBackground^[Index];
-      CombinedColor32.A := $FF;
-      ExpectedColor32.A := $FF;
 
-      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(Index: %d, Count: %d, BlendMems(FG:%.8X))', [Index, Count, Color]);
     end;
   end;
 
@@ -711,11 +726,9 @@ procedure TTestBlendModes.TestBlendLine(const ImplName: string);
       BlendMem_Reference(FForeground^[Index], ExpectedColor32.ARGB);
 
       CombinedColor32.ARGB := FBackground^[Index];
-      // Ignore alpha for Blend
-      ExpectedColor32.A := 0;
-      CombinedColor32.A := 0;
 
-      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit);
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(Index: %d, Count: %d, BlendLine(FG:%.8X, BG:%.8X))', [Index, Count, FForeground^[Index], clBlack32]);
     end;
   end;
 
@@ -765,12 +778,11 @@ procedure TTestBlendModes.TestBlendLineEx(const ImplName: string);
       for Index := 0 to High(Byte) do
       begin
         ExpectedColor32.ARGB := FReference^[Index];
-        ExpectedColor32.A := 0;
-
         ActualColor32.ARGB := FBackground^[Index];
-        ActualColor32.A := 0;
 
-        CheckColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit, 'Index: %d, BlendMemEx(FG:%.8X, BG:%.8X, Master:%d)', [Index, FForeground^[Index], clBlack32, MasterIndex shl 5]);
+        CheckBlendColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit,
+          'Index: %d, BlendLineEx(FG:%.8X, BG:%.8X, Master:%d)',
+          [Index, FForeground^[Index], clBlack32, MasterIndex shl 5]);
       end;
     end;
   end;
