@@ -567,7 +567,7 @@ begin
     CheckSame(@WorkFast, PPointer(@@Proc1)^);
     CheckTrue(FileExists(TBindingProfiler.CurrentCacheFileName), 'Cache INI file should exist');
 
-    // Verify compact hashed signature format (v<version>:<16-hex>) and best-first ordering
+    // Verify compact hashed signature format (v<version>:<16-hex>), timing metadata, and best-first ordering
     var Ini := TMemIniFile.Create(TBindingProfiler.CurrentCacheFileName);
     var Keys := TStringList.Create;
     try
@@ -575,12 +575,14 @@ begin
       var Sig := Ini.ReadString(Section, 'Signature', '');
       CheckEquals('v0:', Copy(Sig, 1, 3), 'Signature should start with version prefix');
       CheckEquals(3 + 16, Length(Sig), 'Signature should be v<version>:<16-hex-hash>');
+      CheckTrue(Ini.ValueExists('Meta', 'TotalProfileTimeMs'), 'Full ProfileAll should record Meta.TotalProfileTimeMs');
 
       Ini.ReadSection(Section, Keys);
-      CheckEquals(3, Keys.Count);
+      CheckEquals(4, Keys.Count);
       CheckEquals('Signature', Keys[0]);
-      CheckEquals('Fast', Keys[1], 'Fastest variant should be listed first');
-      CheckEquals('Slow', Keys[2], 'Slower variant should be listed after faster variant');
+      CheckEquals('ProfileTimeMs', Keys[1], 'Per-binding ProfileTimeMs should be recorded');
+      CheckEquals('Fast', Keys[2], 'Fastest variant should be listed first');
+      CheckEquals('Slow', Keys[3], 'Slower variant should be listed after faster variant');
     finally
       Keys.Free;
       Ini.Free;
@@ -635,6 +637,14 @@ begin
     CheckEquals(2, GBenchmarkCallCount, 'Adding a variant with same ISA must invalidate cache and re-profile');
     CheckTrue(InfoFast.HasProfileScore);
     CheckSame(@WorkFast, PPointer(@@Proc)^);
+
+    // Single-binding re-profile must delete Meta.TotalProfileTimeMs
+    var Ini := TMemIniFile.Create(TBindingProfiler.CurrentCacheFileName);
+    try
+      CheckFalse(Ini.ValueExists('Meta', 'TotalProfileTimeMs'), 'Single-binding re-profile must delete Meta.TotalProfileTimeMs');
+    finally
+      Ini.Free;
+    end;
   finally
     CPU := SaveCPU;
   end;

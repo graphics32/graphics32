@@ -758,6 +758,8 @@ var
   Fmt: TFormatSettings;
   i: Integer;
   AffinitySet: Boolean;
+  Stopwatch: TStopwatch;
+  ProfileTimeMs: Double;
 begin
   CacheUpdated := False;
   Result := False;
@@ -774,6 +776,7 @@ begin
     Exit(True);
 
   // Run live benchmark session pinned to performance cores
+  Stopwatch := TStopwatch.StartNew;
   Session := TBindingProfilerSession.Create(Candidates, FTimeBudgetMs);
   SessionIntf := Session; // Keep reference-counted lifetime clean
 
@@ -792,6 +795,7 @@ begin
     if AffinitySet then
       RestoreAffinityMask;
   end;
+  Stopwatch.Stop;
 
   if not Session.ApplyScores then
   begin
@@ -803,6 +807,11 @@ begin
 
   Binding.ProfiledSignature := Signature;
 
+  if (TStopwatch.Frequency > 0) then
+    ProfileTimeMs := Double(Stopwatch.ElapsedTicks) * 1000.0 / Double(TStopwatch.Frequency)
+  else
+    ProfileTimeMs := 0.0;
+
   // Record in INI cache, sorted best (lowest score) first
   EnsureCacheLoaded;
   if (FCacheIni <> nil) then
@@ -812,6 +821,7 @@ begin
     FCacheIni.EraseSection(Section);
     FCacheIni.WriteString(Section, 'Signature', Signature);
     Fmt := GetInvariantFormatSettings;
+    FCacheIni.WriteString(Section, 'ProfileTimeMs', FloatToStrF(ProfileTimeMs, ffFixed, 15, 2, Fmt));
     for i := 0 to High(Candidates) do
       FCacheIni.WriteString(Section, Candidates[i].Name, FloatToStrF(Candidates[i].ProfileScore, ffFixed, 15, 2, Fmt));
     FCacheDirty := True;
@@ -854,7 +864,12 @@ begin
   try
     Result := ProfileBindingLocked(Registry, Binding, AForce, CacheUpdated);
     if CacheUpdated then
+    begin
+      // Profiling a single binding invalidates any previously recorded full-pass total
+      if (FCacheIni <> nil) then
+        FCacheIni.DeleteKey('Meta', 'TotalProfileTimeMs');
       SaveCacheLocked;
+    end;
   finally
     FLock.Leave;
   end;
@@ -865,7 +880,10 @@ var
   Registries: TObjectList<TFunctionRegistry>;
   Registry: TFunctionRegistry;
   Binding: IBindingInfo;
-  CacheUpdated, AnyUpdated: Boolean;
+  CacheUpdated, AnyUpdated, AnyCached: Boolean;
+  TotalStopwatch: TStopwatch;
+  TotalTimeMs: Double;
+  Fmt: TFormatSettings;
 begin
   if not IsActive then
     Exit;
@@ -877,6 +895,8 @@ begin
       Exit;
 
     AnyUpdated := False;
+    AnyCached := False;
+    TotalStopwatch := TStopwatch.StartNew;
 
     for Registry in Registries do
     begin
@@ -888,7 +908,9 @@ begin
         if ProfileBindingLocked(Registry, Binding, AForce, CacheUpdated) then
         begin
           if CacheUpdated then
-            AnyUpdated := True;
+            AnyUpdated := True
+          else
+            AnyCached := True;
 
           // Update bound function pointer with the newly profiled winner
           Binding.BindVariable^ := Binding.FindFunction(nil);
@@ -897,8 +919,27 @@ begin
       end;
     end;
 
+    TotalStopwatch.Stop;
+
     if AnyUpdated then
+    begin
+      if (FCacheIni <> nil) then
+      begin
+        if (not AnyCached) then
+        begin
+          if (TStopwatch.Frequency > 0) then
+            TotalTimeMs := Double(TotalStopwatch.ElapsedTicks) * 1000.0 / Double(TStopwatch.Frequency)
+          else
+            TotalTimeMs := 0.0;
+          Fmt := GetInvariantFormatSettings;
+          FCacheIni.WriteString('Meta', 'TotalProfileTimeMs', FloatToStrF(TotalTimeMs, ffFixed, 15, 2, Fmt));
+        end else
+          // Partial re-profile: remove stale full-pass total
+          FCacheIni.DeleteKey('Meta', 'TotalProfileTimeMs');
+      end;
+
       SaveCacheLocked;
+    end;
   finally
     FLock.Leave;
   end;
