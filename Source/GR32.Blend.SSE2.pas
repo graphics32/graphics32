@@ -435,6 +435,8 @@ end;
 // - Calculates x div 255 as ((x + 128) * 257) shr 16, which is exact.
 //
 // - No early exit for Fa = 0 and Fa = 255 (see EARLY_EXIT).
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMem_SSE41_Sanyin(F: TColor32; var B: TColor32); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
@@ -454,6 +456,7 @@ asm
         PSHUFLW   XMM2, XMM0, $FF
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
@@ -482,6 +485,7 @@ asm
         PSHUFLW   XMM2, XMM0, $FF
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
@@ -502,6 +506,8 @@ end;
 // BlendMem_SSE2_Sanyin
 //
 // - SSE2 version of BlendMem_SSE41_Sanyin.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMem_SSE2_Sanyin(F: TColor32; var B: TColor32); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 {$if defined(TARGET_x64) and defined(FPC)}begin{$ifend}
@@ -526,6 +532,7 @@ asm
         PSHUFLW   XMM2, XMM0, $FF
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
@@ -555,6 +562,7 @@ asm
         PSHUFLW   XMM2, XMM0, $FF
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
@@ -768,6 +776,8 @@ end;
 //   Rx = Round((Fx * W + Bx * (255 - W)) / 255), for all 4 channels.
 //
 // - Calculates x div 255 as ((x + 128) * 257) shr 16, which is exact.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 function BlendRegEx_SSE2_Sanyin(F, B: TColor32; M: Cardinal): TColor32; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
@@ -795,6 +805,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -826,6 +837,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -843,6 +855,8 @@ end;
 // - PMULHRSW is replaced by PMULHW.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 function BlendRegEx_SSE2_Sanyin_2(F, B: TColor32; M: Cardinal): TColor32;
@@ -869,6 +883,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + (((Fx - Bx) * 8 * W) shr 16 + 1) sar 1
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -901,6 +916,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + (((Fx - Bx) * 8 * W) shr 16 + 1) sar 1
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -919,6 +935,8 @@ end;
 // BlendMemEx_SSE2_Sanyin
 //
 // - Same as BlendRegEx_SSE2_Sanyin, but the result is stored in B.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMemEx_SSE2_Sanyin(F: TColor32; var B: TColor32; M: Cardinal); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
@@ -946,6 +964,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -977,6 +996,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -992,6 +1012,8 @@ end;
 // - Same as BlendRegEx_SSE2_Sanyin_2, but the result is stored in B.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 procedure BlendMemEx_SSE2_Sanyin_2(F: TColor32; var B: TColor32; M: Cardinal);
@@ -1019,6 +1041,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + (((Fx - Bx) * 8 * W) shr 16 + 1) sar 1
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -1051,6 +1074,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + (((Fx - Bx) * 8 * W) shr 16 + 1) sar 1
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -1071,6 +1095,8 @@ end;
 // - SSE4.1 version of BlendRegEx_SSE2_Sanyin.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 function BlendRegEx_SSE41_Sanyin(F, B: TColor32; M: Cardinal): TColor32;
@@ -1098,6 +1124,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -1128,6 +1155,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -1149,6 +1177,8 @@ end;
 //   x < 2^31.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 function BlendRegEx_SSE41_Sanyin_2(F, B: TColor32; M: Cardinal): TColor32;
 asm
@@ -1173,6 +1203,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + Round((Fx - Bx) * W / 16384)
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -1201,6 +1232,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + Round((Fx - Bx) * W / 16384)
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -1223,6 +1255,8 @@ end;
 //   is always correct.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 function BlendRegEx_SSE41_Float_Sanyin(F, B: TColor32; M: Cardinal): TColor32;
 asm
@@ -1243,6 +1277,7 @@ asm
         CVTDQ2PS  XMM2, XMM2       // XMM2 <- [T T T T]
 
         // Rx = Bx + Round((Fx - Bx) * T / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED] // Source alpha channel = 255
         PSUBD     XMM0, XMM1
         CVTDQ2PS  XMM0, XMM0
         MULPS     XMM0, XMM2       // (Fx - Bx) * T, exact
@@ -1270,6 +1305,7 @@ asm
         CVTDQ2PS  XMM2, XMM2       // XMM2 <- [T T T T]
 
         // Rx = Bx + Round((Fx - Bx) * T / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM0, XMM1
         CVTDQ2PS  XMM0, XMM0
         MULPS     XMM0, XMM2       // (Fx - Bx) * T, exact
@@ -1289,6 +1325,8 @@ end;
 // - Same as BlendRegEx_SSE41_Sanyin, but the result is stored in B.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMemEx_SSE41_Sanyin(F: TColor32; var B: TColor32; M: Cardinal);
 asm
@@ -1315,6 +1353,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -1345,6 +1384,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1       // XMM3 <- Bc * 255
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1       // XMM0 <- Fc - Bc
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -1360,6 +1400,8 @@ end;
 // - Same as BlendRegEx_SSE41_Sanyin_2, but the result is stored in B.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMemEx_SSE41_Sanyin_2(F: TColor32; var B: TColor32; M: Cardinal);
 asm
@@ -1385,6 +1427,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + Round((Fx - Bx) * W / 16384)
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -1413,6 +1456,7 @@ asm
         PSHUFLW   XMM2, XMM2, $00  // XMM2 <- [W W W W]
 
         // Rx = Bx + Round((Fx - Bx) * W / 16384)
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -1428,6 +1472,8 @@ end;
 // - Same as BlendRegEx_SSE41_Float_Sanyin, but the result is stored in B.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMemEx_SSE41_Float_Sanyin(F: TColor32; var B: TColor32; M: Cardinal);
 asm
@@ -1448,6 +1494,7 @@ asm
         CVTDQ2PS  XMM2, XMM2       // XMM2 <- [T T T T]
 
         // Rx = Bx + Round((Fx - Bx) * T / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED] // Source alpha channel = 255
         PSUBD     XMM0, XMM1
         CVTDQ2PS  XMM0, XMM0
         MULPS     XMM0, XMM2       // (Fx - Bx) * T, exact
@@ -1475,6 +1522,7 @@ asm
         CVTDQ2PS  XMM2, XMM2       // XMM2 <- [T T T T]
 
         // Rx = Bx + Round((Fx - Bx) * T / 65025)
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM0, XMM1
         CVTDQ2PS  XMM0, XMM0
         MULPS     XMM0, XMM2       // (Fx - Bx) * T, exact
@@ -3065,6 +3113,8 @@ end;
 // - Calculates x div 255 as ((x + 128) * 257) shr 16, which is exact.
 //
 // - Processes 4 pixels per iteration.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendLine_SSE2_Sanyin(Src, Dst: PColor32; Count: Integer); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
@@ -3094,6 +3144,7 @@ asm
         MOVDQA    XMM4, XMM0
         PSHUFLW   XMM4, XMM4, $FF
         PSHUFHW   XMM4, XMM4, $FF
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM4
         MOVDQA    XMM5, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM5, XMM4
@@ -3104,6 +3155,7 @@ asm
         MOVDQA    XMM4, XMM1
         PSHUFLW   XMM4, XMM4, $FF
         PSHUFHW   XMM4, XMM4, $FF
+        POR       XMM1, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM1, XMM4
         MOVDQA    XMM5, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM5, XMM4
@@ -3132,6 +3184,7 @@ asm
         PUNPCKLBW XMM2, XMM4
         MOVDQA    XMM1, XMM0
         PSHUFLW   XMM1, XMM1, $FF
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM0, XMM1
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM1
@@ -3176,6 +3229,11 @@ asm
         MOVDQA    XMM4, XMM0
         PSHUFLW   XMM4, XMM4, $FF
         PSHUFHW   XMM4, XMM4, $FF
+{$IFNDEF FPC}
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ELSE}
+        POR       XMM0, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ENDIF}
         PMULLW    XMM0, XMM4
 
 {$IFNDEF FPC}
@@ -3198,6 +3256,11 @@ asm
         MOVDQA    XMM4, XMM1
         PSHUFLW   XMM4, XMM4, $FF
         PSHUFHW   XMM4, XMM4, $FF
+{$IFNDEF FPC}
+        POR       XMM1, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ELSE}
+        POR       XMM1, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ENDIF}
         PMULLW    XMM1, XMM4
 
 {$IFNDEF FPC}
@@ -3244,6 +3307,11 @@ asm
 
         MOVDQA    XMM1, XMM0
         PSHUFLW   XMM1, XMM1, $FF
+{$IFNDEF FPC}
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ELSE}
+        POR       XMM0, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ENDIF}
         PMULLW    XMM0, XMM1
 
 {$IFNDEF FPC}
@@ -3600,6 +3668,8 @@ end;
 // - SSE4.1 version of BlendLine_SSE2_Sanyin.
 //
 // - Uses PMOVZXBW for unpacking and PSHUFB for the alpha broadcast.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendLine_SSE41_Sanyin(Src, Dst: PColor32; Count: Integer); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
 asm
@@ -3620,6 +3690,7 @@ asm
         MOVDQA    XMM2, XMM0
         PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_ALPHA_WORD_MASK_ALIGNED] // Src alphas: 00 a1 00 a1 00 a1 00 a1 00 a0 00 a0 00 a0 00 a0
         PMOVZXBW  XMM1, QWORD PTR [EDX]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PMULLW    XMM0, XMM2
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
@@ -3631,6 +3702,7 @@ asm
         PMOVZXBW  XMM1, QWORD PTR [EAX + 8]
         MOVDQA    XMM2, XMM1
         PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_ALPHA_WORD_MASK_ALIGNED]
+        POR       XMM1, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM1, XMM2
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
@@ -3657,6 +3729,7 @@ asm
         PMOVZXBW  XMM0, XMM0
         MOVDQA    XMM2, XMM0
         PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_ALPHA_WORD_MASK_ALIGNED]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM0, XMM2
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
@@ -3697,6 +3770,11 @@ asm
         PSHUFB    XMM2, DQWORD PTR [RIP + SSE_PSHUFB_ALPHA_WORD_MASK]
 {$ENDIF}
         PMOVZXBW  XMM1, QWORD PTR [RDX]
+{$IFNDEF FPC}
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ELSE}
+        POR       XMM0, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ENDIF}
         PMULLW    XMM0, XMM2                   // Src * Alpha
 {$IFNDEF FPC}
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
@@ -3720,6 +3798,11 @@ asm
         PSHUFB    XMM2, DQWORD PTR [SSE_PSHUFB_ALPHA_WORD_MASK_ALIGNED]
 {$ELSE}
         PSHUFB    XMM2, DQWORD PTR [RIP + SSE_PSHUFB_ALPHA_WORD_MASK]
+{$ENDIF}
+{$IFNDEF FPC}
+        POR       XMM1, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ELSE}
+        POR       XMM1, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
 {$ENDIF}
         PMULLW    XMM1, XMM2
 {$IFNDEF FPC}
@@ -3761,6 +3844,11 @@ asm
 {$ENDIF}
         MOVD      XMM1, DWORD PTR [RDX]
         PMOVZXBW  XMM1, XMM1
+{$IFNDEF FPC}
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ELSE}
+        POR       XMM0, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+{$ENDIF}
         PMULLW    XMM0, XMM2
 {$IFNDEF FPC}
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
@@ -4822,6 +4910,8 @@ end;
 // - Processes 4 pixels per iteration.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 procedure BlendLineEx_SSE2_Sanyin(Src, Dst: PColor32; Count: Integer; M: Cardinal);
@@ -4858,6 +4948,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -4878,6 +4969,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -4906,6 +4998,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -4930,6 +5023,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -4972,6 +5066,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -4992,6 +5087,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5020,6 +5116,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5044,6 +5141,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5063,6 +5161,8 @@ end;
 // - SSE4.1 version of BlendLineEx_SSE2_Sanyin.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendLineEx_SSE41_Sanyin(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 asm
@@ -5097,6 +5197,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5117,6 +5218,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5145,6 +5247,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5169,6 +5272,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5210,6 +5314,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5230,6 +5335,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5258,6 +5364,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5282,6 +5389,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -5308,6 +5416,8 @@ end;
 // - Processes 4 pixels per iteration.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 procedure BlendLineEx_SSE41_Sanyin_2(Src, Dst: PColor32; Count: Integer; M: Cardinal);
@@ -5342,12 +5452,14 @@ asm
         PUNPCKHDQ XMM3, XMM3       // XMM3 <- W of pixels 2, 3
         PMOVZXBW  XMM0, QWORD PTR [EAX]
         PMOVZXBW  XMM1, QWORD PTR [EDX]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
         PADDW     XMM0, XMM1
         PMOVZXBW  XMM4, QWORD PTR [EAX + 8]
         PMOVZXBW  XMM1, QWORD PTR [EDX + 8]
+        POR       XMM4, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM4, XMM1
         PADDW     XMM4, XMM4
         PMULHRSW  XMM4, XMM3
@@ -5375,6 +5487,7 @@ asm
         PUNPCKLDQ XMM2, XMM2       // XMM2 <- W of pixels 0, 1
         PMOVZXBW  XMM0, QWORD PTR [EAX]
         PMOVZXBW  XMM1, QWORD PTR [EDX]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -5401,6 +5514,7 @@ asm
         MOVD      XMM1, [EDX]
         PMOVZXBW  XMM0, XMM0
         PMOVZXBW  XMM1, XMM1
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -5440,12 +5554,14 @@ asm
         PUNPCKHDQ XMM3, XMM3       // XMM3 <- W of pixels 2, 3
         PMOVZXBW  XMM0, QWORD PTR [RCX]
         PMOVZXBW  XMM1, QWORD PTR [RDX]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
         PADDW     XMM0, XMM1
         PMOVZXBW  XMM4, QWORD PTR [RCX + 8]
         PMOVZXBW  XMM1, QWORD PTR [RDX + 8]
+        POR       XMM4, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM4, XMM1
         PADDW     XMM4, XMM4
         PMULHRSW  XMM4, XMM3
@@ -5473,6 +5589,7 @@ asm
         PUNPCKLDQ XMM2, XMM2       // XMM2 <- W of pixels 0, 1
         PMOVZXBW  XMM0, QWORD PTR [RCX]
         PMOVZXBW  XMM1, QWORD PTR [RDX]
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -5499,6 +5616,7 @@ asm
         MOVD      XMM1, [RDX]
         PMOVZXBW  XMM0, XMM0
         PMOVZXBW  XMM1, XMM1
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PADDW     XMM0, XMM0
         PMULHRSW  XMM0, XMM2
@@ -5748,6 +5866,8 @@ end;
 // - Processes 4 pixels per iteration.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 procedure BlendLineEx_SSE41_Float_Sanyin(Src, Dst: PColor32; Count: Integer; M: Cardinal);
@@ -5774,6 +5894,7 @@ asm
         CVTDQ2PS  XMM4, XMM4
         PMOVZXBD  XMM0, DWORD PTR [EAX]
         PMOVZXBD  XMM2, DWORD PTR [EDX]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED] // Source alpha channel = 255
         PSUBD     XMM0, XMM2
         CVTDQ2PS  XMM0, XMM0
         PSHUFD    XMM3, XMM4, $00
@@ -5783,6 +5904,7 @@ asm
         PADDD     XMM0, XMM2
         PMOVZXBD  XMM1, DWORD PTR [EAX + 4]
         PMOVZXBD  XMM2, DWORD PTR [EDX + 4]
+        POR       XMM1, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM1, XMM2
         CVTDQ2PS  XMM1, XMM1
         PSHUFD    XMM3, XMM4, $55
@@ -5793,6 +5915,7 @@ asm
         PACKUSDW  XMM0, XMM1
         PMOVZXBD  XMM1, DWORD PTR [EAX + 8]
         PMOVZXBD  XMM2, DWORD PTR [EDX + 8]
+        POR       XMM1, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM1, XMM2
         CVTDQ2PS  XMM1, XMM1
         PSHUFD    XMM3, XMM4, $AA
@@ -5802,6 +5925,7 @@ asm
         PADDD     XMM1, XMM2
         PMOVZXBD  XMM2, DWORD PTR [EAX + 12]
         PMOVZXBD  XMM3, DWORD PTR [EDX + 12]
+        POR       XMM2, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM2, XMM3
         CVTDQ2PS  XMM2, XMM2
         PSHUFD    XMM4, XMM4, $FF
@@ -5829,6 +5953,7 @@ asm
         CVTDQ2PS  XMM4, XMM4
         PMOVZXBD  XMM0, DWORD PTR [EAX]
         PMOVZXBD  XMM2, DWORD PTR [EDX]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM0, XMM2
         CVTDQ2PS  XMM0, XMM0
         PSHUFD    XMM4, XMM4, $00
@@ -5869,6 +5994,7 @@ asm
         CVTDQ2PS  XMM4, XMM4
         PMOVZXBD  XMM0, DWORD PTR [RCX]
         PMOVZXBD  XMM2, DWORD PTR [RDX]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM0, XMM2
         CVTDQ2PS  XMM0, XMM0
         PSHUFD    XMM3, XMM4, $00
@@ -5878,6 +6004,7 @@ asm
         PADDD     XMM0, XMM2
         PMOVZXBD  XMM1, DWORD PTR [RCX + 4]
         PMOVZXBD  XMM2, DWORD PTR [RDX + 4]
+        POR       XMM1, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM1, XMM2
         CVTDQ2PS  XMM1, XMM1
         PSHUFD    XMM3, XMM4, $55
@@ -5888,6 +6015,7 @@ asm
         PACKUSDW  XMM0, XMM1
         PMOVZXBD  XMM1, DWORD PTR [RCX + 8]
         PMOVZXBD  XMM2, DWORD PTR [RDX + 8]
+        POR       XMM1, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM1, XMM2
         CVTDQ2PS  XMM1, XMM1
         PSHUFD    XMM3, XMM4, $AA
@@ -5897,6 +6025,7 @@ asm
         PADDD     XMM1, XMM2
         PMOVZXBD  XMM2, DWORD PTR [RCX + 12]
         PMOVZXBD  XMM3, DWORD PTR [RDX + 12]
+        POR       XMM2, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM2, XMM3
         CVTDQ2PS  XMM2, XMM2
         PSHUFD    XMM4, XMM4, $FF
@@ -5924,6 +6053,7 @@ asm
         CVTDQ2PS  XMM4, XMM4
         PMOVZXBD  XMM0, DWORD PTR [RCX]
         PMOVZXBD  XMM2, DWORD PTR [RDX]
+        POR       XMM0, DQWORD PTR [SSE_ALPHA_255_DWORD_ALIGNED]
         PSUBD     XMM0, XMM2
         CVTDQ2PS  XMM0, XMM0
         PSHUFD    XMM4, XMM4, $00
@@ -5953,6 +6083,8 @@ end;
 // - PMULHRSW is replaced by PMULHW, as in BlendRegEx_SSE2_Sanyin_2.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 {$if not defined(FPC)}
 procedure BlendLineEx_SSE2_Sanyin_2(Src, Dst: PColor32; Count: Integer; M: Cardinal);
@@ -5992,6 +6124,7 @@ asm
         PSRLW     XMM0, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -6004,6 +6137,7 @@ asm
         PSRLW     XMM2, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM2, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM2, XMM1
         PSLLW     XMM2, 3
         PMULHW    XMM2, XMM3
@@ -6037,6 +6171,7 @@ asm
         PSRLW     XMM0, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -6067,6 +6202,7 @@ asm
         PSRLW     XMM0, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -6113,6 +6249,7 @@ asm
         PSRLW     XMM0, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -6125,6 +6262,7 @@ asm
         PSRLW     XMM2, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM2, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM2, XMM1
         PSLLW     XMM2, 3
         PMULHW    XMM2, XMM3
@@ -6158,6 +6296,7 @@ asm
         PSRLW     XMM0, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -6188,6 +6327,7 @@ asm
         PSRLW     XMM0, 8
         PUNPCKLBW XMM1, XMM1
         PSRLW     XMM1, 8
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PSLLW     XMM0, 3
         PMULHW    XMM0, XMM2
@@ -6542,6 +6682,8 @@ end;
 //   without them.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendLineEx_SSE2_Sanyin_SkipTransp(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 asm
@@ -6584,6 +6726,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6604,6 +6747,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6633,6 +6777,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6657,6 +6802,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6706,6 +6852,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6726,6 +6873,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6755,6 +6903,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6779,6 +6928,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6803,6 +6953,8 @@ end;
 //   without them.
 //
 // - FPC is not supported.
+//
+// - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendLineEx_SSE41_Sanyin_SkipTransp(Src, Dst: PColor32; Count: Integer; M: Cardinal);
 asm
@@ -6841,6 +6993,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED] // Source alpha channel = 255
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6861,6 +7014,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6890,6 +7044,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6914,6 +7069,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6959,6 +7115,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -6979,6 +7136,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -7008,6 +7166,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3
@@ -7032,6 +7191,7 @@ asm
         PSLLW     XMM3, 8
         PSUBW     XMM3, XMM1
         PADDW     XMM3, DQWORD PTR [SSE_00800080_ALIGNED] // XMM3 <- B * 255 + 128
+        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PSUBW     XMM0, XMM1
         PMULLW    XMM0, XMM2
         PADDW     XMM0, XMM3

@@ -208,6 +208,9 @@ procedure LCD_RGB_FULL_MASK_ALIGNED;
 // Words 3 and 7 = $00FF (alpha weight 255)
 procedure SCALEMEMS_ALPHA_WEIGHT_ALIGNED;
 
+// 1 x 255 in the alpha dword of a pixel unpacked to dwords
+procedure SSE_ALPHA_255_DWORD_ALIGNED;
+
 // 16 x $80
 procedure SSE_80808080_ALIGNED;
 
@@ -656,6 +659,17 @@ asm
 {$endif}
   db 0, 0, 0, 0, 0, 0, $FF, 0
   db 0, 0, 0, 0, 0, 0, $FF, 0
+end;
+
+// 1 x 255 in the alpha dword of a pixel unpacked to dwords
+procedure SSE_ALPHA_255_DWORD_ALIGNED; {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
+asm
+{$ifdef FPC}
+  ALIGN 16
+{$else}
+  .ALIGN 16
+{$endif}
+  dd 0, 0, 0, 255
 end;
 
 // 16 x $80
