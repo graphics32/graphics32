@@ -43,14 +43,17 @@ type
     procedure TestProfilerPauseResume;
     procedure TestProfilerExceptionSafety;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
+    procedure TestBlendRegistryProfiling;
   end;
 
 implementation
 
 uses
   GR32_System,
+  GR32_Blend,
   GR32.CPUID,
   SysUtils,
+  IniFiles,
   IOUtils,
   Math;
 
@@ -564,6 +567,25 @@ begin
     CheckSame(@WorkFast, PPointer(@@Proc1)^);
     CheckTrue(FileExists(TBindingProfiler.CurrentCacheFileName), 'Cache INI file should exist');
 
+    // Verify compact hashed signature format (v<version>:<16-hex>) and best-first ordering
+    var Ini := TMemIniFile.Create(TBindingProfiler.CurrentCacheFileName);
+    var Keys := TStringList.Create;
+    try
+      var Section := FRegistry.Name + '.PersistTest';
+      var Sig := Ini.ReadString(Section, 'Signature', '');
+      CheckEquals('v0:', Copy(Sig, 1, 3), 'Signature should start with version prefix');
+      CheckEquals(3 + 16, Length(Sig), 'Signature should be v<version>:<16-hex-hash>');
+
+      Ini.ReadSection(Section, Keys);
+      CheckEquals(3, Keys.Count);
+      CheckEquals('Signature', Keys[0]);
+      CheckEquals('Fast', Keys[1], 'Fastest variant should be listed first');
+      CheckEquals('Slow', Keys[2], 'Slower variant should be listed after faster variant');
+    finally
+      Keys.Free;
+      Ini.Free;
+    end;
+
     // Simulate a fresh run by clearing the registry and re-registering the same binding
     FRegistry.Clear;
     var Proc2: TWorkProc := nil;
@@ -759,6 +781,51 @@ begin
   finally
     CPU := SaveCPU;
   end;
+end;
+
+procedure TTestBindings.TestBlendRegistryProfiling;
+var
+  Binding: IBindingInfo;
+  Info: IFunctionInfo;
+  SupportedCount, ProfiledBindings: Integer;
+begin
+  // Every binding in BlendRegistry should have a registered benchmark and name
+  for Binding in BlendRegistry do
+  begin
+    CheckTrue(Binding.HasName, 'BlendRegistry binding missing name');
+    CheckTrue(Assigned(Binding.Benchmark), 'BlendRegistry binding missing benchmark: ' + Binding.Name);
+  end;
+
+  // Profile all BlendRegistry bindings into the temporary test cache
+  TBindingProfiler.ClearCache;
+  TFunctionRegistry.EnsureProfiled;
+  BlendRegistry.RebindAll;
+
+  ProfiledBindings := 0;
+  for Binding in BlendRegistry do
+  begin
+    SupportedCount := 0;
+    for Info in Binding do
+    begin
+      if (Info.InstructionSupport - [isReference] <= CPU.InstructionSupport) then
+        Inc(SupportedCount);
+    end;
+
+    if (SupportedCount >= 2) then
+    begin
+      Inc(ProfiledBindings);
+      for Info in Binding do
+      begin
+        if (Info.InstructionSupport - [isReference] <= CPU.InstructionSupport) then
+        begin
+          CheckTrue(Info.HasProfileScore, Format('Missing profile score for %s.%s', [Binding.Name, Info.Name]));
+          CheckTrue(Info.ProfileScore > 0, Format('Non-positive profile score for %s.%s', [Binding.Name, Info.Name]));
+        end;
+      end;
+    end;
+  end;
+
+  CheckTrue(ProfiledBindings >= 20, Format('Expected >= 20 profiled BlendRegistry bindings, got %d', [ProfiledBindings]));
 end;
 
 initialization

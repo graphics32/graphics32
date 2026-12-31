@@ -244,6 +244,26 @@ begin
   end;
 end;
 
+procedure SortCandidatesByScore(var Arr: TArray<IFunctionInfo>);
+var
+  i, j: Integer;
+  Key: IFunctionInfo;
+begin
+  for i := 1 to High(Arr) do
+  begin
+    Key := Arr[i];
+    j := i - 1;
+    while (j >= 0) and
+          ((Arr[j].ProfileScore > Key.ProfileScore) or
+           ((Arr[j].ProfileScore = Key.ProfileScore) and (CompareStr(Arr[j].Name, Key.Name) > 0))) do
+    begin
+      Arr[j + 1] := Arr[j];
+      Dec(j);
+    end;
+    Arr[j + 1] := Key;
+  end;
+end;
+
 //------------------------------------------------------------------------------
 //
 //      TBindingProfilerSession
@@ -638,6 +658,7 @@ var
   Info: IFunctionInfo;
   List: TList<IFunctionInfo>;
   Entries: TArray<string>;
+  RawKey: string;
   i: Integer;
 begin
   Candidates := nil;
@@ -673,9 +694,11 @@ begin
 
     SortStringsOrdinal(Entries);
 
-    Signature := 'v' + IntToStr(Binding.BenchmarkVersion);
+    RawKey := '';
     for i := 0 to High(Entries) do
-      Signature := Signature + '|' + Entries[i];
+      RawKey := RawKey + '|' + Entries[i];
+
+    Signature := 'v' + IntToStr(Binding.BenchmarkVersion) + ':' + IntToHex(FNV1a64(UTF8String(RawKey)), 16);
 
     Result := True;
   finally
@@ -780,10 +803,11 @@ begin
 
   Binding.ProfiledSignature := Signature;
 
-  // Record in INI cache
+  // Record in INI cache, sorted best (lowest score) first
   EnsureCacheLoaded;
   if (FCacheIni <> nil) then
   begin
+    SortCandidatesByScore(Candidates);
     Section := GetSectionName(Registry, Binding);
     FCacheIni.EraseSection(Section);
     FCacheIni.WriteString(Section, 'Signature', Signature);

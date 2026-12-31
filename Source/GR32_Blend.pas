@@ -617,6 +617,697 @@ end;
 
 //------------------------------------------------------------------------------
 //
+//      Binding profiler benchmarks
+//
+//------------------------------------------------------------------------------
+{$if defined(BINDING_PROFILING)}
+const
+  // Pixel counts sized to fit in L1/L2 cache while giving each Profiler.Next
+  // sample >= ~15-20 us even for the fastest SIMD variants (minimizing 100 ns
+  // timer quantization noise) and keeping cold-start profiling fast.
+  BENCHMARK_REG_COUNT = 16384;
+  BENCHMARK_LINE_SLICE = 4096;
+  BENCHMARK_LINE_SLICES = 16;
+  BENCHMARK_LINE_COUNT = BENCHMARK_LINE_SLICE * BENCHMARK_LINE_SLICES;
+
+var
+  // Sink variable to prevent dead-code elimination of pure function results.
+  BenchmarkSink: Cardinal;
+
+// Populates a deterministic, representative pixel buffer containing runs of
+// transparent (A=0), opaque (A=255), and semi-transparent (A=1..254) pixels
+// with varied RGB channels. When Premultiplied is True, RGB <= A is enforced.
+procedure InitBenchmarkColors(Dest: PColor32; Count: Integer; Seed: Cardinal; Premultiplied: Boolean = False);
+var
+  i: Integer;
+  State: Cardinal;
+  A, R, G, B: Byte;
+begin
+  State := Seed;
+  for i := 0 to Count - 1 do
+  begin
+    // xorshift32 PRNG
+    State := State xor (State shl 13);
+    State := State xor (State shr 17);
+    State := State xor (State shl 5);
+
+    // 16-pixel runs: 12.5% transparent, 12.5% opaque, 75% semi-transparent
+    case (i shr 4) and 7 of
+      0: A := 0;
+      1: A := 255;
+    else
+      // Map to 1..254 so general-case alpha path is exercised
+      A := Byte(1 + ((State shr 24) mod 254));
+    end;
+
+    R := Byte(State shr 16);
+    G := Byte(State shr 8);
+    B := Byte(State);
+
+    if Premultiplied then
+    begin
+      R := MulDiv255Table[R, A];
+      G := MulDiv255Table[G, A];
+      B := MulDiv255Table[B, A];
+    end;
+
+    Dest^ := (Cardinal(A) shl 24) or (Cardinal(R) shl 16) or (Cardinal(G) shl 8) or Cardinal(B);
+    Inc(Dest);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendReg (two TColor32 arguments)
+// Shared by: BlendReg, MergeReg, ColorMax, ColorMin, ColorAverage, ColorAdd,
+//   ColorSub, ColorDiv, ColorModulate, ColorDifference, ColorExclusion,
+//   ColorScreen, ColorDodge, ColorBurn, BlendColorAdd, BlendColorModulate
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendReg(const Profiler: IBindingProfiler);
+var
+  Src, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendReg;
+  i: Integer;
+  Acc: Cardinal;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(Dst), BENCHMARK_REG_COUNT, $2468ACE1);
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TBlendReg(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Acc := Acc xor Proc(Src[i], Dst[i]);
+    end;
+    BenchmarkSink := Acc;
+  finally
+    FreeMem(Dst);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendReg with weight 0..255 as 2nd parameter
+// Used by: ColorScale
+//------------------------------------------------------------------------------
+procedure Benchmark_ColorScale(const Profiler: IBindingProfiler);
+var
+  Src: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendReg;
+  i: Integer;
+  Acc: Cardinal;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TBlendReg(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Acc := Acc xor Proc(Src[i], Cardinal(i) and $FF);
+    end;
+    BenchmarkSink := Acc;
+  finally
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendMem
+// Shared by: BlendMem, MergeMem
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendMem(const Profiler: IBindingProfiler);
+var
+  Src, DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendMem;
+  i: Integer;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendMem(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Proc(Src[i], Dst[i]);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendMems
+// Shared by: BlendMems, MergeMems
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendMems(const Profiler: IBindingProfiler);
+const
+  ForegroundColors: array[0..3] of TColor32 = (
+    $804080C0, // semi-transparent
+    $C0A06020, // semi-transparent
+    $FF20C040, // opaque
+    $40E020A0  // semi-transparent
+  );
+var
+  DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendMems;
+  s: Integer;
+begin
+  GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendMems(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(ForegroundColors[s and 3], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendLine
+// Shared by: BlendLine, MergeLine
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendLine(const Profiler: IBindingProfiler);
+var
+  Src, DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendLine;
+  s: Integer;
+begin
+  GetMem(Src, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_LINE_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendLine(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendRegEx / TCombineReg
+// Shared by: BlendRegEx, MergeRegEx, CombineReg
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendRegEx(const Profiler: IBindingProfiler);
+var
+  Src, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendRegEx;
+  i: Integer;
+  Acc: Cardinal;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(Dst), BENCHMARK_REG_COUNT, $2468ACE1);
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TBlendRegEx(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Acc := Acc xor Proc(Src[i], Dst[i], Cardinal(i) and $FF);
+    end;
+    BenchmarkSink := Acc;
+  finally
+    FreeMem(Dst);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendMemEx / TCombineMem
+// Shared by: BlendMemEx, MergeMemEx, CombineMem
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendMemEx(const Profiler: IBindingProfiler);
+var
+  Src, DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendMemEx;
+  i: Integer;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendMemEx(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Proc(Src[i], Dst[i], Cardinal(i) and $FF);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendLineEx / TCombineLine
+// Shared by: BlendLineEx, MergeLineEx, CombineLine
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendLineEx(const Profiler: IBindingProfiler);
+const
+  MasterAlphas: array[0..3] of Cardinal = ($80, $C0, $40, $FF);
+var
+  Src, DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendLineEx;
+  s: Integer;
+begin
+  GetMem(Src, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_LINE_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendLineEx(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE, MasterAlphas[s and 3]);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendRegRGB
+// Used by: BlendRegRGB
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendRegRGB(const Profiler: IBindingProfiler);
+var
+  Src, Dst, Weights: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendRegRGB;
+  i: Integer;
+  Acc: Cardinal;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Weights, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(Dst), BENCHMARK_REG_COUNT, $2468ACE1);
+    for i := 0 to BENCHMARK_REG_COUNT - 1 do
+      Weights[i] := (Cardinal(i) * $00010307) and $00FFFFFF;
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TBlendRegRGB(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Acc := Acc xor Proc(Src[i], Dst[i], Weights[i]);
+    end;
+    BenchmarkSink := Acc;
+  finally
+    FreeMem(Weights);
+    FreeMem(Dst);
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TBlendMemRGB
+// Used by: BlendMemRGB
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendMemRGB(const Profiler: IBindingProfiler);
+var
+  Src, DstInit, Dst, Weights: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendMemRGB;
+  i: Integer;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Weights, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
+    for i := 0 to BENCHMARK_REG_COUNT - 1 do
+      Weights[i] := (Cardinal(i) * $00010307) and $00FFFFFF;
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendMemRGB(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        Proc(Src[i], Dst[i], Weights[i]);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Weights);
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Src);
+  end;
+end;
+
+{$IFDEF TEST_BLENDMEMRGB128SSE4}
+//------------------------------------------------------------------------------
+// TBlendMemRGB128
+// Used by: BlendMemRGB128
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendMemRGB128(const Profiler: IBindingProfiler);
+var
+  Src, DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendMemRGB128;
+  i: Integer;
+  W: UInt64;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendMemRGB128(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+      begin
+        W := (UInt64(Byte(i * 3)) shl 32) or (UInt64(Byte(i * 5)) shl 16) or UInt64(Byte(i * 7));
+        Proc(Src[i], Dst[i], W);
+      end;
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Src);
+  end;
+end;
+{$ENDIF}
+
+//------------------------------------------------------------------------------
+// TBlendLineRGB
+// Used by: BlendLineRGB
+//------------------------------------------------------------------------------
+procedure Benchmark_BlendLineRGB(const Profiler: IBindingProfiler);
+const
+  Color = $FF204080;
+var
+  Weights: PByteArray;
+  DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TBlendLineRGB;
+  i, s: Integer;
+begin
+  // + 4 bytes padding so 32-bit reads at the end of the weight stream are safe
+  GetMem(Weights, BENCHMARK_LINE_COUNT * 3 + 4);
+  GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    for i := 0 to BENCHMARK_LINE_COUNT * 3 + 3 do
+      case (i div 24) and 3 of
+        0: Weights[i] := 0;
+        1: Weights[i] := $FF;
+      else
+        Weights[i] := Byte(i * 37);
+      end;
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TBlendLineRGB(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(@Weights[s * BENCHMARK_LINE_SLICE * 3], @Dst[s * BENCHMARK_LINE_SLICE], Color, BENCHMARK_LINE_SLICE);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+    FreeMem(Weights);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TLightenReg
+// Used by: LightenReg
+//------------------------------------------------------------------------------
+procedure Benchmark_LightenReg(const Profiler: IBindingProfiler);
+var
+  Src: PColor32Array;
+  RawProc: Pointer;
+  Proc: TLightenReg;
+  i: Integer;
+  Acc: Cardinal;
+begin
+  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
+
+    Acc := 0;
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TLightenReg(RawProc);
+      for i := 0 to BENCHMARK_REG_COUNT - 1 do
+        // Exercise both darkening (negative) and lightening (positive) amounts
+        Acc := Acc xor Proc(Src[i], (i and $1FF) - 255);
+    end;
+    BenchmarkSink := Acc;
+  finally
+    FreeMem(Src);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TScaleMems
+// Used by: ScaleMems
+//------------------------------------------------------------------------------
+procedure Benchmark_ScaleMems(const Profiler: IBindingProfiler);
+const
+  Weights: array[0..3] of Cardinal = ($40, $80, $C0, $E0);
+var
+  DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TScaleMems;
+  s: Integer;
+begin
+  GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TScaleMems(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(@Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE, Weights[s and 3]);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TPremultiplyMem
+// Shared by: PremultiplyMem, UnpremultiplyMem
+//------------------------------------------------------------------------------
+procedure Benchmark_PremultiplyMem(const Profiler: IBindingProfiler);
+var
+  DstInit, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TPremultiplyMem;
+  s: Integer;
+begin
+  GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    // Use valid premultiplied colors (R, G, B <= A) so both Premultiply and
+    // Unpremultiply operate on realistic in-range channel values.
+    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1, True);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Profiler.Pause;
+      Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+      Profiler.Resume;
+
+      Proc := TPremultiplyMem(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(@Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(DstInit);
+  end;
+end;
+
+//------------------------------------------------------------------------------
+// TPremultiplyLine
+// Shared by: PremultiplyLine, UnpremultiplyLine
+//------------------------------------------------------------------------------
+procedure Benchmark_PremultiplyLine(const Profiler: IBindingProfiler);
+var
+  Src, Dst: PColor32Array;
+  RawProc: Pointer;
+  Proc: TPremultiplyLine;
+  s: Integer;
+begin
+  GetMem(Src, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
+  try
+    InitBenchmarkColors(PColor32(Src), BENCHMARK_LINE_COUNT, $13579BDF, True);
+
+    while Profiler.Next(RawProc) do
+    begin
+      Proc := TPremultiplyLine(RawProc);
+      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+        Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+    end;
+    BenchmarkSink := Dst[0];
+  finally
+    FreeMem(Dst);
+    FreeMem(Src);
+  end;
+end;
+
+procedure RegisterBenchmarks;
+begin
+  BlendRegistry[@@BlendReg].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@BlendMem].RegisterBenchmark(Benchmark_BlendMem);
+  BlendRegistry[@@BlendMems].RegisterBenchmark(Benchmark_BlendMems);
+  BlendRegistry[@@BlendLine].RegisterBenchmark(Benchmark_BlendLine);
+  BlendRegistry[@@BlendRegEx].RegisterBenchmark(Benchmark_BlendRegEx);
+  BlendRegistry[@@BlendMemEx].RegisterBenchmark(Benchmark_BlendMemEx);
+  BlendRegistry[@@BlendLineEx].RegisterBenchmark(Benchmark_BlendLineEx);
+  BlendRegistry[@@BlendRegRGB].RegisterBenchmark(Benchmark_BlendRegRGB);
+  BlendRegistry[@@BlendMemRGB].RegisterBenchmark(Benchmark_BlendMemRGB);
+{$IFDEF TEST_BLENDMEMRGB128SSE4}
+  BlendRegistry[@@BlendMemRGB128].RegisterBenchmark(Benchmark_BlendMemRGB128);
+{$ENDIF}
+  BlendRegistry[@@BlendLineRGB].RegisterBenchmark(Benchmark_BlendLineRGB);
+
+  BlendRegistry[@@MergeReg].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@MergeMem].RegisterBenchmark(Benchmark_BlendMem);
+  BlendRegistry[@@MergeMems].RegisterBenchmark(Benchmark_BlendMems);
+  BlendRegistry[@@MergeLine].RegisterBenchmark(Benchmark_BlendLine);
+  BlendRegistry[@@MergeRegEx].RegisterBenchmark(Benchmark_BlendRegEx);
+  BlendRegistry[@@MergeMemEx].RegisterBenchmark(Benchmark_BlendMemEx);
+  BlendRegistry[@@MergeLineEx].RegisterBenchmark(Benchmark_BlendLineEx);
+
+  BlendRegistry[@@CombineReg].RegisterBenchmark(Benchmark_BlendRegEx);
+  BlendRegistry[@@CombineMem].RegisterBenchmark(Benchmark_BlendMemEx);
+  BlendRegistry[@@CombineLine].RegisterBenchmark(Benchmark_BlendLineEx);
+
+  BlendRegistry[@@ColorMax].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorMin].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorAverage].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorAdd].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorSub].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorDiv].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorModulate].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorDifference].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorExclusion].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorScale].RegisterBenchmark(Benchmark_ColorScale);
+  BlendRegistry[@@ColorScreen].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorDodge].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@ColorBurn].RegisterBenchmark(Benchmark_BlendReg);
+
+  BlendRegistry[@@BlendColorAdd].RegisterBenchmark(Benchmark_BlendReg);
+  BlendRegistry[@@BlendColorModulate].RegisterBenchmark(Benchmark_BlendReg);
+
+  BlendRegistry[@@LightenReg].RegisterBenchmark(Benchmark_LightenReg);
+  BlendRegistry[@@ScaleMems].RegisterBenchmark(Benchmark_ScaleMems);
+
+  BlendRegistry[@@PremultiplyMem].RegisterBenchmark(Benchmark_PremultiplyMem);
+  BlendRegistry[@@UnpremultiplyMem].RegisterBenchmark(Benchmark_PremultiplyMem);
+  BlendRegistry[@@PremultiplyLine].RegisterBenchmark(Benchmark_PremultiplyLine);
+  BlendRegistry[@@UnpremultiplyLine].RegisterBenchmark(Benchmark_PremultiplyLine);
+end;
+{$ifend}
+
+
+//------------------------------------------------------------------------------
+//
 //      Function bindings
 //
 //------------------------------------------------------------------------------
@@ -672,6 +1363,10 @@ begin
   BlendRegistry.RegisterBinding(@@UnpremultiplyMem,                     'UnpremultiplyMem');
   BlendRegistry.RegisterBinding(@@PremultiplyLine,                      'PremultiplyLine');
   BlendRegistry.RegisterBinding(@@UnpremultiplyLine,                    'UnpremultiplyLine');
+
+{$if defined(BINDING_PROFILING)}
+  RegisterBenchmarks;
+{$ifend}
 end;
 
 var
@@ -690,14 +1385,14 @@ end;
 //------------------------------------------------------------------------------
 
 initialization
-  BlendRegistry.RebindAll;
-
   MakeMergeTables;
 
   AlphaTable := nil;
 
   if (isSSE2 in CPU.InstructionSupport) then
     GenAlphaTable;
+
+  BlendRegistry.RebindAll;
 
 finalization
   FreeAlphaTable;
