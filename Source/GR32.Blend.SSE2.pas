@@ -3639,18 +3639,21 @@ asm
 
         // Test if:
         // - Weight is 0 (i.e. clear RGB to zero)
-        // - Weight is 255 (i.e. no scale)
-        AND       ECX, $000000FF
+        // - Weight >= 255 (i.e. no scale)
+        TEST      ECX, ECX
         JZ        @Clear
-        TEST      ECX, $000000FF
-        JE        @Done
+        CMP       ECX, 255
+        JAE       @Done
 
         PXOR      XMM2, XMM2
 
-        // Duplicate Weight into 8 words so we can process two pixels at a time
+        // Duplicate Weight into 8 words so we can process two pixels at a time,
+        // with Alpha lanes set to 256 ($0100) so (A * 256) shr 8 leaves Alpha unchanged.
         MOVD      XMM0, ECX                     // XMM0 <- (00 00 00 00 00 00 00 WW)
         PSHUFLW   XMM0, XMM0, 0                 //         (00 WW 00 WW 00 WW 00 WW)
-        PSHUFD    XMM0, XMM0, 0                 //         (00 WW 00 WW 00 WW 00 WW)*2
+        MOV       ECX, $0100
+        PINSRW    XMM0, ECX, 3                  //         (01 00 00 WW 00 WW 00 WW)
+        PSHUFD    XMM0, XMM0, $44               //         (01 00 00 WW 00 WW 00 WW)*2
 
   // Test for odd/even count
         TEST      EDX, 1
@@ -3730,23 +3733,27 @@ asm
 
 
         // Test the counter for zero or negativity
-        TEST      RDX, RDX
+        TEST      EDX, EDX
         JLE       @Done
+        MOVSXD    RDX, EDX
 
         // Test if:
         // - Weight is 0 (i.e. clear RGB to zero)
-        // - Weight is 255 (i.e. no scale)
-        AND       R8D, $000000FF
+        // - Weight >= 255 (i.e. no scale)
+        TEST      R8D, R8D
         JZ        @Clear
-        TEST      R8D, $000000FF
-        JE        @Done
+        CMP       R8D, 255
+        JAE       @Done
 
         PXOR      XMM2, XMM2
 
-        // Duplicate Weight into 8 words so we can process two pixels at a time
+        // Duplicate Weight into 8 words so we can process two pixels at a time,
+        // with Alpha lanes set to 256 ($0100) so (A * 256) shr 8 leaves Alpha unchanged.
         MOVD      XMM0, R8D                     // XMM0 <- (00 00 00 00 00 00 00 WW)
         PSHUFLW   XMM0, XMM0, 0                 //         (00 WW 00 WW 00 WW 00 WW)
-        PSHUFD    XMM0, XMM0, 0                 //         (00 WW 00 WW 00 WW 00 WW)*2
+        MOV       R8D, $0100
+        PINSRW    XMM0, R8D, 3                  //         (01 00 00 WW 00 WW 00 WW)
+        PSHUFD    XMM0, XMM0, $44               //         (01 00 00 WW 00 WW 00 WW)*2
 
   // Test for odd/even count
         TEST      EDX, 1
@@ -3812,10 +3819,10 @@ asm
         RET
 
 @Clear:
-  // Clear RGB, leave A as-is
-        MOV       ECX, DWORD PTR [RCX]
-        AND       ECX, $FF000000
-        MOV       DWORD PTR [RCX], ECX
+  // Clear RGB, leave A as-is (use EAX so we don't clobber Dst pointer in RCX)
+        MOV       EAX, DWORD PTR [RCX]
+        AND       EAX, $FF000000
+        MOV       DWORD PTR [RCX], EAX
         ADD       RCX, 4
         DEC       RDX
         JNZ       @Clear
