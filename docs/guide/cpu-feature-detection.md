@@ -49,3 +49,8 @@ The complete list is defined in the `GR32.CPUID` unit.
 To test for support of a certain CPU feature, use the `InstructionSupport` member of the global `CPU` variable (it’s a record):
 
 <<< @/snippets/InstructionSupport.pas
+
+### See Also
+
+- [Function Bindings](/guide/function-bindings) — How Graphics32 binds CPU-specific implementations at run time and profiles variants automatically.
+- [SIMD Optimizations](/guide/simd-optimizations)

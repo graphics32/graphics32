@@ -1,4 +1,4 @@
-# Alpha composition
+# Alpha Composition
 
 **Alpha composition**, or **alpha blending** as it is perhaps better known, is the process of combining one image with another while taking the transparency of the images into account.
 
@@ -22,6 +22,11 @@ In most cases this alpha calculation only makes sense when the background is opa
 The **Blend** operation is almost exclusively used when drawing onto an opaque (i.e. non-transparent) background.
 
 If you are drawing onto a semi-transparent background then the **Merge** operation is most likely what you want to use.
+:::
+
+::: warning
+As noted above the **Blend** operation *assumes* that the background alpha is 255. In return it *guarantees* that the result alpha will also be 255.
+If the background alpha is **not 255**, then the result alpha is **undefined**. The result alpha might be calculated using the formula above or it might not; It's entirely up to the blend implementation.
 :::
 
 ## Merge

@@ -93,6 +93,7 @@ const conceptItems = [
   { text: 'Back-Ends', link: '/guide/back-ends' },
   { text: 'CPU Feature Detection', link: '/guide/cpu-feature-detection' },
   { text: 'SIMD Optimizations', link: '/guide/simd-optimizations' },
+  { text: 'Function Bindings', link: '/guide/function-bindings' },
   { text: 'Repaint Optimization', link: '/guide/repaint-optimization' },
   { text: 'Vectorial Polygon Rasterizer', link: '/guide/vpr' },
   {

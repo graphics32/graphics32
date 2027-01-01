@@ -71,3 +71,13 @@
 main img:not(.hero-slide img) {
   cursor: pointer;
 }
+
+/* Prevent VitePress .vp-doc typography rules from clipping Mermaid node/edge labels */
+.vp-doc .mermaid p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.vp-doc .mermaid foreignObject {
+  overflow: visible;
+}

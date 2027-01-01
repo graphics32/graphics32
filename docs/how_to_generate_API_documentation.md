@@ -376,6 +376,7 @@ Below is the complete, canonical list of all Pascal source units in `Source/`. A
 
 - [x] **GR32**
 - [x] **GR32.BigEndian**: `docs/api/GR32.BigEndian/index.md`
+- [x] **GR32.Bindings.Profiler**: `docs/api/GR32.Bindings.Profiler/index.md`
 - [ ] **GR32.Blend.Assembler** (document only at unit level)
 - [ ] **GR32.Blend.Modes**
 - [x] **GR32.Blend.Modes.Extra**: `docs/api/GR32.Blend.Modes.Extra/index.md` (document only at unit level)
@@ -435,7 +436,7 @@ Below is the complete, canonical list of all Pascal source units in `Source/`. A
 - [x] **GR32_Backends_Generic**: `docs/api/GR32_Backends_Generic/index.md`
 - [x] **GR32_Backends_LCL_Win**: `docs/api/GR32_Backends_LCL_Win/index.md`
 - [x] **GR32_Backends_VCL**: `docs/api/GR32_Backends_VCL/index.md`
-- [ ] **GR32_Bindings**
+- [x] **GR32_Bindings**: `docs/api/GR32_Bindings/index.md`
 - [x] **GR32_Blend**: `docs/api/GR32_Blend/index.md`
 - [ ] **GR32_Blurs** (document only at unit level)
 - [x] **GR32_Brushes**: `docs/api/GR32_Brushes/index.md`

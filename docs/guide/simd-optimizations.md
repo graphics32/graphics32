@@ -27,3 +27,8 @@ The support for MMX optimizations can be controlled with the `OMIT_MMX` compiler
 ::: info Note
 As all x86 64-bit processors feature the SSE2 instructions, `OMIT_MMX` is defined by default when targeting that platform. This not only results in better performance, but also in smaller executables.
 :::
+
+### See Also
+
+- [Function Bindings](/guide/function-bindings) — How SIMD and Pascal implementations are registered, prioritized, and profiled at run time.
+- [CPU Feature Detection](/guide/cpu-feature-detection)
