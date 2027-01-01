@@ -2,59 +2,33 @@ object MainForm: TMainForm
   Left = 350
   Top = 156
   Caption = 'Graphics32 Text Rendering'
-  ClientHeight = 620
+  ClientHeight = 585
   ClientWidth = 783
   Color = clBtnFace
   ParentFont = True
+  OldCreateOrder = True
   Position = poScreenCenter
   ShowHint = True
   OnCreate = FormCreate
   OnDestroy = FormDestroy
   OnResize = DoLayoutAndRender
   OnShow = DoLayoutAndRender
-  TextHeight = 15
-  object PnlImage: TPanel
-    Left = 341
-    Top = 0
-    Width = 442
-    Height = 597
-    Align = alClient
-    BevelOuter = bvNone
-    ParentBackground = False
-    TabOrder = 0
-    object Img: TImage32
-      Left = 0
-      Top = 0
-      Width = 442
-      Height = 597
-      Cursor = crCross
-      Align = alClient
-      Bitmap.ResamplerClassName = 'TNearestResampler'
-      BitmapAlign = baTopLeft
-      Color = clWhite
-      ParentColor = False
-      Scale = 1.000000000000000000
-      ScaleMode = smNormal
-      TabOrder = 0
-      OnClick = ImgClick
-      OnMouseMove = ImgMouseMove
-      OnMouseLeave = ImgMouseLeave
-    end
-  end
+  PixelsPerInch = 96
+  TextHeight = 13
   object PnlControl: TPanel
     Left = 0
     Top = 0
     Width = 341
-    Height = 597
+    Height = 562
     Align = alLeft
     BevelOuter = bvNone
     ParentBackground = False
-    TabOrder = 1
+    TabOrder = 0
     object GroupBoxRendering: TGroupBox
       Left = 185
       Top = 0
       Width = 156
-      Height = 597
+      Height = 562
       Align = alClient
       Caption = ' Rendering '
       DoubleBuffered = True
@@ -63,9 +37,9 @@ object MainForm: TMainForm
       TabOrder = 0
       object RadioGroupMethod: TRadioGroup
         Left = 2
-        Top = 150
+        Top = 127
         Width = 152
-        Height = 98
+        Height = 92
         Align = alTop
         Caption = 'Sub-pixel rendering'
         ItemIndex = 0
@@ -76,73 +50,53 @@ object MainForm: TMainForm
         ParentBackground = False
         TabOrder = 0
         OnClick = RadioGroupMethodClick
+        ExplicitTop = 133
       end
       object GroupBoxOpenType: TGroupBox
         Left = 2
-        Top = 248
+        Top = 219
         Width = 152
-        Height = 100
+        Height = 130
         Align = alTop
         Caption = 'OpenType features'
         ParentBackground = False
-        TabOrder = 4
-        object CheckBoxLigatures: TCheckBox
+        TabOrder = 3
+        ExplicitTop = 279
+        object OFeatureList: TCheckListBox
           Left = 2
-          Top = 17
+          Top = 15
           Width = 148
-          Height = 19
-          Align = alTop
-          Caption = 'Ligatures (liga)'
-          Checked = True
-          State = cbChecked
+          Height = 113
+          OnClickCheck = DoLayoutAndRender
+          Align = alClient
+          ItemHeight = 13
+          Items.Strings = (
+            '(liga) Ligatures '
+            '(smcp) Small caps '
+            '(swsh) Swash '
+            '(frac) Fractions '
+            '(clig) Contextual ligatures  '
+            '(calt) Contextual alternates '
+            '(kern) Kerning')
           TabOrder = 0
-          OnClick = DoLayoutAndRender
-        end
-        object CheckBoxSmallCaps: TCheckBox
-          Left = 2
-          Top = 36
-          Width = 148
-          Height = 19
-          Align = alTop
-          Caption = 'Small caps (smcp)'
-          TabOrder = 1
-          OnClick = DoLayoutAndRender
-        end
-        object CheckBoxSwash: TCheckBox
-          Left = 2
-          Top = 55
-          Width = 148
-          Height = 19
-          Align = alTop
-          Caption = 'Swash (swsh)'
-          TabOrder = 2
-          OnClick = DoLayoutAndRender
-        end
-        object CheckBoxFractions: TCheckBox
-          Left = 2
-          Top = 74
-          Width = 148
-          Height = 19
-          Align = alTop
-          Caption = 'Fractions (frac)'
-          TabOrder = 3
-          OnClick = DoLayoutAndRender
+          OnDblClick = OFeatureListDblClick
         end
       end
       object GroupBoxProvider: TGroupBox
         Left = 2
-        Top = 348
+        Top = 349
         Width = 152
         Height = 48
         Align = alTop
         Caption = 'Shaping provider'
         ParentBackground = False
-        TabOrder = 5
+        TabOrder = 4
+        ExplicitTop = 231
         object ComboBoxProvider: TComboBox
           Left = 2
-          Top = 17
+          Top = 15
           Width = 148
-          Height = 23
+          Height = 21
           Align = alTop
           Style = csDropDownList
           ItemIndex = 0
@@ -155,54 +109,21 @@ object MainForm: TMainForm
             'Uniscribe + GDI')
         end
       end
-      object PnlZoom: TPanel
-        Left = 2
-        Top = 396
-        Width = 152
-        Height = 199
-        Align = alClient
-        BorderWidth = 1
-        Caption = ' Rendering '
-        ParentBackground = False
-        TabOrder = 1
-        object PaintBox32: TPaintBox32
-          Left = 2
-          Top = 2
-          Width = 148
-          Height = 175
-          Align = alClient
-          TabOrder = 0
-        end
-        object TrackBarZoom: TTrackBar
-          Tag = 10
-          Left = 2
-          Top = 177
-          Width = 148
-          Height = 20
-          Align = alBottom
-          Max = 100
-          Min = 10
-          PageSize = 1
-          Position = 60
-          TabOrder = 1
-          TickMarks = tmBoth
-          TickStyle = tsNone
-          OnChange = TrackBarZoomChange
-        end
-      end
       object GroupBoxGamma: TGroupBox
         Left = 2
-        Top = 102
+        Top = 79
         Width = 152
         Height = 48
         Align = alTop
         Caption = 'Gamma'
         ParentBackground = False
-        TabOrder = 2
+        TabOrder = 1
+        Visible = False
+        ExplicitTop = 85
         object TrackBarGamma: TTrackBar
           Tag = 1000
           Left = 2
-          Top = 17
+          Top = 15
           Width = 148
           Height = 20
           Align = alTop
@@ -218,16 +139,16 @@ object MainForm: TMainForm
       end
       object GroupBoxClipping: TGroupBox
         Left = 2
-        Top = 17
+        Top = 15
         Width = 152
-        Height = 85
+        Height = 64
         Align = alTop
         Caption = 'Clipping'
         ParentBackground = False
-        TabOrder = 3
+        TabOrder = 2
         object CheckBoxClipRaster: TCheckBox
           Left = 2
-          Top = 36
+          Top = 34
           Width = 148
           Height = 19
           Align = alTop
@@ -237,7 +158,7 @@ object MainForm: TMainForm
         end
         object CheckBoxClipLayout: TCheckBox
           Left = 2
-          Top = 17
+          Top = 15
           Width = 148
           Height = 19
           Align = alTop
@@ -246,12 +167,55 @@ object MainForm: TMainForm
           OnClick = DoLayoutAndRender
         end
       end
+      object PnlZoom: TPanel
+        Left = 2
+        Top = 397
+        Width = 152
+        Height = 163
+        Align = alClient
+        BorderWidth = 1
+        Caption = ' Rendering '
+        ParentBackground = False
+        TabOrder = 5
+        ExplicitLeft = 0
+        ExplicitTop = 409
+        ExplicitWidth = 185
+        ExplicitHeight = 128
+        object PaintBox32: TPaintBox32
+          Left = 2
+          Top = 2
+          Width = 148
+          Height = 139
+          Align = alClient
+          TabOrder = 0
+          ExplicitWidth = 181
+          ExplicitHeight = 104
+        end
+        object TrackBarZoom: TTrackBar
+          Tag = 10
+          Left = 2
+          Top = 141
+          Width = 148
+          Height = 20
+          Align = alBottom
+          Max = 100
+          Min = 10
+          PageSize = 1
+          Position = 60
+          TabOrder = 1
+          TickMarks = tmBoth
+          TickStyle = tsNone
+          OnChange = TrackBarZoomChange
+          ExplicitTop = 106
+          ExplicitWidth = 181
+        end
+      end
     end
     object PanelLeft: TPanel
       Left = 0
       Top = 0
       Width = 185
-      Height = 597
+      Height = 562
       Align = alLeft
       BevelOuter = bvNone
       DoubleBuffered = True
@@ -269,7 +233,7 @@ object MainForm: TMainForm
         TabOrder = 0
         object LblFontInfo: TLabel
           Left = 2
-          Top = 17
+          Top = 15
           Width = 181
           Height = 30
           Align = alTop
@@ -282,7 +246,7 @@ object MainForm: TMainForm
         end
         object ButtonSelectFont: TButton
           Left = 2
-          Top = 47
+          Top = 45
           Width = 181
           Height = 25
           Align = alTop
@@ -293,16 +257,16 @@ object MainForm: TMainForm
       end
       object GroupBoxLayout: TGroupBox
         Left = 0
-        Top = 108
+        Top = 106
         Width = 185
-        Height = 464
-        Align = alClient
+        Height = 351
+        Align = alTop
         Caption = ' Layout '
         ParentBackground = False
         TabOrder = 1
         object CheckBoxSingleLine: TCheckBox
           Left = 2
-          Top = 221
+          Top = 219
           Width = 181
           Height = 19
           Align = alTop
@@ -312,7 +276,7 @@ object MainForm: TMainForm
         end
         object CheckBoxWordbreak: TCheckBox
           Left = 2
-          Top = 240
+          Top = 238
           Width = 181
           Height = 19
           Align = alTop
@@ -322,7 +286,7 @@ object MainForm: TMainForm
         end
         object CheckBoxKerning: TCheckBox
           Left = 2
-          Top = 259
+          Top = 257
           Width = 181
           Height = 19
           Align = alTop
@@ -332,7 +296,7 @@ object MainForm: TMainForm
         end
         object GroupBoxAlignHorizontal: TGroupBox
           Left = 2
-          Top = 17
+          Top = 15
           Width = 181
           Height = 48
           Align = alTop
@@ -341,7 +305,7 @@ object MainForm: TMainForm
           TabOrder = 3
           object PanelAlignHor: TPanel
             Left = 2
-            Top = 17
+            Top = 15
             Width = 177
             Height = 26
             Align = alTop
@@ -696,7 +660,7 @@ object MainForm: TMainForm
         end
         object GroupBoxAlignVertical: TGroupBox
           Left = 2
-          Top = 65
+          Top = 63
           Width = 181
           Height = 50
           Align = alTop
@@ -705,7 +669,7 @@ object MainForm: TMainForm
           TabOrder = 4
           object PanelAlignVer: TPanel
             Left = 2
-            Top = 17
+            Top = 15
             Width = 177
             Height = 26
             Align = alTop
@@ -974,7 +938,7 @@ object MainForm: TMainForm
         end
         object GroupBoxJustification: TGroupBox
           Left = 2
-          Top = 115
+          Top = 113
           Width = 181
           Height = 106
           Align = alTop
@@ -983,9 +947,9 @@ object MainForm: TMainForm
           TabOrder = 5
           object PanelJustification: TPanel
             Left = 2
-            Top = 17
+            Top = 15
             Width = 177
-            Height = 78
+            Height = 74
             Align = alTop
             AutoSize = True
             BevelOuter = bvNone
@@ -995,25 +959,25 @@ object MainForm: TMainForm
               Left = 0
               Top = 0
               Width = 177
-              Height = 15
+              Height = 13
               Align = alTop
               Alignment = taCenter
               Caption = 'Inter-character spacing'
-              ExplicitWidth = 122
+              ExplicitWidth = 113
             end
             object Label3: TLabel
               Left = 0
-              Top = 43
+              Top = 41
               Width = 177
-              Height = 15
+              Height = 13
               Align = alTop
               Alignment = taCenter
               Caption = 'Inter-word white-space factor'
-              ExplicitWidth = 157
+              ExplicitWidth = 145
             end
             object Shape1: TShape
               Left = 0
-              Top = 35
+              Top = 33
               Width = 177
               Height = 8
               Align = alTop
@@ -1028,7 +992,7 @@ object MainForm: TMainForm
             object TrackBarInterChar: TTrackBar
               Tag = 100
               Left = 0
-              Top = 15
+              Top = 13
               Width = 177
               Height = 20
               Align = alTop
@@ -1043,7 +1007,7 @@ object MainForm: TMainForm
             object TrackBarInterWordMax: TTrackBar
               Tag = 100
               Left = 0
-              Top = 58
+              Top = 54
               Width = 177
               Height = 20
               Align = alTop
@@ -1059,10 +1023,20 @@ object MainForm: TMainForm
             end
           end
         end
+        object CheckBoxRTL: TCheckBox
+          Left = 2
+          Top = 276
+          Width = 181
+          Height = 19
+          Align = alTop
+          Caption = 'RTL'
+          TabOrder = 6
+          OnClick = CheckBoxRTLClick
+        end
       end
       object ButtonExit: TButton
         Left = 0
-        Top = 572
+        Top = 537
         Width = 185
         Height = 25
         Align = alBottom
@@ -1075,29 +1049,96 @@ object MainForm: TMainForm
         Left = 0
         Top = 85
         Width = 185
-        Height = 23
+        Height = 21
         Align = alTop
         Style = csDropDownList
-        ItemIndex = 0
         TabOrder = 3
-        Text = 'Lorem ipsum'
-        OnChange = DoLayoutAndRender
-        Items.Strings = (
-          'Lorem ipsum'
-          'Moby Dick'
-          'Don Quixote'
-          'Ma boh'#232'me'
-          #1061#1110#1073#1072' '#1088#1077#1074#1091#1090#1100' '#1074#1086#1083#1080', '#1103#1082' '#1103#1089#1083#1072' '#1087#1086#1074#1085#1110'?'
-          'OpenType & Complex')
+        OnChange = ComboBoxExampleChange
+        ExplicitLeft = -2
       end
     end
   end
   object StatusBar: TStatusBar
     Left = 0
-    Top = 597
+    Top = 562
     Width = 783
     Height = 23
     Panels = <>
+  end
+  object PageView: TPageControl
+    Left = 341
+    Top = 0
+    Width = 442
+    Height = 562
+    ActivePage = TabImage
+    Align = alClient
+    TabOrder = 2
+    OnChange = DoLayoutAndRender
+    object TabImage: TTabSheet
+      Caption = 'Image'
+      ExplicitWidth = 281
+      ExplicitHeight = 165
+      object Img: TImage32
+        Left = 0
+        Top = 0
+        Width = 434
+        Height = 534
+        Cursor = crCross
+        Align = alClient
+        Bitmap.ResamplerClassName = 'TNearestResampler'
+        BitmapAlign = baTopLeft
+        Color = clWhite
+        ParentColor = False
+        Scale = 1.000000000000000000
+        ScaleMode = smNormal
+        TabOrder = 0
+        OnClick = ImgClick
+        OnMouseMove = ImgMouseMove
+        OnMouseLeave = ImgMouseLeave
+        ExplicitWidth = 281
+        ExplicitHeight = 165
+      end
+    end
+    object TabSource: TTabSheet
+      Caption = 'Source'
+      ImageIndex = 1
+      object SourceMemo: TMemo
+        Left = 0
+        Top = 0
+        Width = 434
+        Height = 493
+        Align = alClient
+        Lines.Strings = (
+          'SourceMemo')
+        TabOrder = 0
+        ExplicitLeft = 48
+        ExplicitTop = 128
+        ExplicitWidth = 185
+        ExplicitHeight = 89
+      end
+      object SrcBottomPanel: TPanel
+        Left = 0
+        Top = 493
+        Width = 434
+        Height = 41
+        Align = alBottom
+        TabOrder = 1
+        ExplicitLeft = 32
+        ExplicitTop = 280
+        ExplicitWidth = 185
+        object WordWrap: TCheckBox
+          Left = 8
+          Top = 6
+          Width = 97
+          Height = 17
+          Caption = 'Wrap'
+          Checked = True
+          State = cbChecked
+          TabOrder = 0
+          OnClick = WordWrapClick
+        end
+      end
+    end
   end
   object FontDialog: TFontDialog
     Font.Charset = DEFAULT_CHARSET
