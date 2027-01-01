@@ -46,7 +46,7 @@ uses
   Buttons,
   ComCtrls,
 
-  GR32, GR32_Paths, GR32_Image, GR32_Layers, GR32.Text.Types;
+  GR32, GR32_Paths, GR32_Image, GR32_Layers, GR32.Text.Types, Vcl.CheckLst;
 
 {$ifdef WINDOWS}
 type
@@ -70,11 +70,9 @@ type
     GroupBoxFont: TGroupBox;
     GroupBoxLayout: TGroupBox;
     GroupBoxRendering: TGroupBox;
-    Img: TImage32;
     LblFontInfo: TLabel;
     PaintBox32: TPaintBox32;
     PnlControl: TPanel;
-    PnlImage: TPanel;
     PnlZoom: TPanel;
     RadioGroupMethod: TRadioGroup;
     StatusBar: TStatusBar;
@@ -106,12 +104,17 @@ type
     Shape1: TShape;
     ComboBoxExample: TComboBox;
     GroupBoxOpenType: TGroupBox;
-    CheckBoxLigatures: TCheckBox;
-    CheckBoxSmallCaps: TCheckBox;
-    CheckBoxSwash: TCheckBox;
-    CheckBoxFractions: TCheckBox;
     GroupBoxProvider: TGroupBox;
     ComboBoxProvider: TComboBox;
+    CheckBoxRTL: TCheckBox;
+    OFeatureList: TCheckListBox;
+    PageView: TPageControl;
+    TabImage: TTabSheet;
+    Img: TImage32;
+    TabSource: TTabSheet;
+    SourceMemo: TMemo;
+    SrcBottomPanel: TPanel;
+    WordWrap: TCheckBox;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure ButtonExitClick(Sender: TObject);
@@ -129,7 +132,11 @@ type
     procedure TrackBarZoomChange(Sender: TObject);
     procedure DoLayoutAndRender(Sender: TObject);
     procedure DoRender(Sender: TObject);
+    procedure CheckBoxRTLClick(Sender: TObject);
     procedure ComboBoxProviderChange(Sender: TObject);
+    procedure OFeatureListDblClick(Sender: TObject);
+    procedure ComboBoxExampleChange(Sender: TObject);
+    procedure WordWrapClick(Sender: TObject);
   private
     FCanvas: TCanvas32;
     FTextLayout: TTextLayout;
@@ -142,6 +149,7 @@ type
     procedure RenderText;
     procedure DisplayFontInfo;
     procedure DrawZoom(X, Y: integer);
+    procedure AddSenarios;
   end;
 
 var
@@ -169,7 +177,8 @@ uses
   GR32_Gamma,
   GR32_Backends,
   GR32_Polygons,
-  GR32_Brushes
+  GR32_Brushes,
+  GR32.Text.Unicode
 {$ifdef WINDOWS}
   , GR32.Text.Win
 {$endif}
@@ -338,20 +347,75 @@ const
     'GPOS Kerning (kern): AVATAR To Wa LT VA TY Wave AWAY.' + #13#13 +
     'Combining Diacritics: cafe'#$0301' nai'#$0308've q'#$0308#$0304' a'#$0302#$0323' o'#$0303#$0301' Z'#$030C'.' + #13#13 +
     'Fractions (frac): ' + #$03C0 + ' = approximately 22/7';
+type
+   TSenarioFlags = set of (LineBreakIsParagraph, DoubleLineBreakIsParagraph, RtlLead);
 
-const
-  sExamples: array[0..5] of record
+var
+  sExamples: array of record
+    Title: string;
     Text: string;
-    LineBreakIsParagraph: boolean;
-    DoubleLineBreakIsParagraph: boolean;
-  end = (
-    (Text: sLoremIpsum; LineBreakIsParagraph: True; DoubleLineBreakIsParagraph: False),
-    (Text: sMobyDick; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
-    (Text: sDonQuixote; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
-    (Text: sMaBoheme; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
-    (Text: sDoOxenLowWhenMangersAreFull; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True),
-    (Text: sOpenTypeShowcase; LineBreakIsParagraph: False; DoubleLineBreakIsParagraph: True)
-  );
+    FontName: string;
+    Flags: TSenarioFlags;
+    Features: string;
+  end;
+
+const DEFUALT_TAGS ='liga kern';
+procedure TMainForm.AddSenarios();
+  procedure AddSenario(const Title, Text, FontName: string; Flags: TSenarioFlags;const Features: string =DEFUALT_TAGS);
+  var
+   Last: integer;
+  begin
+    Last := Length(sExamples);
+    SetLength(sExamples, Last + 1);
+    sExamples[Last].Title := Title;
+    sExamples[Last].Text := Text;
+    sExamples[Last].FontName := FontName;
+    sExamples[Last].Flags := Flags;
+    sExamples[Last].Features := Features;
+    ComboBoxExample.Items.Add(Title);
+  end;
+begin
+    ComboBoxExample.Items.BeginUpdate;
+
+    AddSenario('Lorem Ipsum', sLoremIpsum , '',   [LineBreakIsParagraph]);
+    AddSenario('Moby Dick',   sMobyDick,  '',   [DoubleLineBreakIsParagraph]);
+    AddSenario('Don Quixote', sDonQuixote,  '',   [DoubleLineBreakIsParagraph]);
+    AddSenario('Ma Bohème',    sMaBoheme,  '',   [DoubleLineBreakIsParagraph]);
+    AddSenario('Хіба ревуть воли, як ясла повні', sDoOxenLowWhenMangersAreFull ,
+                '', [DoubleLineBreakIsParagraph]);
+    AddSenario('OpenType kerning, combning marks', sOpenTypeShowcase, 'Arial:12', [DoubleLineBreakIsParagraph]);
+    AddSenario('OpenType Segoe Script', sOpenTypeShowcase, 'Segoe Script:12', [DoubleLineBreakIsParagraph],
+                'liga calt kern');
+    AddSenario('OpenType (calt, small caps, liga)', 'green effet 1/77',
+               'Gabriola:12', [DoubleLineBreakIsParagraph], 'liga calt smcp frac');
+
+
+    ComboBoxExample.Items.EndUpdate;
+end;
+//Converts sequences like #13 #10 to chars
+function UnEscapeText(const Text: string): string;
+  var
+   i, n, value: integer;
+   Arr: TArray<string>;
+   s: string;
+  begin
+    if Text = '' then
+       Exit('');
+    Arr := Text.Split(['#']);
+    Result := Arr[0];
+    for I := 1 to High(Arr) do
+    begin
+      s := Arr[I];
+      n := 2;
+      value :=-1;
+      while (n <= length(s)) and TryStrToInt(Copy(s, 1, n), value) do
+        inc(n);
+      if InRange(value, 10, $10FFFF) and not InRange(value, $DFFF, $D800) then
+         Result := Result + Graphics32Unicode.Utf32ToUtf16([value]) + Copy(s, n , MaxInt)
+      else
+         Result := Result + '#' + s;
+    end;
+  end;
 
 const
   InnerMargin = 10;
@@ -420,6 +484,7 @@ begin
   CheckBoxSingleLine.AlignWithMargins := True;
   CheckBoxWordbreak.AlignWithMargins := True;
   CheckBoxKerning.AlignWithMargins := True;
+  CheckBoxRtl.AlignWithMargins := True;
   CheckBoxClipRaster.AlignWithMargins := True;
   CheckBoxClipLayout.AlignWithMargins := True;
   GroupBoxRendering.AlignWithMargins := True;
@@ -462,8 +527,10 @@ begin
     TrackBarInterChar.Enabled := False;
     TrackBarInterWordMax.Enabled := False;
   end;
-
+  AddSenarios;
   FApplyOptions := True;
+  ComboBoxExample.ItemIndex := 0;
+  ComboBoxExampleChange(nil);
 end;
 
 procedure TMainForm.FormDestroy(Sender: TObject);
@@ -473,12 +540,72 @@ end;
 
 procedure TMainForm.ButtonSelectFontClick(Sender: TObject);
 begin
+  FontDialog.Font := Img.Bitmap.Font;
   if FontDialog.Execute then
   begin
     Img.Bitmap.Font.Assign(FontDialog.Font);
     DoLayoutAndRender(nil);
-    DisplayFontInfo;
   end;
+end;
+
+function ExtractTag(const text: string; var ATag: string): boolean;
+var
+ P1: integer;
+begin
+  P1 := AnsiPos('(',text);
+  Result := Copy(text, P1 +5,1)=')';
+  if Result then
+    ATag := Copy(text, P1 +1,4);
+end;
+
+procedure TMainForm.CheckBoxRTLClick(Sender: TObject);
+begin
+  if CheckBoxRTL.Checked xor (FTextLayout.AlignmentHorizontal = TextAlignHorRight) then
+  begin
+     if CheckBoxRTL.Checked  then
+        CheckBoxRTL.Tag := Ord(TextAlignHorRight)
+     else
+        CheckBoxRTL.Tag := Ord(TextAlignHorLeft);
+     ButtonAlignHorRight.Down := CheckBoxRTL.Checked;
+     ButtonAlignHorLeft.Down := not CheckBoxRTL.Checked ;
+     ButtonAlignHorClick(CheckBoxRTL);
+  end;
+end;
+
+procedure TMainForm.ComboBoxExampleChange(Sender: TObject);
+var
+ i: integer;
+ OTag: string;
+ Arr: TArray<string>;
+begin
+  if (ComboBoxExample.ItemIndex = -1) then
+    exit;
+  with sExamples[ComboBoxExample.ItemIndex] do
+  begin
+     CheckBoxRtl.Checked := RtlLead in Flags;
+     if FontName <> '' then
+     begin
+       Arr := FontName.Split([':']);
+       Img.Bitmap.Font.Name := Arr[0]; // font name
+       if Length(Arr) > 1 then
+          Img.Bitmap.Font.Size := StrToIntDef(Arr[1], 10); // font name
+     end;
+     SourceMemo.Lines.Text := Text;
+     SourceMemo.Modified := False;
+
+     OFeatureList.Items.BeginUpdate;
+     for I := 0 to OFeatureList.Count -1 do
+     begin
+       if ExtractTag(OFeatureList.Items[I], OTag) then
+       begin
+         OFeatureList.ItemEnabled[I] := AnsiPos(OTag, Features) <> 0;
+         if OFeatureList.ItemEnabled[I] then
+            OFeatureList.Checked[I] := True;
+       end;
+     end;
+     OFeatureList.Items.EndUpdate;
+  end;
+  DoLayoutAndRender(nil);
 end;
 
 procedure TMainForm.DoRender(Sender: TObject);
@@ -530,10 +657,23 @@ begin
   DrawZoom(X, Y);
 end;
 
+procedure TMainForm.OFeatureListDblClick(Sender: TObject);
+begin
+ with OFeatureList do
+  if ItemIndex <> -1 then
+  begin
+    ItemEnabled[ItemIndex] := not ItemEnabled[ItemIndex];
+    if not ItemEnabled[ItemIndex] then
+       Checked[ItemIndex] := False;
+  end;
+end;
+
 procedure TMainForm.BuildPolygonFromText;
 var
   DestRect: TFloatRect;
   StopWatch: TStopWatch;
+  I: integer;
+  OTag: string;
 begin
   if (ComboBoxExample.ItemIndex = -1) then
     exit;
@@ -546,26 +686,34 @@ begin
   FTextLayout.SingleLine := CheckBoxSingleLine.Checked;
   FTextLayout.WordWrap := CheckBoxWordbreak.Checked;
   FTextLayout.Kerning := CheckBoxKerning.Checked;
+  FTextLayout.RightToLeft := CheckBoxRtl.Checked;
   FTextLayout.ClipLayout := CheckBoxClipLayout.Checked;
-  FTextLayout.LineBreakIsParagraph := sExamples[ComboBoxExample.ItemIndex].LineBreakIsParagraph;
-  FTextLayout.DoubleLineBreakIsParagraph := sExamples[ComboBoxExample.ItemIndex].DoubleLineBreakIsParagraph;
+  FTextLayout.LineBreakIsParagraph := LineBreakIsParagraph in sExamples[ComboBoxExample.ItemIndex].Flags;
+  FTextLayout.DoubleLineBreakIsParagraph := DoubleLineBreakIsParagraph in sExamples[ComboBoxExample.ItemIndex].Flags;
 
+  //Double-click to include/exclude the feature
+  //then check to enable or disable it
   FTextLayout.Features.Clear;
-  FTextLayout.Features[OT_TAG_LIGA] := CheckBoxLigatures.Checked;
-  if CheckBoxSmallCaps.Checked then
-    FTextLayout.Features[OT_TAG_SMCP] := True;
-  if CheckBoxSwash.Checked then
-    FTextLayout.Features['swsh'] := True;
-  if CheckBoxFractions.Checked then
-    FTextLayout.Features['frac'] := True;
+  with OFeatureList do
+  begin
+    for I := 0 to Count -1 do
+     if ItemEnabled[I] and ExtractTag(Items[I], OTag) then
+       case State[I] of
+           cbChecked: FTextLayout.Features[OTag] := True;
+         cbUnchecked: FTextLayout.Features[OTag] := False;
+       end;
+  end;
 
   FCanvas.Clear;
 
   StopWatch := TStopWatch.StartNew;
-
-  FCanvas.RenderText(DestRect, sExamples[ComboBoxExample.ItemIndex].Text, FTextLayout);
+  if SourceMemo.Modified then
+    FCanvas.RenderText(DestRect, UnEscapeText(SourceMemo.Lines.Text), FTextLayout)
+  else
+    FCanvas.RenderText(DestRect, sExamples[ComboBoxExample.ItemIndex].Text, FTextLayout);
 
   FLayoutTime := StopWatch.ElapsedMilliseconds;
+  DisplayFontInfo;
 end;
 
 type
@@ -640,7 +788,8 @@ end;
 
 procedure TMainForm.DisplayFontInfo;
 begin
-  LblFontInfo.Caption := Format('%s'#10'%d px%s', [FontDialog.Font.Name, FontDialog.Font.Size, FontStylesToString(FontDialog.Font.Style)]);
+ // LblFontInfo.Caption := Format('%s'#10'%d px%s', [FontDialog.Font.Name, FontDialog.Font.Size, FontStylesToString(FontDialog.Font.Style)]);
+ LblFontInfo.Caption := Format('%s'#10'%d px%s', [Img.Bitmap.Font.Name, Img.Bitmap.Font.Size, FontStylesToString(Img.Bitmap.Font.Style)]);
 end;
 
 procedure TMainForm.DrawZoom(X, Y: integer);
@@ -729,6 +878,15 @@ begin
   DrawZoom(0, 0);
 end;
 
+procedure TMainForm.WordWrapClick(Sender: TObject);
+begin
+  SourceMemo.WordWrap := WordWrap.Checked;
+  if WordWrap.Checked then
+    SourceMemo.ScrollBars := ssVertical
+  else
+    SourceMemo.ScrollBars := ssBoth;
+end;
+
 procedure TMainForm.ButtonExitClick(Sender: TObject);
 begin
   Close;
@@ -788,3 +946,4 @@ end;
 {$endif}
 
 end.
+
