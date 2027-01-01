@@ -198,7 +198,6 @@
 *)
 {-$define IGNORE_HINTING_DEPRECATED}
 
-{-$DEFINE TEST_BLENDMEMRGB128SSE4}
 {$define GR32_WRAPMODE_REFLECT}
 
 // MMX (and EMMX) is no longer supported on any platform.

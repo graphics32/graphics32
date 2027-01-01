@@ -127,9 +127,6 @@ type
   TBlendMemEx  = procedure(F: TColor32; var B: TColor32; M: Cardinal);
   TBlendRegRGB = function(F, B: TColor32; W: Cardinal): TColor32;
   TBlendMemRGB = procedure(F: TColor32; var B: TColor32; W: Cardinal);
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-  TBlendMemRGB128 = procedure(F: TColor32; var B: TColor32; W: UInt64);
-{$ENDIF}
   TBlendLine   = procedure(Src, Dst: PColor32; Count: Integer);
   TBlendLineEx = procedure(Src, Dst: PColor32; Count: Integer; M: Cardinal);
   TBlendLineRGB = procedure(Weights: Pointer; Dst: PColor32; Color: TColor32; Count: Integer);
@@ -170,9 +167,6 @@ var
 
   BlendRegRGB: TBlendRegRGB;
   BlendMemRGB: TBlendMemRGB;
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-  BlendMemRGB128: TBlendMemRGB128;
-{$ENDIF}
 
   BlendLine: TBlendLine;
   BlendLineEx: TBlendLineEx;
@@ -336,9 +330,6 @@ const
 
   FID_BLENDREGRGB       = 35;
   FID_BLENDMEMRGB       = 36;
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-  FID_BLENDMEMRGB128    = 37;
-{$ENDIF}
   FID_BLENDLINERGB      = 38;
 
 
@@ -1033,48 +1024,6 @@ begin
   end;
 end;
 
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-//------------------------------------------------------------------------------
-// TBlendMemRGB128
-// Used by: BlendMemRGB128
-//------------------------------------------------------------------------------
-procedure Benchmark_BlendMemRGB128(const Profiler: IBindingProfiler);
-var
-  Src, DstInit, Dst: PColor32Array;
-  RawProc: Pointer;
-  Proc: TBlendMemRGB128;
-  i: Integer;
-  W: UInt64;
-begin
-  GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
-  GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
-  GetMem(Dst, BENCHMARK_REG_COUNT * SizeOf(TColor32));
-  try
-    InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
-    InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
-
-    while Profiler.Next(RawProc) do
-    begin
-      Profiler.Pause;
-      Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
-      Profiler.Resume;
-
-      Proc := TBlendMemRGB128(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-      begin
-        W := (UInt64(Byte(i * 3)) shl 32) or (UInt64(Byte(i * 5)) shl 16) or UInt64(Byte(i * 7));
-        Proc(Src[i], Dst[i], W);
-      end;
-    end;
-    BenchmarkSink := Dst[0];
-  finally
-    FreeMem(Dst);
-    FreeMem(DstInit);
-    FreeMem(Src);
-  end;
-end;
-{$ENDIF}
-
 //------------------------------------------------------------------------------
 // TBlendLineRGB
 // Used by: BlendLineRGB
@@ -1261,9 +1210,6 @@ begin
   BlendRegistry[@@BlendLineEx].RegisterBenchmark(Benchmark_BlendLineEx);
   BlendRegistry[@@BlendRegRGB].RegisterBenchmark(Benchmark_BlendRegRGB);
   BlendRegistry[@@BlendMemRGB].RegisterBenchmark(Benchmark_BlendMemRGB);
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-  BlendRegistry[@@BlendMemRGB128].RegisterBenchmark(Benchmark_BlendMemRGB128);
-{$ENDIF}
   BlendRegistry[@@BlendLineRGB].RegisterBenchmark(Benchmark_BlendLineRGB);
 
   BlendRegistry[@@MergeReg].RegisterBenchmark(Benchmark_BlendReg);
@@ -1322,9 +1268,6 @@ begin
   BlendRegistry.RegisterBinding(FID_BLENDLINEEX,        @@BlendLineEx,  'BlendLineEx');
   BlendRegistry.RegisterBinding(FID_BLENDREGRGB,        @@BlendRegRGB,  'BlendRegRGB');
   BlendRegistry.RegisterBinding(FID_BLENDMEMRGB,        @@BlendMemRGB,  'BlendMemRGB');
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-  BlendRegistry.RegisterBinding(FID_BLENDMEMRGB128,     @@BlendMemRGB128, 'BlendMemRGB128');
-{$ENDIF}
   BlendRegistry.RegisterBinding(FID_BLENDLINERGB,       @@BlendLineRGB, 'BlendLineRGB');
 
   BlendRegistry.RegisterBinding(FID_MERGEREG,           @@MergeReg,     'MergeReg');

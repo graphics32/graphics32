@@ -2485,88 +2485,6 @@ end;
 
 {$ifend}
 
-//------------------------------------------------------------------------------
-// BlendMemRGB128
-//------------------------------------------------------------------------------
-{$IFDEF TEST_BLENDMEMRGB128SSE4}
-procedure BlendMemRGB128_SSE4(F: TColor32; var B: TColor32; W: UInt64); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
-asm
-{$if defined(TARGET_x86)}
-
-        MOVQ      XMM1,W
-
-        PXOR      XMM4,XMM4
-        MOV       ECX,[bias_ptr]
-        MOVDQA    XMM5,[ECX]
-
-        MOVD      XMM0,EAX
-        PINSRD    XMM0,EAX,1
-        MOVQ      XMM2,[EDX].QWORD
-
-        PUNPCKLBW XMM0,XMM4
-        PUNPCKLBW XMM1,XMM4
-        PUNPCKLBW XMM2,XMM4
-
-        PSHUFLW   XMM1,XMM1,$1B
-        PSHUFHW   XMM1,XMM1,$1B
-
-  // C = wA  B - wB
-        PMULLW    XMM0,XMM1
-        PADDW     XMM0,XMM5
-        PSRLW     XMM0,8
-
-        PADDW     XMM0,XMM2
-
-        PMULLW    XMM2,XMM1
-        PADDW     XMM2,XMM5
-        PSRLW     XMM2,8
-
-        PSUBW     XMM0,XMM2
-
-        PACKUSWB  XMM0,XMM4
-
-        MOVQ      [EDX].QWORD,XMM0
-
-{$elseif defined(TARGET_x64)}
-
-        MOVQ      XMM1,R8
-
-        PXOR      XMM4,XMM4
-        MOV       RAX,[RIP+bias_ptr]
-        MOVDQA    XMM5,[RAX]
-
-        MOVD      XMM0,ECX
-        PINSRD    XMM0,ECX,1
-        MOVQ      XMM2,[RDX].QWORD
-
-        PUNPCKLBW XMM0,XMM4
-        PUNPCKLBW XMM1,XMM4
-        PUNPCKLBW XMM2,XMM4
-
-        PSHUFLW   XMM1,XMM1,$1B
-        PSHUFHW   XMM1,XMM1,$1B
-
-  // C = wA  B - wB
-        PMULLW    XMM0,XMM1
-        PADDW     XMM0,XMM5
-        PSRLW     XMM0,8
-
-        PADDW     XMM0,XMM2
-
-        PMULLW    XMM2,XMM1
-        PADDW     XMM2,XMM5
-        PSRLW     XMM2,8
-
-        PSUBW     XMM0,XMM2
-
-        PACKUSWB  XMM0,XMM4
-
-        MOVQ      [RDX].QWORD,XMM0
-
-{$ifend}
-end;
-{$ENDIF}
-
 
 //------------------------------------------------------------------------------
 // BlendLine
@@ -21253,10 +21171,6 @@ begin
 {$if not defined(FPC)}
   // Better priority: exact Round(c * W / 255) on RGB, alpha unchanged
   BlendRegistry[@@ScaleMems].Add(      @ScaleMems_SSE2_Sanyin,  [isSSE2], BindingPriorityBetter).Name := 'ScaleMems_SSE2_Sanyin';
-{$ifend}
-
-{$if defined(TEST_BLENDMEMRGB128SSE4)}
-  BlendRegistry[@@BlendMemRGB128].Add( @BlendMemRGB128_SSE4,    [isSSE2]).Name := 'BlendMemRGB128_SSE4';
 {$ifend}
 
   BlendRegistry[@@PremultiplyMem].Add(@PremultiplyMem_SSE41,    [isSSE41]).Name := 'PremultiplyMem_SSE41';
