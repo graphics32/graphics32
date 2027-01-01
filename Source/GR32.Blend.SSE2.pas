@@ -1565,7 +1565,10 @@ asm
         PSRLW     XMM1,8
         PACKUSWB  XMM1,XMM2
         MOVD      EAX,XMM1
+        RET
 @FullWeight:
+        // An opaque background stays opaque
+        OR        EAX,$FF000000
 
 {$elseif defined(TARGET_x64)}
         // Bytes 0, 1, 2 of W (R8D) are the weights of R, G, B; byte 3 is ignored.
@@ -1597,7 +1600,9 @@ asm
         MOVD      EAX,XMM1
         RET
 @FullWeight:
+        // An opaque background stays opaque
         MOV       EAX,ECX
+        OR        EAX,$FF000000
 
 {$ifend}
 end;
@@ -1634,6 +1639,8 @@ asm
         MOVD      [EDX],XMM1
         RET
 @FullWeight:
+        // An opaque background stays opaque
+        OR        EAX,$FF000000
         MOV       [EDX],EAX
 
 {$elseif defined(TARGET_x64)}
@@ -1666,6 +1673,8 @@ asm
         MOVD      [RDX],XMM1
         RET
 @FullWeight:
+        // An opaque background stays opaque
+        OR        ECX,$FF000000
         MOV       [RDX],ECX
 
 {$ifend}

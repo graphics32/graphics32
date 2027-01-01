@@ -556,13 +556,16 @@ var
   WX: TColor32Entry absolute W;
   RX: TColor32Entry absolute Result;
 begin
+  W := W and $00FFFFFF;
+
   if (W = 0) then
     Result := B
   else
-  if (W = $FF) then
-    Result := F
+  if (W = $00FFFFFF) then
+    Result := F or $FF000000 // An opaque background stays opaque
   else
   begin
+    RX.A := BX.A;
     RX.R := (FX.R - BX.R) * WX.B div 255 + BX.R;
     RX.G := (FX.G - BX.G) * WX.G div 255 + BX.G;
     RX.B := (FX.B - BX.B) * WX.R div 255 + BX.B;
@@ -626,11 +629,13 @@ var
   BX: TColor32Entry absolute B;
   WX: TColor32Entry absolute W;
 begin
+  W := W and $00FFFFFF;
+
   if (W = 0) then
     exit;
 
-  if ((W and $FFFFFF) = $FFFFFF) then
-    B := F
+  if (W = $00FFFFFF) then
+    B := F or $FF000000 // An opaque background stays opaque
   else
   begin
     BX.R := (FX.R - BX.R) * WX.B div 255 + BX.R;
