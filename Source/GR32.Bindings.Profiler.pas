@@ -378,7 +378,8 @@ type
     FEliminated: TArray<Boolean>;
     FActiveCount: Integer;
     FInWarmup: Boolean;
-    FCandidateIndex: Integer;
+    FStepInRound: Integer;
+    FRoundOffset: Integer;
     FRound: Integer;
     FActiveIndex: Integer;
     FTimeBudgetNs: Double;
@@ -425,7 +426,8 @@ begin
   end;
 
   FInWarmup := True;
-  FCandidateIndex := 0;
+  FStepInRound := 0;
+  FRoundOffset := 0;
   FRound := 0;
   FActiveIndex := -1;
   FTimeBudgetNs := ATimeBudgetMs * 1e6;
@@ -517,27 +519,32 @@ begin
     end;
   end;
 
-  // Advance to the next candidate
+  // Advance to the next candidate. Timed rounds rotate the starting candidate
+  // by FRound mod N so no variant systematically inherits cache/branch state
+  // from the same predecessor or always runs first after a round boundary.
   if (FActiveIndex < 0) then
   begin
     // First call: start warmup at candidate 0
     FInWarmup := True;
-    FCandidateIndex := 0;
+    FStepInRound := 0;
+    FRoundOffset := 0;
     FRound := 0;
   end else
   begin
-    Inc(FCandidateIndex);
+    Inc(FStepInRound);
     if (not FInWarmup) then
-      while (FCandidateIndex < Length(FCandidates)) and FEliminated[FCandidateIndex] do
-        Inc(FCandidateIndex);
+      while (FStepInRound < Length(FCandidates)) and
+            FEliminated[(FRoundOffset + FStepInRound) mod Length(FCandidates)] do
+        Inc(FStepInRound);
 
-    if (FCandidateIndex >= Length(FCandidates)) then
+    if (FStepInRound >= Length(FCandidates)) then
     begin
-      FCandidateIndex := 0;
+      FStepInRound := 0;
       if FInWarmup then
       begin
         FInWarmup := False;
         FRound := 0;
+        FRoundOffset := 0;
         FSessionStopwatch := TStopwatch.StartNew;
       end else
       begin
@@ -552,9 +559,11 @@ begin
           Exit(False);
         end;
 
-        while (FCandidateIndex < Length(FCandidates)) and FEliminated[FCandidateIndex] do
-          Inc(FCandidateIndex);
-        if (FCandidateIndex >= Length(FCandidates)) then
+        FRoundOffset := FRound mod Length(FCandidates);
+        while (FStepInRound < Length(FCandidates)) and
+              FEliminated[(FRoundOffset + FStepInRound) mod Length(FCandidates)] do
+          Inc(FStepInRound);
+        if (FStepInRound >= Length(FCandidates)) then
         begin
           FActiveIndex := -1;
           Proc := nil;
@@ -564,7 +573,7 @@ begin
     end;
   end;
 
-  FActiveIndex := FCandidateIndex;
+  FActiveIndex := (FRoundOffset + FStepInRound) mod Length(FCandidates);
   Proc := FCandidates[FActiveIndex].Proc;
   FPaused := False;
   FCallStopwatch := TStopwatch.StartNew;

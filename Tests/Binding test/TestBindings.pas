@@ -48,6 +48,7 @@ type
     procedure TestProfilerExceptionSafety;
     procedure TestProfilerZeroCostRejected;
     procedure TestProfilerEarlyElimination;
+    procedure TestProfilerRotatesCandidateOrder;
     procedure TestProfilerExplicitMode;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
@@ -1017,6 +1018,87 @@ begin
     CheckTrue(InfoMedB.HasProfileScore);
     CheckTrue(InfoSlow.ProfileScore > InfoMedA.ProfileScore);
     CheckTrue((PPointer(@@Proc)^ = @WorkMedium) or (PPointer(@@Proc)^ = @WorkMediumB));
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+var
+  GOrderLog: TArray<Pointer>;
+
+procedure WorkMediumC(var Sink: UInt64);
+var
+  i: Integer;
+begin
+  for i := 1 to 2000 do
+    Sink := Sink + UInt64(i xor 2);
+end;
+
+procedure BenchmarkRecordOrder(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+  Proc: TWorkProc;
+  Sink: UInt64;
+  i, Len: Integer;
+begin
+  Inc(GBenchmarkCallCount);
+  Sink := 0;
+  while Profiler.Next(RawProc) do
+  begin
+    Len := Length(GOrderLog);
+    SetLength(GOrderLog, Len + 1);
+    GOrderLog[Len] := RawProc;
+
+    Proc := TWorkProc(RawProc);
+    for i := 1 to 20 do
+      Proc(Sink);
+  end;
+end;
+
+procedure TTestBindings.TestProfilerRotatesCandidateOrder;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'RotateOrder');
+  var InfoA := Binding.Add(@WorkMedium, [isPascal], BindingPriorityDefault);
+  InfoA.Name := 'A';
+  var InfoB := Binding.Add(@WorkMediumB, [isPascal], BindingPriorityDefault);
+  InfoB.Name := 'B';
+  var InfoC := Binding.Add(@WorkMediumC, [isPascal], BindingPriorityDefault);
+  InfoC.Name := 'C';
+  Binding.RegisterBenchmark(BenchmarkRecordOrder);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal];
+    GBenchmarkCallCount := 0;
+    GOrderLog := nil;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+
+    // Expect at least warmup (3) + 3 timed rounds (9) = 12 invocations
+    CheckTrue(Length(GOrderLog) >= 12, Format('Expected >= 12 invocations, got %d', [Length(GOrderLog)]));
+
+    // Warmup visits all 3 distinct candidates in base order [C0, C1, C2]
+    var C0 := GOrderLog[0];
+    var C1 := GOrderLog[1];
+    var C2 := GOrderLog[2];
+    CheckTrue((C0 <> C1) and (C1 <> C2) and (C0 <> C2), 'Warmup must visit all 3 distinct candidates');
+
+    // Timed round 0: C0, C1, C2
+    CheckSame(C0, GOrderLog[3]);
+    CheckSame(C1, GOrderLog[4]);
+    CheckSame(C2, GOrderLog[5]);
+
+    // Timed round 1: C1, C2, C0 (rotated by 1)
+    CheckSame(C1, GOrderLog[6]);
+    CheckSame(C2, GOrderLog[7]);
+    CheckSame(C0, GOrderLog[8]);
+
+    // Timed round 2: C2, C0, C1 (rotated by 2)
+    CheckSame(C2, GOrderLog[9]);
+    CheckSame(C0, GOrderLog[10]);
+    CheckSame(C1, GOrderLog[11]);
   finally
     CPU := SaveCPU;
   end;
