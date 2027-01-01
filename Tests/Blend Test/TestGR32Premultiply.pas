@@ -67,9 +67,7 @@ type
     [Test]
     procedure TestSSE2;
     [Test]
-    procedure TestSSE41;
-    [Test]
-    procedure TestLineSSE41;
+    procedure TestLineSSE2;
 {$ifend}
   end;
 
@@ -705,11 +703,13 @@ begin
   CheckAllCombinations('Pascal 256x256', TPremultiplyMem(@PremultiplyMem_Pas), TPremultiplyMem(@UnpremultiplyMem_Pas));
   CheckAllCombinationsLine('Pascal Line 256x256', TPremultiplyLine(@PremultiplyLine_Pas), TPremultiplyLine(@UnpremultiplyLine_Pas));
 {$if not defined(PUREPASCAL)}
-  if (isSSE41 in CPU.InstructionSupport) then
+{$if declared(PremultiplyMem_SSE2_Sanyin) and declared(UnpremultiplyMem_SSE2_Sanyin)}
+  if (isSSE2 in CPU.InstructionSupport) then
   begin
-    CheckAllCombinations('SSE4.1 256x256', TPremultiplyMem(@PremultiplyMem_SSE41), TPremultiplyMem(@UnpremultiplyMem_SSE41));
-    CheckAllCombinationsLine('SSE4.1 Line 256x256', TPremultiplyLine(@PremultiplyLine_SSE41), TPremultiplyLine(@UnpremultiplyLine_SSE41));
+    CheckAllCombinations('SSE2 256x256', TPremultiplyMem(@PremultiplyMem_SSE2_Sanyin), TPremultiplyMem(@UnpremultiplyMem_SSE2_Sanyin));
+    CheckAllCombinationsLine('SSE2 Line 256x256', TPremultiplyLine(@PremultiplyLine_SSE2_Sanyin), TPremultiplyLine(@UnpremultiplyLine_SSE2_Sanyin));
   end;
+{$ifend}
 {$ifend}
   Assert.Pass;
 end;
@@ -892,39 +892,26 @@ end;
 {$if not defined(PUREPASCAL)}
 procedure TTestPremultiply.TestSSE2;
 begin
-{$if declared(PremultiplyMem_SSE2) and declared(UnpremultiplyMem_SSE2)}
+{$if declared(PremultiplyMem_SSE2_Sanyin) and declared(UnpremultiplyMem_SSE2_Sanyin)}
   if (isSSE2 in CPU.InstructionSupport) then
-    CheckImplementation('SSE2', TPremultiplyMem(@PremultiplyMem_SSE2), TPremultiplyMem(@UnpremultiplyMem_SSE2))
+    CheckImplementation('SSE2', TPremultiplyMem(@PremultiplyMem_SSE2_Sanyin), TPremultiplyMem(@UnpremultiplyMem_SSE2_Sanyin))
   else
     Status('SSE2 not supported');
 {$else}
-  Assert.Fail('PremultiplyMem_SSE2 or UnpremultiplyMem_SSE2 not implemented');
+  Assert.Fail('PremultiplyMem_SSE2_Sanyin or UnpremultiplyMem_SSE2_Sanyin not implemented');
 {$ifend}
   Assert.Pass;
 end;
 
-procedure TTestPremultiply.TestSSE41;
+procedure TTestPremultiply.TestLineSSE2;
 begin
-{$if declared(PremultiplyMem_SSE41) and declared(UnpremultiplyMem_SSE41)}
-  if (isSSE41 in CPU.InstructionSupport) then
-    CheckImplementation('SSE4.1', TPremultiplyMem(@PremultiplyMem_SSE41), TPremultiplyMem(@UnpremultiplyMem_SSE41))
+{$if declared(PremultiplyLine_SSE2_Sanyin) and declared(UnpremultiplyLine_SSE2_Sanyin)}
+  if (isSSE2 in CPU.InstructionSupport) then
+    CheckLineImplementation('SSE2', TPremultiplyLine(@PremultiplyLine_SSE2_Sanyin), TPremultiplyLine(@UnpremultiplyLine_SSE2_Sanyin))
   else
-    Status('SSE4.1 not supported');
+    Status('SSE2 not supported');
 {$else}
-  Fail('PremultiplyMem_SSE41 or UnpremultiplyMem_SSE41 not implemented');
-{$ifend}
-  Assert.Pass;
-end;
-
-procedure TTestPremultiply.TestLineSSE41;
-begin
-{$if declared(PremultiplyLine_SSE41) and declared(UnpremultiplyLine_SSE41)}
-  if (isSSE41 in CPU.InstructionSupport) then
-    CheckLineImplementation('SSE4.1', TPremultiplyLine(@PremultiplyLine_SSE41), TPremultiplyLine(@UnpremultiplyLine_SSE41))
-  else
-    Status('SSE4.1 not supported');
-{$else}
-    Assert.Fail('PremultiplyLine_SSE41 or UnpremultiplyLine_SSE41 not implemented');
+  Assert.Fail('PremultiplyLine_SSE2_Sanyin or UnpremultiplyLine_SSE2_Sanyin not implemented');
 {$ifend}
   Assert.Pass;
 end;

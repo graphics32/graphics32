@@ -1,5 +1,7 @@
 program Benchmark.Blend.Generic;
 
+{-$define GR32_BLEND_EXPERIMENTAL}
+
 {$APPTYPE CONSOLE}
 
 {$I GR32.inc}
@@ -12,7 +14,10 @@ uses
   GR32_Blend,
   GR32.Blend.Pascal,
   GR32.Blend.Assembler,
-  GR32.Blend.SSE2;
+  GR32.Blend.SSE2
+{$ifdef GR32_BLEND_EXPERIMENTAL}
+  , GR32.Blend.Experimental in 'GR32.Blend.Experimental.pas'
+{$endif};
 
 //------------------------------------------------------------------------------
 // TBlendMem
