@@ -177,6 +177,13 @@ uses
   GR32_Resamplers,
   GR32_VectorUtils;
 
+// Workaround for FreePascal 'Error: Illegal type conversion: "Single" to "Double"'
+// when doing a Double() type cast where double precision is required.
+function ToDouble(Value: Single): Double; inline;
+begin
+  Result := Value;
+end;
+
 //------------------------------------------------------------------------------
 //
 //      TPaintServerRenderer
@@ -584,8 +591,8 @@ begin
 {$if not defined(SVG32_SVG11_RADIAL_CLAMP)}
   if (not UseRadialEx) and (r > 0) then
   begin
-    FocalDistSqr := Sqr(Double(fx) - Double(cx)) + Sqr(Double(fy) - Double(cy));
-    UseRadialEx := (FocalDistSqr >= Sqr(Double(r)));
+    FocalDistSqr := Sqr(ToDouble(fx) - ToDouble(cx)) + Sqr(ToDouble(fy) - ToDouble(cy));
+    UseRadialEx := (FocalDistSqr >= Sqr(ToDouble(r)));
   end;
 {$ifend}
 

@@ -1252,6 +1252,13 @@ resourcestring
 const
   CFloatTolerance = 0.001;
 
+// Workaround for FreePascal 'Error: Illegal type conversion: "Single" to "Double"'
+// when doing a Double() type cast where double precision is required.
+function ToDouble(Value: Single): Double; inline;
+begin
+  Result := Value;
+end;
+
 function IsVerticalGradient(const P1, P2: TFloatPoint): Boolean; inline; overload;
 var
   dx, dy: TFloat;
@@ -3624,16 +3631,16 @@ begin
   FDeltaCenter := FCenter2 - FCenter1;
   FDeltaRadius := FRadius2 - FRadius1;
 
-  FPolynomA := Double(FDeltaCenter.X) * Double(FDeltaCenter.X) +
-               Double(FDeltaCenter.Y) * Double(FDeltaCenter.Y) -
-               Double(FDeltaRadius) * Double(FDeltaRadius);
+  FPolynomA := ToDouble(FDeltaCenter.X) * ToDouble(FDeltaCenter.X) +
+               ToDouble(FDeltaCenter.Y) * ToDouble(FDeltaCenter.Y) -
+               ToDouble(FDeltaRadius) * ToDouble(FDeltaRadius);
   FHasPolynomA := Abs(FPolynomA) > 1e-12;
   if FHasPolynomA then
     FPolynomAInv := 1.0 / FPolynomA
   else
     FPolynomAInv := 0.0;
-  FRadius12 := Double(FRadius1) * Double(FDeltaRadius);
-  FRadius1Sqr := Double(FRadius1) * Double(FRadius1);
+  FRadius12 := ToDouble(FRadius1) * ToDouble(FDeltaRadius);
+  FRadius1Sqr := ToDouble(FRadius1) * ToDouble(FRadius1);
 end;
 
 function TRadialExGradientSampler.GetSampleFloat(X, Y: TFloat): TColor32;
@@ -3644,8 +3651,8 @@ var
 begin
   Transform(X, Y);
 
-  B := Double(X) * Double(FDeltaCenter.X) + Double(Y) * Double(FDeltaCenter.Y) + FRadius12;
-  C := Double(X) * Double(X) + Double(Y) * Double(Y) - FRadius1Sqr;
+  B := ToDouble(X) * ToDouble(FDeltaCenter.X) + ToDouble(Y) * ToDouble(FDeltaCenter.Y) + FRadius12;
+  C := ToDouble(X) * ToDouble(X) + ToDouble(Y) * ToDouble(Y) - FRadius1Sqr;
 
   if FHasPolynomA then
   begin
@@ -3663,10 +3670,10 @@ begin
 
     Omega := (B + SqrtD) * FPolynomAInv;
     // Per HTML5 Canvas / SVG 2 / COLRv1, pick the largest root t with r(t) >= 0
-    if Double(FRadius1) + Omega * Double(FDeltaRadius) < 0.0 then
+    if ToDouble(FRadius1) + Omega * ToDouble(FDeltaRadius) < 0.0 then
     begin
       Omega2 := (B - SqrtD) * FPolynomAInv;
-      if Double(FRadius1) + Omega2 * Double(FDeltaRadius) < 0.0 then
+      if ToDouble(FRadius1) + Omega2 * ToDouble(FDeltaRadius) < 0.0 then
         Exit(0);
       Omega := Omega2;
     end;
@@ -3678,7 +3685,7 @@ begin
       Exit(0);
 
     Omega := 0.5 * C / B;
-    if Double(FRadius1) + Omega * Double(FDeltaRadius) < 0.0 then
+    if ToDouble(FRadius1) + Omega * ToDouble(FDeltaRadius) < 0.0 then
       Exit(0);
   end;
 
@@ -5619,8 +5626,8 @@ begin
   FTransformSingular := False;
   if FHasTransform then
   begin
-    Det := Double(FTransformMatrix[0, 0]) * Double(FTransformMatrix[1, 1]) -
-           Double(FTransformMatrix[1, 0]) * Double(FTransformMatrix[0, 1]);
+    Det := ToDouble(FTransformMatrix[0, 0]) * ToDouble(FTransformMatrix[1, 1]) -
+           ToDouble(FTransformMatrix[1, 0]) * ToDouble(FTransformMatrix[0, 1]);
     if Abs(Det) <= 1e-12 then
       FTransformSingular := True
     else
@@ -6107,8 +6114,8 @@ begin
   FTransformSingular := False;
   if FHasTransform then
   begin
-    Det := Double(FTransformMatrix[0, 0]) * Double(FTransformMatrix[1, 1]) -
-           Double(FTransformMatrix[1, 0]) * Double(FTransformMatrix[0, 1]);
+    Det := ToDouble(FTransformMatrix[0, 0]) * ToDouble(FTransformMatrix[1, 1]) -
+           ToDouble(FTransformMatrix[1, 0]) * ToDouble(FTransformMatrix[0, 1]);
     if Abs(Det) <= 1e-12 then
       FTransformSingular := True
     else
@@ -6130,9 +6137,9 @@ begin
   //   A = |DeltaCenter|^2 - DeltaRadius^2
   //   B = p . DeltaCenter + Radius1 * DeltaRadius
   //   C = |p|^2 - Radius1^2
-  FDeltaCenterX := Double(FCenter2.X) - Double(FCenter1.X);
-  FDeltaCenterY := Double(FCenter2.Y) - Double(FCenter1.Y);
-  FDeltaRadius := Double(FRadius2) - Double(FRadius1);
+  FDeltaCenterX := ToDouble(FCenter2.X) - ToDouble(FCenter1.X);
+  FDeltaCenterY := ToDouble(FCenter2.Y) - ToDouble(FCenter1.Y);
+  FDeltaRadius := ToDouble(FRadius2) - ToDouble(FRadius1);
 
   FPolynomA := FDeltaCenterX * FDeltaCenterX +
                FDeltaCenterY * FDeltaCenterY -
@@ -6142,8 +6149,8 @@ begin
     FPolynomAInv := 1.0 / FPolynomA
   else
     FPolynomAInv := 0.0;
-  FRadius12 := Double(FRadius1) * FDeltaRadius;
-  FRadius1Sqr := Double(FRadius1) * Double(FRadius1);
+  FRadius12 := ToDouble(FRadius1) * FDeltaRadius;
+  FRadius1Sqr := ToDouble(FRadius1) * ToDouble(FRadius1);
 end;
 
 procedure TRadialExGradientPolygonFiller.BeginRendering;
