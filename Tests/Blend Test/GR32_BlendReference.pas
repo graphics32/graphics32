@@ -340,12 +340,17 @@ var
   BackgroundColor : TColor32Entry absolute Background;
   WeightColor     : TColor32Entry absolute Weights;
 begin
+  // Blend contract: Background.A is assumed to be $FF.
+  // Result.A = $FF if Background.A = $FF; Result.A is undefined if Background.A <> $FF.
   if (Weights and $00FFFFFF) = $00FFFFFF then
   begin
-    Background := Foreground or $FF000000; // An opaque background stays opaque
+    Background := Foreground or $FF000000;
     Exit;
   end;
 
+{$ifdef BlendAlpha255}
+  BackgroundColor.A := $FF;
+{$endif BlendAlpha255}
   BackgroundColor.R := Round((WeightColor.B * ForegroundColor.R + (255 - WeightColor.B) * BackgroundColor.R) * COne255th);
   BackgroundColor.G := Round((WeightColor.G * ForegroundColor.G + (255 - WeightColor.G) * BackgroundColor.G) * COne255th);
   BackgroundColor.B := Round((WeightColor.R * ForegroundColor.B + (255 - WeightColor.R) * BackgroundColor.B) * COne255th);

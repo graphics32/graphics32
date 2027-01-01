@@ -1056,13 +1056,34 @@ var
   ExpectedColor32   : TColor32Entry;
   WeightColor32     : TColor32Entry;
   RefIndex, Index   : Integer;
+  TestFG, TestW     : TColor32;
 begin
   if not BindImplementation then
     Exit;
 
+  // Non-opaque background (BG.A <> $FF): RGB is defined, result alpha is undefined.
+  ExpectedColor32.ARGB := BlendRegRGB_Reference($00112233, $40AABBCC, $008040C0);
+  CombinedColor32.ARGB := BlendRegRGB($00112233, $40AABBCC, $008040C0);
+  ExpectedColor32.A := $FF;
+  CombinedColor32.A := $FF;
+  CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+    '(Non-opaque BG, BlendRegRGB(FG:00112233, BG:40AABBCC, Weights:008040C0))', []);
+
+  // Explicit edge-weight tests with FG.A < $FF and opaque BG.A = $FF:
+  // verifies byte 3 of Weights is ignored and opaque background stays opaque.
+  for TestFG in [TColor32($00FF7F00), TColor32($80FF7F00), TColor32($FF204080)] do
+    for TestW in [TColor32($00000000), TColor32($FF000000), TColor32($00FFFFFF), TColor32($FFFFFFFF)] do
+    begin
+      ExpectedColor32.ARGB := BlendRegRGB_Reference(TestFG, $FF112233, TestW);
+      CombinedColor32.ARGB := BlendRegRGB(TestFG, $FF112233, TestW);
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(Edge, BlendRegRGB(FG:%.8X, BG:FF112233, Weights:%.8X))', [TestFG, TestW]);
+    end;
+
   for RefIndex := 0 to High(Byte) do
   begin
-    BlendColor32.A := $FF;
+    // Vary FG.A so non-opaque foregrounds (including A=0 at RefIndex=255) hit full weight $00FFFFFF.
+    BlendColor32.A := not Byte(RefIndex);
     BlendColor32.R := RefIndex;
     BlendColor32.G := RefIndex shr 1;
     BlendColor32.B := not Byte(RefIndex);
@@ -1074,8 +1095,8 @@ begin
       BackgroundColor32.G := Index;
       BackgroundColor32.B := Index shr 1;
 
-      // Byte 0, 1 and 2 are the weights of R, G and B
-      WeightColor32.A := 0;
+      // Byte 0, 1 and 2 are the weights of R, G and B; byte 3 must be ignored.
+      WeightColor32.A := Byte(RefIndex xor Index);
       WeightColor32.R := Index;
       WeightColor32.G := RefIndex;
       WeightColor32.B := Index;
@@ -1083,12 +1104,8 @@ begin
       ExpectedColor32.ARGB := BlendRegRGB_Reference(BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB);
       CombinedColor32.ARGB := BlendRegRGB(BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB);
 
-      // BlendRegRGB_Pas leaves the alpha undefined.
-      ExpectedColor32.A := $FF;
-      CombinedColor32.A := $FF;
-
-      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
-        '(RefIndex: %d, Index: %d, BlendRegRGB(FG:%.8X, BG:%.8X, Weights:%.8X)',
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, BlendRegRGB(FG:%.8X, BG:%.8X, Weights:%.8X))',
         [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB]);
     end;
   end;
@@ -1104,13 +1121,38 @@ var
   ExpectedColor32   : TColor32Entry;
   WeightColor32     : TColor32Entry;
   RefIndex, Index   : Integer;
+  TestFG, TestW     : TColor32;
 begin
   if not BindImplementation then
     Exit;
 
+  // Non-opaque background (BG.A <> $FF): RGB is defined, result alpha is undefined.
+  ExpectedColor32.ARGB := $40AABBCC;
+  BlendMemRGB_Reference($00112233, ExpectedColor32.ARGB, $008040C0);
+  CombinedColor32.ARGB := $40AABBCC;
+  BlendMemRGB($00112233, CombinedColor32.ARGB, $008040C0);
+  ExpectedColor32.A := $FF;
+  CombinedColor32.A := $FF;
+  CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+    '(Non-opaque BG, BlendMemRGB(FG:00112233, BG:40AABBCC, Weights:008040C0))', []);
+
+  // Explicit edge-weight tests with FG.A < $FF and opaque BG.A = $FF:
+  // verifies byte 3 of Weights is ignored and opaque background stays opaque.
+  for TestFG in [TColor32($00FF7F00), TColor32($80FF7F00), TColor32($FF204080)] do
+    for TestW in [TColor32($00000000), TColor32($FF000000), TColor32($00FFFFFF), TColor32($FFFFFFFF)] do
+    begin
+      ExpectedColor32.ARGB := $FF112233;
+      BlendMemRGB_Reference(TestFG, ExpectedColor32.ARGB, TestW);
+      CombinedColor32.ARGB := $FF112233;
+      BlendMemRGB(TestFG, CombinedColor32.ARGB, TestW);
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(Edge, BlendMemRGB(FG:%.8X, BG:FF112233, Weights:%.8X))', [TestFG, TestW]);
+    end;
+
   for RefIndex := 0 to High(Byte) do
   begin
-    BlendColor32.A := $FF;
+    // Vary FG.A so non-opaque foregrounds (including A=0 at RefIndex=255) hit full weight $00FFFFFF.
+    BlendColor32.A := not Byte(RefIndex);
     BlendColor32.R := RefIndex;
     BlendColor32.G := RefIndex shr 1;
     BlendColor32.B := not Byte(RefIndex);
@@ -1122,8 +1164,8 @@ begin
       BackgroundColor32.G := Index;
       BackgroundColor32.B := Index shr 1;
 
-      // Byte 0, 1 and 2 are the weights of R, G and B
-      WeightColor32.A := 0;
+      // Byte 0, 1 and 2 are the weights of R, G and B; byte 3 must be ignored.
+      WeightColor32.A := Byte(RefIndex xor Index);
       WeightColor32.R := Index;
       WeightColor32.G := RefIndex;
       WeightColor32.B := Index;
@@ -1134,8 +1176,8 @@ begin
       CombinedColor32.ARGB := BackgroundColor32.ARGB;
       BlendMemRGB(BlendColor32.ARGB, CombinedColor32.ARGB, WeightColor32.ARGB);
 
-      CheckColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
-        '(RefIndex: %d, Index: %d, BlendMemRGB(FG:%.8X, BG:%.8X, Weights:%.8X)',
+      CheckBlendColor(ExpectedColor32, CombinedColor32, FMaxDifferenceLimit,
+        '(RefIndex: %d, Index: %d, BlendMemRGB(FG:%.8X, BG:%.8X, Weights:%.8X))',
         [RefIndex, Index, BlendColor32.ARGB, BackgroundColor32.ARGB, WeightColor32.ARGB]);
     end;
   end;
@@ -1147,7 +1189,7 @@ procedure TTestBlendModes.TestBlendLineRGB(const ImplName: string);
 var
   Weights: array[0..256 * 3] of Byte;
 
-  procedure DoTest(Color: TColor32; Count: integer);
+  procedure DoTest(Color: TColor32; Count: integer; OpaqueBackground: Boolean);
   var
     ActualColor32   : TColor32Entry;
     ExpectedColor32 : TColor32Entry;
@@ -1155,7 +1197,10 @@ var
   begin
     for Index := 0 to High(Byte) do
     begin
-      TColor32Entry(FBackground^[Index]).A := Byte(Index * 5);
+      if OpaqueBackground then
+        TColor32Entry(FBackground^[Index]).A := $FF
+      else
+        TColor32Entry(FBackground^[Index]).A := Byte(Index * 5);
       TColor32Entry(FBackground^[Index]).R := Byte(Index * 3);
       TColor32Entry(FBackground^[Index]).G := not Byte(Index);
       TColor32Entry(FBackground^[Index]).B := Byte(Index * 7);
@@ -1170,7 +1215,18 @@ var
       ExpectedColor32.ARGB := FReference^[Index];
       ActualColor32.ARGB := FBackground^[Index];
 
-      CheckColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit, 'Index: %d, Count: %d, BlendLineRGB(Color:%.8X)', [Index, Count, Color]);
+      if OpaqueBackground then
+        // Blend contract: opaque background must stay opaque (Result.A = $FF)
+        CheckBlendColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit,
+          'Index: %d, Count: %d, BlendLineRGB(Color:%.8X)', [Index, Count, Color])
+      else
+      begin
+        // Non-opaque background: Result.RGB is defined, Result.A is undefined
+        ExpectedColor32.A := $FF;
+        ActualColor32.A := $FF;
+        CheckColor(ExpectedColor32, ActualColor32, FMaxDifferenceLimit,
+          'Index: %d, Count: %d, Non-opaque BG BlendLineRGB(Color:%.8X)', [Index, Count, Color]);
+      end;
     end;
   end;
 
@@ -1179,19 +1235,22 @@ var
     Count: integer;
   begin
     // Negative
-    DoTest(Color, -1);
+    DoTest(Color, -1, True);
 
     // Zero
-    DoTest(Color, 0);
+    DoTest(Color, 0, True);
 
     // Tail lengths
     for Count := 1 to 9 do
-      DoTest(Color, Count);
+      DoTest(Color, Count, True);
 
     // Odd count
-    DoTest(Color, 255);
+    DoTest(Color, 255, True);
     // Even count
-    DoTest(Color, 256);
+    DoTest(Color, 256, True);
+
+    // Non-opaque background pass (verifies RGB is unaffected by Background.A)
+    DoTest(Color, 256, False);
   end;
 
 var
