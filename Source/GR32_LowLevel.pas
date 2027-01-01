@@ -2324,18 +2324,19 @@ var
   Buf: PLongword;
   RawProc: Pointer;
   Proc: TFillLongWordProc;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(Buf, BENCHMARK_FILL_SLICE * SizeOf(Longword));
   try
     // Touch buffer pages before timing
     FillChar(Buf^, BENCHMARK_FILL_SLICE * SizeOf(Longword), 0);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TFillLongWordProc(RawProc);
-      for s := 0 to BENCHMARK_FILL_SLICES - 1 do
-        Proc(Buf^, BENCHMARK_FILL_SLICE, $A55A1234 xor Cardinal(s));
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_FILL_SLICES - 1 do
+          Proc(Buf^, BENCHMARK_FILL_SLICE, $A55A1234 xor Cardinal(s));
     end;
     BenchmarkSinkU := Buf^;
   finally
@@ -2355,7 +2356,7 @@ var
   Values: PBenchFloatArray;
   RawProc: Pointer;
   Proc: TFastRoundSingleProc;
-  i, Acc: Integer;
+  i, Iter, Iterations, Acc: Integer;
 begin
   GetMem(Values, BENCHMARK_ROUND_COUNT * SizeOf(TFloat));
   try
@@ -2363,11 +2364,12 @@ begin
       Values[i] := ((i and 2047) - 1024) * 0.375;
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TFastRoundSingleProc(RawProc);
-      for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
-        Acc := Acc xor Proc(Values[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
+          Acc := Acc xor Proc(Values[i]);
     end;
     BenchmarkSinkI := Acc;
   finally
@@ -2387,7 +2389,7 @@ var
   Values: PBenchDoubleArray;
   RawProc: Pointer;
   Proc: TFastRoundDoubleProc;
-  i, Acc: Integer;
+  i, Iter, Iterations, Acc: Integer;
 begin
   GetMem(Values, BENCHMARK_ROUND_COUNT * SizeOf(Double));
   try
@@ -2395,11 +2397,12 @@ begin
       Values[i] := ((i and 2047) - 1024) * 0.375;
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TFastRoundDoubleProc(RawProc);
-      for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
-        Acc := Acc xor Proc(Values[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_ROUND_COUNT - 1 do
+          Acc := Acc xor Proc(Values[i]);
     end;
     BenchmarkSinkI := Acc;
   finally

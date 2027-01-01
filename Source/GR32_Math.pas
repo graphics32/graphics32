@@ -3215,7 +3215,7 @@ var
   SrcInit, Buf: PBenchSingleArray;
   RawProc: Pointer;
   Proc: TCumSumProc;
-  i, s: Integer;
+  i, s, Iter, Iterations: Integer;
 begin
   GetMem(SrcInit, BENCHMARK_CUMSUM_COUNT * SizeOf(Single));
   GetMem(Buf, BENCHMARK_CUMSUM_COUNT * SizeOf(Single));
@@ -3223,15 +3223,16 @@ begin
     for i := 0 to BENCHMARK_CUMSUM_COUNT - 1 do
       SrcInit[i] := ((i and 255) - 128) * (1.0 / 256.0);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(SrcInit^, Buf^, BENCHMARK_CUMSUM_COUNT * SizeOf(Single));
       Profiler.Resume;
 
       Proc := TCumSumProc(RawProc);
-      for s := 0 to BENCHMARK_CUMSUM_SLICES - 1 do
-        Proc(PSingleArray(@Buf[s * BENCHMARK_CUMSUM_SLICE]), BENCHMARK_CUMSUM_SLICE);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_CUMSUM_SLICES - 1 do
+          Proc(PSingleArray(@Buf[s * BENCHMARK_CUMSUM_SLICE]), BENCHMARK_CUMSUM_SLICE);
     end;
     BenchmarkSinkF := Buf[BENCHMARK_CUMSUM_COUNT - 1];
   finally
@@ -3252,7 +3253,7 @@ var
   Num, Den: PFloatArr;
   RawProc: Pointer;
   Proc: TFloatMod_FProc;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: TFloat;
 begin
   GetMem(Num, BENCHMARK_MOD_COUNT * SizeOf(TFloat));
@@ -3268,11 +3269,12 @@ begin
     end;
 
     Acc := 0.0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TFloatMod_FProc(RawProc);
-      for i := 0 to BENCHMARK_MOD_COUNT - 1 do
-        Acc := Acc + Proc(Num[i], Den[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_MOD_COUNT - 1 do
+          Acc := Acc + Proc(Num[i], Den[i]);
     end;
     BenchmarkSinkF := Acc;
   finally
@@ -3293,7 +3295,7 @@ var
   Num, Den: PDoubleArr;
   RawProc: Pointer;
   Proc: TFloatMod_DProc;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: Double;
 begin
   GetMem(Num, BENCHMARK_MOD_COUNT * SizeOf(Double));
@@ -3309,11 +3311,12 @@ begin
     end;
 
     Acc := 0.0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TFloatMod_DProc(RawProc);
-      for i := 0 to BENCHMARK_MOD_COUNT - 1 do
-        Acc := Acc + Proc(Num[i], Den[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_MOD_COUNT - 1 do
+          Acc := Acc + Proc(Num[i], Den[i]);
     end;
     BenchmarkSinkD := Acc;
   finally

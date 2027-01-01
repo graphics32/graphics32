@@ -1154,7 +1154,7 @@ var
   Src, Dst: PColor32;
   RawProc: Pointer;
   Proc: TTranspose32;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   GetMem(Src, Count * SizeOf(TColor32));
   GetMem(Dst, Count * SizeOf(TColor32));
@@ -1163,10 +1163,11 @@ begin
       Src[i] := Cardinal(i) * $01010101;
     FillChar(Dst^, Count * SizeOf(TColor32), 0);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TTranspose32(RawProc);
-      Proc(Src, Dst, BENCHMARK_TRANSPOSE32_WIDTH, BENCHMARK_TRANSPOSE32_HEIGHT);
+      for Iter := 1 to Iterations do
+        Proc(Src, Dst, BENCHMARK_TRANSPOSE32_WIDTH, BENCHMARK_TRANSPOSE32_HEIGHT);
     end;
     BenchmarkSink32 := Dst[0];
   finally
@@ -1186,7 +1187,7 @@ var
   Src, Dst: PByte;
   RawProc: Pointer;
   Proc: TTranspose8;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   GetMem(Src, Count);
   GetMem(Dst, Count);
@@ -1195,10 +1196,11 @@ begin
       Src[i] := Byte(i);
     FillChar(Dst^, Count, 0);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TTranspose8(RawProc);
-      Proc(Src, Dst, BENCHMARK_TRANSPOSE8_WIDTH, BENCHMARK_TRANSPOSE8_HEIGHT);
+      for Iter := 1 to Iterations do
+        Proc(Src, Dst, BENCHMARK_TRANSPOSE8_WIDTH, BENCHMARK_TRANSPOSE8_HEIGHT);
     end;
     BenchmarkSink8 := Dst[0];
   finally
@@ -1221,7 +1223,7 @@ var
   pBlock, pNext: PColor32;
   RawProc: Pointer;
   Proc: TGudkovTransposeBlock;
-  i, by, bx: Integer;
+  i, by, bx, Iter, Iterations: Integer;
   HasNext: LongBool;
 begin
   GetMem(Src, ImgCount * SizeOf(TColor32));
@@ -1231,20 +1233,21 @@ begin
     for i := 0 to ImgCount - 1 do
       Src[i] := Cardinal(i) * $01010101;
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TGudkovTransposeBlock(RawProc);
-      for by := 0 to BENCHMARK_GUDKOV_BLOCKS - 1 do
-        for bx := 0 to BENCHMARK_GUDKOV_BLOCKS - 1 do
-        begin
-          pBlock := PColor32(PByte(Src) + (by * 32) * SrcStrideBytes + (bx * 32) * SizeOf(TColor32));
-          HasNext := (bx < BENCHMARK_GUDKOV_BLOCKS - 1);
-          if HasNext then
-            pNext := PColor32(PByte(pBlock) + 32 * SizeOf(TColor32))
-          else
-            pNext := nil;
-          Proc(pBlock, SrcStrideBytes, AlignedBuf, pNext, HasNext);
-        end;
+      for Iter := 1 to Iterations do
+        for by := 0 to BENCHMARK_GUDKOV_BLOCKS - 1 do
+          for bx := 0 to BENCHMARK_GUDKOV_BLOCKS - 1 do
+          begin
+            pBlock := PColor32(PByte(Src) + (by * 32) * SrcStrideBytes + (bx * 32) * SizeOf(TColor32));
+            HasNext := (bx < BENCHMARK_GUDKOV_BLOCKS - 1);
+            if HasNext then
+              pNext := PColor32(PByte(pBlock) + 32 * SizeOf(TColor32))
+            else
+              pNext := nil;
+            Proc(pBlock, SrcStrideBytes, AlignedBuf, pNext, HasNext);
+          end;
     end;
     BenchmarkSink32 := AlignedBuf[0];
   finally

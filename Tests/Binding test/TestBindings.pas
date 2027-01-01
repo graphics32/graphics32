@@ -50,6 +50,7 @@ type
     procedure TestProfilerEarlyElimination;
     procedure TestProfilerRotatesCandidateOrder;
     procedure TestProfilerEarlyStopOnClearSeparation;
+    procedure TestProfilerAdaptiveIterations;
     procedure TestProfilerExplicitMode;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
@@ -359,15 +360,16 @@ var
   RawProc: Pointer;
   Proc: TWorkProc;
   Sink: UInt64;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   Inc(GBenchmarkCallCount);
   Sink := 0;
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     Proc := TWorkProc(RawProc);
-    for i := 1 to 20 do
-      Proc(Sink);
+    for Iter := 1 to Iterations do
+      for i := 1 to 20 do
+        Proc(Sink);
   end;
 end;
 
@@ -376,11 +378,11 @@ var
   RawProc: Pointer;
   Proc: TWorkProc;
   Sink: UInt64;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   Inc(GBenchmarkCallCount);
   Sink := 0;
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     Proc := TWorkProc(RawProc);
     // Heavy paused setup only when running WorkFast: must NOT count against WorkFast
@@ -391,17 +393,19 @@ begin
         Sink := Sink + UInt64(i);
       Profiler.Resume;
     end;
-    for i := 1 to 20 do
-      Proc(Sink);
+    for Iter := 1 to Iterations do
+      for i := 1 to 20 do
+        Proc(Sink);
   end;
 end;
 
 procedure BenchmarkRaisingException(const Profiler: IBindingProfiler);
 var
   RawProc: Pointer;
+  Iterations: Integer;
 begin
   Inc(GBenchmarkCallCount);
-  if Profiler.Next(RawProc) then
+  if Profiler.Next(RawProc, Iterations) then
     raise Exception.Create('Simulated benchmark failure');
 end;
 
@@ -910,9 +914,10 @@ end;
 procedure BenchmarkZeroCost(const Profiler: IBindingProfiler);
 var
   RawProc: Pointer;
+  Iterations: Integer;
 begin
   Inc(GBenchmarkCallCount);
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     // Pause immediately so elapsed time is 0 ticks
     Profiler.Pause;
@@ -965,11 +970,11 @@ var
   RawProc: Pointer;
   Proc: TWorkProc;
   Sink: UInt64;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   Inc(GBenchmarkCallCount);
   Sink := 0;
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     if (RawProc = @WorkSlow) then
       Inc(GSlowCalls)
@@ -979,8 +984,9 @@ begin
       Inc(GMediumBCalls);
 
     Proc := TWorkProc(RawProc);
-    for i := 1 to 20 do
-      Proc(Sink);
+    for Iter := 1 to Iterations do
+      for i := 1 to 20 do
+        Proc(Sink);
   end;
 end;
 
@@ -1040,19 +1046,24 @@ var
   RawProc: Pointer;
   Proc: TWorkProc;
   Sink: UInt64;
-  i, Len: Integer;
+  i, Iter, Iterations, Len: Integer;
 begin
   Inc(GBenchmarkCallCount);
   Sink := 0;
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     Len := Length(GOrderLog);
-    SetLength(GOrderLog, Len + 1);
-    GOrderLog[Len] := RawProc;
+    // Collapse consecutive duplicate entries from warmup calibration retries
+    if (Len = 0) or (GOrderLog[Len - 1] <> RawProc) then
+    begin
+      SetLength(GOrderLog, Len + 1);
+      GOrderLog[Len] := RawProc;
+    end;
 
     Proc := TWorkProc(RawProc);
-    for i := 1 to 20 do
-      Proc(Sink);
+    for Iter := 1 to Iterations do
+      for i := 1 to 20 do
+        Proc(Sink);
   end;
 end;
 
@@ -1144,6 +1155,65 @@ begin
     finally
       Ini.Free;
     end;
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+var
+  GMaxIterFast: Integer = 0;
+  GMaxIterSlow: Integer = 0;
+
+procedure BenchmarkTrackIterations(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+  Proc: TWorkProc;
+  Sink: UInt64;
+  Iter, Iterations: Integer;
+begin
+  Inc(GBenchmarkCallCount);
+  Sink := 0;
+  while Profiler.Next(RawProc, Iterations) do
+  begin
+    if (RawProc = @WorkFast) and (Iterations > GMaxIterFast) then
+      GMaxIterFast := Iterations
+    else if (RawProc = @WorkSlow) and (Iterations > GMaxIterSlow) then
+      GMaxIterSlow := Iterations;
+
+    Proc := TWorkProc(RawProc);
+    for Iter := 1 to Iterations do
+      Proc(Sink);
+  end;
+end;
+
+procedure TTestBindings.TestProfilerAdaptiveIterations;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'AdaptiveIter');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoFast := Binding.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  InfoFast.Name := 'Fast';
+  Binding.RegisterBenchmark(BenchmarkTrackIterations);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+    GMaxIterFast := 0;
+    GMaxIterSlow := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+
+    // Tiny WorkFast must scale up Iterations > 1 during calibration, while
+    // WorkSlow (already long enough) should stay at fewer iterations (or 1).
+    CheckTrue(GMaxIterFast > 1, Format('Fast variant should calibrate to Iterations > 1 (got %d)', [GMaxIterFast]));
+    CheckTrue(GMaxIterFast > GMaxIterSlow, Format('Fast variant should use more iterations than slow variant (Fast=%d, Slow=%d)', [GMaxIterFast, GMaxIterSlow]));
+    CheckTrue(InfoFast.HasProfileScore);
+    CheckTrue(InfoSlow.HasProfileScore);
+    CheckTrue(InfoFast.ProfileScore < InfoSlow.ProfileScore, 'Normalized per-iteration score must favor Fast');
+    CheckSame(@WorkFast, PPointer(@@Proc)^);
   finally
     CPU := SaveCPU;
   end;

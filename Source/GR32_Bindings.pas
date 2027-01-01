@@ -105,8 +105,10 @@ type
   IBindingProfiler = interface
     // Advances to the next candidate invocation. Returns False when warmup and
     // timed rounds have completed. On True, Proc is set to the implementation
-    // pointer to invoke.
-    function Next(out Proc: Pointer): Boolean;
+    // pointer to invoke, and Iterations specifies how many times the benchmark
+    // body should execute in a tight loop (calibrated automatically so each
+    // timed sample spans enough timer ticks for reliable measurement).
+    function Next(out Proc: Pointer; out Iterations: Integer): Boolean;
 
     // Optional helpers for destructive/in-place benchmarks that must reset
     // test buffers between iterations without skewing the measurement.

@@ -141,6 +141,13 @@ const
   // Minimum timed rounds before checking statistical convergence (leader's
   // median faster than runner-up's minimum by more than NoiseThreshold).
   MIN_CONVERGENCE_ROUNDS = 5;
+  // Adaptive iteration calibration thresholds: scale each candidate's inner
+  // iteration count during warmup until a single timed call spans enough timer
+  // ticks and duration to keep quantization error well below NoiseThreshold.
+  MIN_CALIBRATION_TICKS = 100;
+  MIN_CALIBRATION_NS = 20000.0; // 20 us
+  MAX_CALIBRATION_ITERATIONS = 65536;
+  MAX_CALIBRATION_STEPS = 8;
   // Extreme outlier cutoff after 1 timed round when a variant is both much
   // slower than the leader and exceeds a significant absolute duration.
   OUTLIER_ELIMINATION_FACTOR = 5.0;
@@ -379,8 +386,11 @@ type
     FSampleCounts: TArray<Integer>;
     FMinSample: TArray<Double>;
     FEliminated: TArray<Boolean>;
+    FIterations: TArray<Integer>;
     FActiveCount: Integer;
     FInWarmup: Boolean;
+    FCalibSteps: Integer;
+    FZeroTickSteps: Integer;
     FStepInRound: Integer;
     FRoundOffset: Integer;
     FRound: Integer;
@@ -398,7 +408,7 @@ type
     constructor Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal; ANoiseThreshold: Double);
 
     // IBindingProfiler
-    function Next(out Proc: Pointer): Boolean;
+    function Next(out Proc: Pointer; out Iterations: Integer): Boolean;
     procedure Pause;
     procedure Resume;
 
@@ -421,6 +431,7 @@ begin
   SetLength(FSampleCounts, Length(FCandidates));
   SetLength(FMinSample, Length(FCandidates));
   SetLength(FEliminated, Length(FCandidates));
+  SetLength(FIterations, Length(FCandidates));
   FActiveCount := Length(FCandidates);
   for i := 0 to High(FCandidates) do
   begin
@@ -428,9 +439,12 @@ begin
     FSampleCounts[i] := 0;
     FMinSample[i] := 0.0;
     FEliminated[i] := False;
+    FIterations[i] := 1;
   end;
 
   FInWarmup := True;
+  FCalibSteps := 0;
+  FZeroTickSteps := 0;
   FStepInRound := 0;
   FRoundOffset := 0;
   FRound := 0;
@@ -558,8 +572,9 @@ begin
   Result := HasRunnerUp and (LeaderMedian * (1.0 + FNoiseThreshold) < RunnerUpMin);
 end;
 
-function TBindingProfilerSession.Next(out Proc: Pointer): Boolean;
+function TBindingProfilerSession.Next(out Proc: Pointer; out Iterations: Integer): Boolean;
 var
+  ElapsedTicks, NeededByTicks, NeededByNs, Scale, NewIter: Int64;
   ElapsedNs: Double;
   Count: Integer;
 begin
@@ -569,9 +584,59 @@ begin
     if FCallStopwatch.IsRunning then
       FCallStopwatch.Stop;
 
-    if (not FInWarmup) then
+    ElapsedTicks := FCallStopwatch.ElapsedTicks;
+
+    if FInWarmup then
     begin
-      ElapsedNs := FCallStopwatch.ElapsedTicks * FTicksToNs;
+      // Adaptive calibration: scale this candidate's iteration count until a
+      // single call spans enough ticks and duration to avoid clock quantization.
+      ElapsedNs := ElapsedTicks * FTicksToNs;
+      if (ElapsedTicks < MIN_CALIBRATION_TICKS) or (ElapsedNs < MIN_CALIBRATION_NS) then
+      begin
+        if (ElapsedTicks <= 0) then
+          Inc(FZeroTickSteps)
+        else
+          FZeroTickSteps := 0;
+
+        if (FIterations[FActiveIndex] < MAX_CALIBRATION_ITERATIONS) and
+           (FCalibSteps < MAX_CALIBRATION_STEPS) and
+           (FZeroTickSteps < 3) then
+        begin
+          if (ElapsedTicks > 0) and (ElapsedNs > 0.0) then
+          begin
+            NeededByTicks := (MIN_CALIBRATION_TICKS + ElapsedTicks - 1) div ElapsedTicks;
+            NeededByNs := Trunc(MIN_CALIBRATION_NS / ElapsedNs) + 1;
+            if (NeededByTicks > NeededByNs) then
+              Scale := NeededByTicks
+            else
+              Scale := NeededByNs;
+            if (Scale < 2) then
+              Scale := 2
+            else if (Scale > 16) then
+              Scale := 16;
+          end else
+            Scale := 4;
+
+          NewIter := Int64(FIterations[FActiveIndex]) * Scale;
+          if (NewIter > MAX_CALIBRATION_ITERATIONS) then
+            NewIter := MAX_CALIBRATION_ITERATIONS;
+          FIterations[FActiveIndex] := Integer(NewIter);
+          Inc(FCalibSteps);
+
+          // Repeat warmup for the same candidate at the new iteration count
+          Proc := FCandidates[FActiveIndex].Proc;
+          Iterations := FIterations[FActiveIndex];
+          FPaused := False;
+          FCallStopwatch := TStopwatch.StartNew;
+          Exit(True);
+        end;
+      end;
+      FCalibSteps := 0;
+      FZeroTickSteps := 0;
+    end else
+    begin
+      // Normalize elapsed time to nanoseconds per single iteration
+      ElapsedNs := (ElapsedTicks * FTicksToNs) / FIterations[FActiveIndex];
       Count := FSampleCounts[FActiveIndex];
       if (Count < Length(FSamples[FActiveIndex])) then
       begin
@@ -590,6 +655,8 @@ begin
   begin
     // First call: start warmup at candidate 0
     FInWarmup := True;
+    FCalibSteps := 0;
+    FZeroTickSteps := 0;
     FStepInRound := 0;
     FRoundOffset := 0;
     FRound := 0;
@@ -622,6 +689,7 @@ begin
         begin
           FActiveIndex := -1;
           Proc := nil;
+          Iterations := 0;
           Exit(False);
         end;
 
@@ -633,6 +701,7 @@ begin
         begin
           FActiveIndex := -1;
           Proc := nil;
+          Iterations := 0;
           Exit(False);
         end;
       end;
@@ -641,6 +710,7 @@ begin
 
   FActiveIndex := (FRoundOffset + FStepInRound) mod Length(FCandidates);
   Proc := FCandidates[FActiveIndex].Proc;
+  Iterations := FIterations[FActiveIndex];
   FPaused := False;
   FCallStopwatch := TStopwatch.StartNew;
   Result := True;

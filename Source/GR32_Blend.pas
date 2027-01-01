@@ -678,7 +678,7 @@ var
   Src, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendReg;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: Cardinal;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -688,11 +688,12 @@ begin
     InitBenchmarkColors(PColor32(Dst), BENCHMARK_REG_COUNT, $2468ACE1);
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TBlendReg(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Acc := Acc xor Proc(Src[i], Dst[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Acc := Acc xor Proc(Src[i], Dst[i]);
     end;
     BenchmarkSink := Acc;
   finally
@@ -710,7 +711,7 @@ var
   Src: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendReg;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: Cardinal;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -718,11 +719,12 @@ begin
     InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TBlendReg(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Acc := Acc xor Proc(Src[i], Cardinal(i) and $FF);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Acc := Acc xor Proc(Src[i], Cardinal(i) and $FF);
     end;
     BenchmarkSink := Acc;
   finally
@@ -739,7 +741,7 @@ var
   Src, DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendMem;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
   GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -748,15 +750,16 @@ begin
     InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendMem(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Proc(Src[i], Dst[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Proc(Src[i], Dst[i]);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -782,22 +785,23 @@ var
   DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendMems;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   try
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendMems(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(ForegroundColors[s and 3], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(ForegroundColors[s and 3], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -815,7 +819,7 @@ var
   Src, DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendLine;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(Src, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
@@ -824,15 +828,16 @@ begin
     InitBenchmarkColors(PColor32(Src), BENCHMARK_LINE_COUNT, $13579BDF);
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendLine(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -851,7 +856,7 @@ var
   Src, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendRegEx;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: Cardinal;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -861,11 +866,12 @@ begin
     InitBenchmarkColors(PColor32(Dst), BENCHMARK_REG_COUNT, $2468ACE1);
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TBlendRegEx(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Acc := Acc xor Proc(Src[i], Dst[i], Cardinal(i) and $FF);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Acc := Acc xor Proc(Src[i], Dst[i], Cardinal(i) and $FF);
     end;
     BenchmarkSink := Acc;
   finally
@@ -883,7 +889,7 @@ var
   Src, DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendMemEx;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
   GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -892,15 +898,16 @@ begin
     InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_REG_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendMemEx(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Proc(Src[i], Dst[i], Cardinal(i) and $FF);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Proc(Src[i], Dst[i], Cardinal(i) and $FF);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -921,7 +928,7 @@ var
   Src, DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendLineEx;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(Src, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
@@ -930,15 +937,16 @@ begin
     InitBenchmarkColors(PColor32(Src), BENCHMARK_LINE_COUNT, $13579BDF);
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendLineEx(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE, MasterAlphas[s and 3]);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE, MasterAlphas[s and 3]);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -957,7 +965,7 @@ var
   Src, Dst, Weights: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendRegRGB;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: Cardinal;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -970,11 +978,12 @@ begin
       Weights[i] := (Cardinal(i) * $00010307) and $00FFFFFF;
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TBlendRegRGB(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Acc := Acc xor Proc(Src[i], Dst[i], Weights[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Acc := Acc xor Proc(Src[i], Dst[i], Weights[i]);
     end;
     BenchmarkSink := Acc;
   finally
@@ -993,7 +1002,7 @@ var
   Src, DstInit, Dst, Weights: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendMemRGB;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
   GetMem(DstInit, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -1005,15 +1014,16 @@ begin
     for i := 0 to BENCHMARK_REG_COUNT - 1 do
       Weights[i] := (Cardinal(i) * $00010307) and $00FFFFFF;
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_REG_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendMemRGB(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        Proc(Src[i], Dst[i], Weights[i]);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          Proc(Src[i], Dst[i], Weights[i]);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -1036,7 +1046,7 @@ var
   DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TBlendLineRGB;
-  i, s: Integer;
+  i, s, Iter, Iterations: Integer;
 begin
   // + 4 bytes padding so 32-bit reads at the end of the weight stream are safe
   GetMem(Weights, BENCHMARK_LINE_COUNT * 3 + 4);
@@ -1052,15 +1062,16 @@ begin
       end;
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TBlendLineRGB(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(@Weights[s * BENCHMARK_LINE_SLICE * 3], @Dst[s * BENCHMARK_LINE_SLICE], Color, BENCHMARK_LINE_SLICE);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(@Weights[s * BENCHMARK_LINE_SLICE * 3], @Dst[s * BENCHMARK_LINE_SLICE], Color, BENCHMARK_LINE_SLICE);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -1079,7 +1090,7 @@ var
   Src: PColor32Array;
   RawProc: Pointer;
   Proc: TLightenReg;
-  i: Integer;
+  i, Iter, Iterations: Integer;
   Acc: Cardinal;
 begin
   GetMem(Src, BENCHMARK_REG_COUNT * SizeOf(TColor32));
@@ -1087,12 +1098,13 @@ begin
     InitBenchmarkColors(PColor32(Src), BENCHMARK_REG_COUNT, $13579BDF);
 
     Acc := 0;
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TLightenReg(RawProc);
-      for i := 0 to BENCHMARK_REG_COUNT - 1 do
-        // Exercise both darkening (negative) and lightening (positive) amounts
-        Acc := Acc xor Proc(Src[i], (i and $1FF) - 255);
+      for Iter := 1 to Iterations do
+        for i := 0 to BENCHMARK_REG_COUNT - 1 do
+          // Exercise both darkening (negative) and lightening (positive) amounts
+          Acc := Acc xor Proc(Src[i], (i and $1FF) - 255);
     end;
     BenchmarkSink := Acc;
   finally
@@ -1111,22 +1123,23 @@ var
   DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TScaleMems;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   try
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TScaleMems(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(@Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE, Weights[s and 3]);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(@Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE, Weights[s and 3]);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -1144,7 +1157,7 @@ var
   DstInit, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TPremultiplyMem;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(DstInit, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
@@ -1153,15 +1166,16 @@ begin
     // Unpremultiply operate on realistic in-range channel values.
     InitBenchmarkColors(PColor32(DstInit), BENCHMARK_LINE_COUNT, $2468ACE1, True);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Profiler.Pause;
       Move(DstInit^, Dst^, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
       Profiler.Resume;
 
       Proc := TPremultiplyMem(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(@Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(@Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
     end;
     BenchmarkSink := Dst[0];
   finally
@@ -1179,18 +1193,19 @@ var
   Src, Dst: PColor32Array;
   RawProc: Pointer;
   Proc: TPremultiplyLine;
-  s: Integer;
+  s, Iter, Iterations: Integer;
 begin
   GetMem(Src, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   GetMem(Dst, BENCHMARK_LINE_COUNT * SizeOf(TColor32));
   try
     InitBenchmarkColors(PColor32(Src), BENCHMARK_LINE_COUNT, $13579BDF, True);
 
-    while Profiler.Next(RawProc) do
+    while Profiler.Next(RawProc, Iterations) do
     begin
       Proc := TPremultiplyLine(RawProc);
-      for s := 0 to BENCHMARK_LINE_SLICES - 1 do
-        Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
+      for Iter := 1 to Iterations do
+        for s := 0 to BENCHMARK_LINE_SLICES - 1 do
+          Proc(@Src[s * BENCHMARK_LINE_SLICE], @Dst[s * BENCHMARK_LINE_SLICE], BENCHMARK_LINE_SLICE);
     end;
     BenchmarkSink := Dst[0];
   finally
