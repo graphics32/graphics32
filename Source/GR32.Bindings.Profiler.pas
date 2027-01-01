@@ -363,9 +363,9 @@ begin
   FCandidateIndex := 0;
   FRound := 0;
   FActiveIndex := -1;
-  FTimeBudgetNs := Double(ATimeBudgetMs) * 1e6;
+  FTimeBudgetNs := ATimeBudgetMs * 1e6;
   if (TStopwatch.Frequency > 0) then
-    FTicksToNs := 1e9 / Double(TStopwatch.Frequency)
+    FTicksToNs := 1e9 / TStopwatch.Frequency
   else
     FTicksToNs := 1.0;
   FPaused := False;
@@ -384,7 +384,7 @@ begin
 
     if (not FInWarmup) then
     begin
-      ElapsedNs := Double(FCallStopwatch.ElapsedTicks) * FTicksToNs;
+      ElapsedNs := FCallStopwatch.ElapsedTicks * FTicksToNs;
       Count := FSampleCounts[FActiveIndex];
       if (Count < Length(FSamples[FActiveIndex])) then
       begin
@@ -416,7 +416,7 @@ begin
       begin
         Inc(FRound);
         if (FRound >= MAX_TIMED_ROUNDS) or
-           ((FRound >= MIN_TIMED_ROUNDS) and (Double(FSessionStopwatch.ElapsedTicks) * FTicksToNs >= FTimeBudgetNs)) then
+           ((FRound >= MIN_TIMED_ROUNDS) and (FSessionStopwatch.ElapsedTicks * FTicksToNs >= FTimeBudgetNs)) then
         begin
           FActiveIndex := -1;
           Proc := nil;
@@ -703,7 +703,11 @@ begin
 
     // Atomic replace so concurrent launches never see a half-written cache
 {$ifdef MSWINDOWS}
+  {$if not declared(MOVEFILE_WRITE_THROUGH)}
+    if not MoveFileEx(PChar(TmpFile), PChar(FLoadedFileName), MOVEFILE_REPLACE_EXISTING or $00000008) then
+  {$else}
     if not MoveFileEx(PChar(TmpFile), PChar(FLoadedFileName), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
+  {$ifend}
       DeleteFile(TmpFile);
 {$else}
     if not RenameFile(TmpFile, FLoadedFileName) then
@@ -895,7 +899,7 @@ begin
   Binding.ProfiledSignature := Signature;
 
   if (TStopwatch.Frequency > 0) then
-    ProfileTimeMs := Double(Stopwatch.ElapsedTicks) * 1000.0 / Double(TStopwatch.Frequency)
+    ProfileTimeMs := (Stopwatch.ElapsedTicks * 1000.0) / TStopwatch.Frequency
   else
     ProfileTimeMs := 0.0;
 
@@ -1104,7 +1108,7 @@ begin
         if (not AnyCached) then
         begin
           if (TStopwatch.Frequency > 0) then
-            TotalTimeMs := Double(TotalStopwatch.ElapsedTicks) * 1000.0 / Double(TStopwatch.Frequency)
+            TotalTimeMs := (TotalStopwatch.ElapsedTicks * 1000.0) / TStopwatch.Frequency
           else
             TotalTimeMs := 0.0;
           Fmt := GetInvariantFormatSettings;

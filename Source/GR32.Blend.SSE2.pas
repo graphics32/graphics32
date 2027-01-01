@@ -211,13 +211,22 @@ asm
         PMOVZXBW  XMM0, XMM0
         PMOVZXBW  XMM1, XMM1
         PSHUFLW   XMM2, XMM0, $FF
+{$if defined(TARGET_x64)}
+        MOVDQA    XMM3, DQWORD PTR [RIP + SSE_00FF00FF_ALIGNED]
+{$else}
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+{$ifend}
         PSUBW     XMM3, XMM2
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
+{$if defined(TARGET_x64)}
+        PADDW     XMM0, DQWORD PTR [RIP + SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, DQWORD PTR [RIP + SSE_01010101_ALIGNED]
+{$else}
         PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
+{$ifend}
         PACKUSWB  XMM0, XMM0
         MOVD      EAX, XMM0
         OR        EAX, $FF000000
@@ -254,13 +263,22 @@ asm
         PUNPCKLBW XMM0, XMM4          // Components of F (word)
         PUNPCKLBW XMM1, XMM4          // Components of B (word)
         PSHUFLW   XMM2, XMM0, $FF     // Broadcast Fa into words
+{$if defined(TARGET_x64)}
+        MOVDQA    XMM3, DQWORD PTR [RIP + SSE_00FF00FF_ALIGNED]
+{$else}
         MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+{$ifend}
         PSUBW     XMM3, XMM2
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
+{$if defined(TARGET_x64)}
+        PADDW     XMM0, DQWORD PTR [RIP + SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, DQWORD PTR [RIP + SSE_01010101_ALIGNED]
+{$else}
         PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
         PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
+{$ifend}
         PACKUSWB  XMM0, XMM0
         MOVD      EAX, XMM0
         OR        EAX, $FF000000
@@ -334,14 +352,14 @@ asm
         PMOVZXBW  XMM0, XMM0
         PMOVZXBW  XMM1, XMM1
         PSHUFLW   XMM2, XMM0, $FF
-        MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM3, DQWORD PTR [RIP + SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
-        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+        POR       XMM0, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
-        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
-        PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
+        PADDW     XMM0, DQWORD PTR [RIP + SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, DQWORD PTR [RIP + SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      [RDX], XMM0
         RET
@@ -361,7 +379,6 @@ end;
 // - The source alpha channel is treated as 255, so an opaque background stays opaque.
 //------------------------------------------------------------------------------
 procedure BlendMem_SSE2_Sanyin(F: TColor32; var B: TColor32); {$IFDEF FPC} assembler; nostackframe; {$ENDIF}
-{$if defined(TARGET_x64) and defined(FPC)}begin{$ifend}
 asm
 {$if defined(TARGET_x64) and not defined(FPC)}
         .SAVENV XMM4
@@ -411,14 +428,14 @@ asm
         PUNPCKLBW XMM0, XMM4
         PUNPCKLBW XMM1, XMM4
         PSHUFLW   XMM2, XMM0, $FF
-        MOVDQA    XMM3, DQWORD PTR [SSE_00FF00FF_ALIGNED]
+        MOVDQA    XMM3, DQWORD PTR [RIP + SSE_00FF00FF_ALIGNED]
         PSUBW     XMM3, XMM2
-        POR       XMM0, DQWORD PTR [SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
+        POR       XMM0, DQWORD PTR [RIP + SCALEMEMS_ALPHA_WEIGHT_ALIGNED]
         PMULLW    XMM0, XMM2
         PMULLW    XMM1, XMM3
         PADDW     XMM0, XMM1
-        PADDW     XMM0, DQWORD PTR [SSE_00800080_ALIGNED]
-        PMULHUW   XMM0, DQWORD PTR [SSE_01010101_ALIGNED]
+        PADDW     XMM0, DQWORD PTR [RIP + SSE_00800080_ALIGNED]
+        PMULHUW   XMM0, DQWORD PTR [RIP + SSE_01010101_ALIGNED]
         PACKUSWB  XMM0, XMM0
         MOVD      [RDX], XMM0
         RET
@@ -427,7 +444,6 @@ asm
 @2:     MOV       [RDX], ECX
 {$ENDIF}
 {$ifend}
-{$if defined(TARGET_x64) and defined(FPC)}end['XMM4'];{$ifend}
 end;
 
 //------------------------------------------------------------------------------
