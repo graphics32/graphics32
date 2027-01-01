@@ -737,14 +737,17 @@ end;
 procedure BlendLineRGB_Pas(Weights: Pointer; Dst: PColor32; Color: TColor32; Count: Integer);
 var
   W: PByte;
+  Wx: Cardinal;
 begin
   W := Weights;
   while Count > 0 do
   begin
-    if PColor32(W)^ = $FFFFFFFF then
-      Dst^ := Color
+    // Read exactly 3 weight bytes (R, G, B) so we never read past the end of Weights.
+    Wx := PWord(W)^ or (Cardinal(PByteArray(W)[2]) shl 16);
+    if Wx = $00FFFFFF then
+      Dst^ := Color or $FF000000 // An opaque background stays opaque
     else
-      BlendMemRGB(Color, Dst^, PColor32(W)^);
+      BlendMemRGB(Color, Dst^, Wx);
     Inc(W, 3);
     Inc(Dst);
     Dec(Count);
@@ -759,7 +762,7 @@ end;
 //   through the BlendMemRGB function pointer per pixel).
 //
 // - The weights are read as 3 bytes, so nothing is read past the end of the
-//   weights buffer (BlendLineRGB_Pas reads 4 bytes per pixel).
+//   weights buffer.
 //
 // - 64-bit: R and B are rounded together, as in BlendMemRGB_Pas_Sanyin.
 //   32-bit: each channel separately, because the packed version needs more
