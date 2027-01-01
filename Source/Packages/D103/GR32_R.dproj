@@ -92,6 +92,7 @@
         <DCCReference Include="..\..\GR32_Backends_Generic.pas"/>
         <DCCReference Include="..\..\GR32_Backends_VCL.pas"/>
         <DCCReference Include="..\..\GR32_Bindings.pas"/>
+        <DCCReference Include="..\..\GR32.Bindings.Profiler.pas"/>
         <DCCReference Include="..\..\GR32_Blend.pas"/>
         <DCCReference Include="..\..\GR32_Brushes.pas"/>
         <DCCReference Include="..\..\GR32_ColorGradients.pas"/>

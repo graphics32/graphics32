@@ -53,7 +53,7 @@ uses
   GR32.SVG.Renderer, GR32.SVG.Renderer.Filters, GR32.SVG, 
   GR32.SVG.Renderer.PaintServers, GR32.SVG.Types, GR32.SVG.Css, GR32.SVG.Utf8, 
   GR32.Platform, GR32.SVG.Stroke, GR32.Controls.TrackBar, 
-  GR32.Controls.ColorScheme;
+  GR32.Controls.ColorScheme, GR32.Bindings.Profiler;
 
 implementation
 
