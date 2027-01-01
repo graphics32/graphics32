@@ -49,6 +49,7 @@ type
     procedure TestProfilerZeroCostRejected;
     procedure TestProfilerEarlyElimination;
     procedure TestProfilerRotatesCandidateOrder;
+    procedure TestProfilerEarlyStopOnClearSeparation;
     procedure TestProfilerExplicitMode;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
@@ -1099,6 +1100,50 @@ begin
     CheckSame(C2, GOrderLog[9]);
     CheckSame(C0, GOrderLog[10]);
     CheckSame(C1, GOrderLog[11]);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure WorkMedium175x(var Sink: UInt64);
+var
+  i: Integer;
+begin
+  // ~1.75x slower than WorkMedium: below the 2.5x elimination cutoff, but
+  // clearly separated beyond the 3% noise threshold so convergence stops early.
+  for i := 1 to 3500 do
+    Sink := Sink + UInt64(i);
+end;
+
+procedure TTestBindings.TestProfilerEarlyStopOnClearSeparation;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'EarlyConverge');
+  var InfoSlower := Binding.Add(@WorkMedium175x, [isSSE2], BindingPriorityBetter);
+  InfoSlower.Name := 'Slower175x';
+  var InfoFaster := Binding.Add(@WorkMedium, [isPascal], BindingPriorityWorse);
+  InfoFaster.Name := 'Faster100x';
+  Binding.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    TBindingProfiler.TimeBudgetMs := 50;
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+    CheckSame(@WorkMedium, PPointer(@@Proc)^);
+
+    var Ini := TMemIniFile.Create(TBindingProfiler.CurrentCacheFileName);
+    try
+      var Section := FRegistry.Name + '.EarlyConverge';
+      var Iterations := Ini.ReadInteger(Section, 'Iterations', 0);
+      CheckTrue(Iterations >= 5, Format('Expected >= 5 rounds before convergence, got %d', [Iterations]));
+      CheckTrue(Iterations < 25, Format('Expected early convergence before MAX_TIMED_ROUNDS (25), got %d', [Iterations]));
+    finally
+      Ini.Free;
+    end;
   finally
     CPU := SaveCPU;
   end;

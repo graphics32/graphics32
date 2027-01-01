@@ -138,6 +138,9 @@ const
   // so slow implementations do not consume the per-binding time budget.
   MIN_ELIMINATION_ROUNDS = 2;
   ELIMINATION_FACTOR = 2.5;
+  // Minimum timed rounds before checking statistical convergence (leader's
+  // median faster than runner-up's minimum by more than NoiseThreshold).
+  MIN_CONVERGENCE_ROUNDS = 5;
   // Extreme outlier cutoff after 1 timed round when a variant is both much
   // slower than the leader and exceeds a significant absolute duration.
   OUTLIER_ELIMINATION_FACTOR = 5.0;
@@ -383,14 +386,16 @@ type
     FRound: Integer;
     FActiveIndex: Integer;
     FTimeBudgetNs: Double;
+    FNoiseThreshold: Double;
     FTicksToNs: Double;
     FSessionStopwatch: TStopwatch;
     FCallStopwatch: TStopwatch;
     FPaused: Boolean;
 
     procedure EliminateSlowCandidates;
+    function HasConverged: Boolean;
   public
-    constructor Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal);
+    constructor Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal; ANoiseThreshold: Double);
 
     // IBindingProfiler
     function Next(out Proc: Pointer): Boolean;
@@ -406,7 +411,7 @@ type
     property Rounds: Integer read FRound;
   end;
 
-constructor TBindingProfilerSession.Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal);
+constructor TBindingProfilerSession.Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal; ANoiseThreshold: Double);
 var
   i: Integer;
 begin
@@ -431,6 +436,7 @@ begin
   FRound := 0;
   FActiveIndex := -1;
   FTimeBudgetNs := ATimeBudgetMs * 1e6;
+  FNoiseThreshold := ANoiseThreshold;
   if (TStopwatch.Frequency > 0) then
     FTicksToNs := 1e9 / TStopwatch.Frequency
   else
@@ -494,6 +500,64 @@ begin
   end;
 end;
 
+function TBindingProfilerSession.HasConverged: Boolean;
+var
+  i, j, Count, LeaderIndex: Integer;
+  Tmp: TArray<Double>;
+  Med, LeaderMedian, RunnerUpMin: Double;
+  HasRunnerUp: Boolean;
+begin
+  Result := False;
+  if (FRound < MIN_CONVERGENCE_ROUNDS) or (FActiveCount < 2) then
+    Exit;
+
+  // Find the active candidate with the lowest median sample time.
+  LeaderIndex := -1;
+  LeaderMedian := 0.0;
+  for i := 0 to High(FCandidates) do
+  begin
+    if FEliminated[i] then
+      continue;
+    Count := FSampleCounts[i];
+    if (Count < MIN_CONVERGENCE_ROUNDS) then
+      Exit;
+
+    SetLength(Tmp, Count);
+    for j := 0 to Count - 1 do
+      Tmp[j] := FSamples[i][j];
+    SortDoubles(Tmp, Count);
+    Med := Tmp[Count div 2];
+
+    if (LeaderIndex < 0) or (Med < LeaderMedian) then
+    begin
+      LeaderIndex := i;
+      LeaderMedian := Med;
+    end;
+  end;
+
+  if (LeaderIndex < 0) or (LeaderMedian <= 0.0) then
+    Exit;
+
+  // Find the fastest single sample among all other active candidates.
+  HasRunnerUp := False;
+  RunnerUpMin := 0.0;
+  for i := 0 to High(FCandidates) do
+  begin
+    if (i = LeaderIndex) or FEliminated[i] or (FSampleCounts[i] <= 0) then
+      continue;
+
+    if (not HasRunnerUp) or (FMinSample[i] < RunnerUpMin) then
+    begin
+      RunnerUpMin := FMinSample[i];
+      HasRunnerUp := True;
+    end;
+  end;
+
+  // Stop early if the leader's typical (median) run is already faster than the
+  // runner-up's best single run by more than NoiseThreshold.
+  Result := HasRunnerUp and (LeaderMedian * (1.0 + FNoiseThreshold) < RunnerUpMin);
+end;
+
 function TBindingProfilerSession.Next(out Proc: Pointer): Boolean;
 var
   ElapsedNs: Double;
@@ -552,7 +616,9 @@ begin
         EliminateSlowCandidates;
         if (FRound >= MAX_TIMED_ROUNDS) or
            ((FRound >= MIN_TIMED_ROUNDS) and
-            ((FActiveCount <= 1) or (FSessionStopwatch.ElapsedTicks * FTicksToNs >= FTimeBudgetNs))) then
+            ((FActiveCount <= 1) or
+             (FSessionStopwatch.ElapsedTicks * FTicksToNs >= FTimeBudgetNs) or
+             HasConverged)) then
         begin
           FActiveIndex := -1;
           Proc := nil;
@@ -1034,7 +1100,7 @@ begin
 
     // Run live benchmark session
     Stopwatch := TStopwatch.StartNew;
-    Session := TBindingProfilerSession.Create(Candidates, EffectiveBudgetMs);
+    Session := TBindingProfilerSession.Create(Candidates, EffectiveBudgetMs, FNoiseThreshold);
     SessionIntf := Session; // Keep reference-counted lifetime clean
 
     try
