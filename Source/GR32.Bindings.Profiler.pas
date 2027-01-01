@@ -51,6 +51,10 @@ type
     class procedure SetNoiseThreshold(Value: Double); static;
     class function GetProfileDebugBuilds: Boolean; static;
     class procedure SetProfileDebugBuilds(Value: Boolean); static;
+    class function GetLibraryVersion: string; static;
+    class procedure SetLibraryVersion(const Value: string); static;
+    class function GetCacheMaxAgeDays: Cardinal; static;
+    class procedure SetCacheMaxAgeDays(Value: Cardinal); static;
   public
     class function Engine: IBindingProfilerEngine; static;
     class function CurrentCacheFileName: string; static;
@@ -83,6 +87,14 @@ type
     // Whether profiling runs in DEBUG builds. Default False (Debug builds
     // always use a separate environment fingerprint when enabled).
     class property ProfileDebugBuilds: Boolean read GetProfileDebugBuilds write SetProfileDebugBuilds;
+
+    // Library version included in the environment fingerprint so upgrades
+    // automatically invalidate cached profiles. Set by GR32 initialization.
+    class property LibraryVersion: string read GetLibraryVersion write SetLibraryVersion;
+
+    // Maximum age of cached per-binding profile entries in days before they are
+    // treated as stale and re-profiled. Default 90 days; 0 disables expiration.
+    class property CacheMaxAgeDays: Cardinal read GetCacheMaxAgeDays write SetCacheMaxAgeDays;
   end;
 
 implementation
@@ -112,6 +124,7 @@ uses
 
 const
   CACHE_FORMAT_VERSION = 1;
+  DEFAULT_CACHE_MAX_AGE_DAYS = 90;
   DEFAULT_TIME_BUDGET_MS = 12;
   DEFAULT_NOISE_THRESHOLD = 0.03;
   MIN_TIMED_ROUNDS = 3;
@@ -186,18 +199,59 @@ begin
 {$ifend}
 end;
 
+function GetInvariantFormatSettings: TFormatSettings;
+begin
+  Result := FormatSettings;
+  Result.DecimalSeparator := '.';
+  Result.ThousandSeparator := #0;
+end;
+
 function GetCompilerBuildName: string;
 begin
 {$if defined(FPC)}
+  {$if declared(FPC_FULLVERSION)}
+  Result := 'FPC-' +
+    IntToStr(FPC_FULLVERSION div 10000) + '.' +
+    IntToStr((FPC_FULLVERSION div 100) mod 100) + '.' +
+    IntToStr(FPC_FULLVERSION mod 100);
+  {$else}
   Result := 'FPC';
+  {$ifend}
 {$else}
-  Result := 'Delphi';
+  Result := 'Delphi-' + FloatToStrF(CompilerVersion, ffFixed, 6, 1, GetInvariantFormatSettings);
 {$ifend}
 {$if defined(DEBUG)}
   Result := Result + '-Debug';
 {$else}
   Result := Result + '-Release';
 {$ifend}
+end;
+
+function FormatISODate(const ADate: TDateTime): string;
+var
+  Year, Month, Day: Word;
+begin
+  DecodeDate(ADate, Year, Month, Day);
+  Result := Format('%.4d-%.2d-%.2d', [Year, Month, Day]);
+end;
+
+function TryParseISODate(const S: string; out ADate: TDateTime): Boolean;
+var
+  Year, Month, Day: Integer;
+begin
+  Result := False;
+  if (Length(S) <> 10) or (S[5] <> '-') or (S[8] <> '-') then
+    Exit;
+
+  if (not TryStrToInt(Copy(S, 1, 4), Year)) or
+     (not TryStrToInt(Copy(S, 6, 2), Month)) or
+     (not TryStrToInt(Copy(S, 9, 2), Day)) then
+    Exit;
+
+  if (Year < 1900) or (Year > 9999) or (Month < 1) or (Month > 12) or (Day < 1) or (Day > 31) then
+    Exit;
+
+  Result := TryEncodeDate(Word(Year), Word(Month), Word(Day), ADate);
 end;
 
 function GetDefaultCacheDir: string;
@@ -228,13 +282,6 @@ begin
       Result := IncludeTrailingPathDelimiter(Result) + '.cache/graphics32';
   end;
 {$endif}
-end;
-
-function GetInvariantFormatSettings: TFormatSettings;
-begin
-  Result := FormatSettings;
-  Result.DecimalSeparator := '.';
-  Result.ThousandSeparator := #0;
 end;
 
 function EffectiveInstructionSupport(const Info: IFunctionInfo): TInstructionSupport;
@@ -510,6 +557,8 @@ type
     FTimeBudgetMs: Cardinal;
     FNoiseThreshold: Double;
     FProfileDebugBuilds: Boolean;
+    FLibraryVersion: string;
+    FCacheMaxAgeDays: Cardinal;
 
     FCacheIni: TMemIniFile;
     FLoadedFingerprint: string;
@@ -546,6 +595,8 @@ type
     property CachePath: string read FCachePath write FCachePath;
     property TimeBudgetMs: Cardinal read FTimeBudgetMs write FTimeBudgetMs;
     property ProfileDebugBuilds: Boolean read FProfileDebugBuilds write FProfileDebugBuilds;
+    property LibraryVersion: string read FLibraryVersion write FLibraryVersion;
+    property CacheMaxAgeDays: Cardinal read FCacheMaxAgeDays write FCacheMaxAgeDays;
   end;
 
 constructor TBindingProfilerEngine.Create;
@@ -557,6 +608,8 @@ begin
   FTimeBudgetMs := DEFAULT_TIME_BUDGET_MS;
   FNoiseThreshold := DEFAULT_NOISE_THRESHOLD;
   FProfileDebugBuilds := False;
+  FLibraryVersion := '';
+  FCacheMaxAgeDays := DEFAULT_CACHE_MAX_AGE_DAYS;
   FCacheIni := nil;
   FCacheDirty := False;
 end;
@@ -609,7 +662,8 @@ begin
     IntToHex(GR32_System.CPU.Signature, 8) + '|' +
     IntToHex(UInt64(GR32_System.CPU.InstructionSupport), 16) + '|' +
     GetTargetArchName + '|' +
-    GetCompilerBuildName;
+    GetCompilerBuildName + '|' +
+    FLibraryVersion;
 
   Hash := FNV1a64(UTF8String(KeyStr));
   Result := IntToHex(Hash, 16);
@@ -682,6 +736,8 @@ begin
         Exit;
 
     FCacheIni.WriteInteger('Meta', 'FormatVersion', CACHE_FORMAT_VERSION);
+    if (FLibraryVersion <> '') then
+      FCacheIni.WriteString('Meta', 'LibraryVersion', FLibraryVersion);
     FCacheIni.WriteString('Meta', 'CPU', GR32_System.CPU.VendorName + ' ' + IntToHex(GR32_System.CPU.Signature, 8));
     FCacheIni.WriteString('Meta', 'Arch', GetTargetArchName);
     FCacheIni.WriteString('Meta', 'Build', GetCompilerBuildName);
@@ -783,7 +839,8 @@ end;
 
 function TBindingProfilerEngine.TryLoadBindingLocked(Registry: TFunctionRegistry; const Binding: IBindingInfo; const Candidates: TArray<IFunctionInfo>; const Signature: string): Boolean;
 var
-  Section, CachedSig, ScoreStr: string;
+  Section, CachedSig, DateStr, ScoreStr: string;
+  ProfiledDate: TDateTime;
   Fmt: TFormatSettings;
   Scores: TArray<Double>;
   i: Integer;
@@ -798,6 +855,16 @@ begin
   CachedSig := FCacheIni.ReadString(Section, 'Signature', '');
   if (CachedSig <> Signature) then
     Exit;
+
+  // Expire cached entries older than CacheMaxAgeDays (0 disables expiration)
+  if (FCacheMaxAgeDays > 0) then
+  begin
+    DateStr := FCacheIni.ReadString(Section, 'ProfiledDate', '');
+    if (not TryParseISODate(DateStr, ProfiledDate)) then
+      Exit;
+    if (Trunc(Date) - Trunc(ProfiledDate) >= Int64(FCacheMaxAgeDays)) then
+      Exit;
+  end;
 
   Fmt := GetInvariantFormatSettings;
   SetLength(Scores, Length(Candidates));
@@ -911,6 +978,7 @@ begin
     Section := GetSectionName(Registry, Binding);
     FCacheIni.EraseSection(Section);
     FCacheIni.WriteString(Section, 'Signature', Signature);
+    FCacheIni.WriteString(Section, 'ProfiledDate', FormatISODate(Date));
     Fmt := GetInvariantFormatSettings;
     FCacheIni.WriteString(Section, 'ProfileTimeMs', FloatToStrF(ProfileTimeMs, ffFixed, 15, 2, Fmt));
     FCacheIni.WriteInteger(Section, 'Iterations', Session.Rounds);
@@ -1247,6 +1315,26 @@ end;
 class procedure TBindingProfiler.SetProfileDebugBuilds(Value: Boolean);
 begin
   GetEngineObj.ProfileDebugBuilds := Value;
+end;
+
+class function TBindingProfiler.GetLibraryVersion: string;
+begin
+  Result := GetEngineObj.LibraryVersion;
+end;
+
+class procedure TBindingProfiler.SetLibraryVersion(const Value: string);
+begin
+  GetEngineObj.LibraryVersion := Value;
+end;
+
+class function TBindingProfiler.GetCacheMaxAgeDays: Cardinal;
+begin
+  Result := GetEngineObj.CacheMaxAgeDays;
+end;
+
+class procedure TBindingProfiler.SetCacheMaxAgeDays(Value: Cardinal);
+begin
+  GetEngineObj.CacheMaxAgeDays := Value;
 end;
 
 class procedure TBindingProfiler.ClearCache;

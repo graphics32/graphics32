@@ -8281,6 +8281,9 @@ end;
 //------------------------------------------------------------------------------
 
 initialization
+{$if defined(BINDING_PROFILING)}
+  TBindingProfiler.LibraryVersion := Graphics32Version;
+{$ifend}
   RegisterBindingFunctions;
   GeneralRegistry.RebindAll;
 

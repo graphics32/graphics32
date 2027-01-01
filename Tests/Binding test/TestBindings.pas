@@ -22,6 +22,8 @@ type
     FSaveProfileDebugBuilds: Boolean;
     FSaveNoiseThreshold: Double;
     FSaveTimeBudgetMs: Cardinal;
+    FSaveLibraryVersion: string;
+    FSaveCacheMaxAgeDays: Cardinal;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -39,6 +41,8 @@ type
     procedure TestProfilerPersistenceAndCacheHit;
     procedure TestProfilerInvalidatesOnNewVariantSameISA;
     procedure TestProfilerInvalidatesOnBenchmarkVersion;
+    procedure TestProfilerInvalidatesOnLibraryVersion;
+    procedure TestProfilerInvalidatesOnCacheMaxAge;
     procedure TestProfilerSkipsUnnamedVariants;
     procedure TestProfilerPauseResume;
     procedure TestProfilerExceptionSafety;
@@ -117,6 +121,8 @@ begin
   FSaveProfileDebugBuilds := TBindingProfiler.ProfileDebugBuilds;
   FSaveNoiseThreshold := TBindingProfiler.NoiseThreshold;
   FSaveTimeBudgetMs := TBindingProfiler.TimeBudgetMs;
+  FSaveLibraryVersion := TBindingProfiler.LibraryVersion;
+  FSaveCacheMaxAgeDays := TBindingProfiler.CacheMaxAgeDays;
 
   FTempCacheDir := TPath.Combine(TPath.GetTempPath, 'GR32_BindingProfilerTest_' + IntToHex(Random(MaxInt), 8));
   TDirectory.CreateDirectory(FTempCacheDir);
@@ -126,6 +132,8 @@ begin
   TBindingProfiler.ProfileDebugBuilds := True;
   TBindingProfiler.NoiseThreshold := 0.03;
   TBindingProfiler.TimeBudgetMs := 12;
+  TBindingProfiler.LibraryVersion := Graphics32Version;
+  TBindingProfiler.CacheMaxAgeDays := 90;
   TBindingProfiler.ClearCache;
 
   if (FRegistry = nil) then
@@ -150,6 +158,8 @@ begin
   TBindingProfiler.ProfileDebugBuilds := FSaveProfileDebugBuilds;
   TBindingProfiler.NoiseThreshold := FSaveNoiseThreshold;
   TBindingProfiler.TimeBudgetMs := FSaveTimeBudgetMs;
+  TBindingProfiler.LibraryVersion := FSaveLibraryVersion;
+  TBindingProfiler.CacheMaxAgeDays := FSaveCacheMaxAgeDays;
 
   if (FTempCacheDir <> '') and TDirectory.Exists(FTempCacheDir) then
     TDirectory.Delete(FTempCacheDir, True);
@@ -584,15 +594,19 @@ begin
       CheckEquals('v0:', Copy(Sig, 1, 3), 'Signature should start with version prefix');
       CheckEquals(3 + 16, Length(Sig), 'Signature should be v<version>:<16-hex-hash>');
       CheckTrue(Ini.ValueExists('Meta', 'TotalProfileTimeMs'), 'Full ProfileAll should record Meta.TotalProfileTimeMs');
+      CheckEquals(Graphics32Version, Ini.ReadString('Meta', 'LibraryVersion', ''), 'Meta.LibraryVersion should match Graphics32Version');
+      CheckTrue(Pos('-', Ini.ReadString('Meta', 'Build', '')) > 0, 'Meta.Build should include compiler version');
 
       Ini.ReadSection(Section, Keys);
-      CheckEquals(5, Keys.Count);
+      CheckEquals(6, Keys.Count);
       CheckEquals('Signature', Keys[0]);
-      CheckEquals('ProfileTimeMs', Keys[1], 'Per-binding ProfileTimeMs should be recorded');
-      CheckEquals('Iterations', Keys[2], 'Per-binding Iterations should be recorded');
+      CheckEquals('ProfiledDate', Keys[1], 'Per-binding ProfiledDate should be recorded');
+      CheckEquals(10, Length(Ini.ReadString(Section, 'ProfiledDate', '')), 'ProfiledDate should be YYYY-MM-DD');
+      CheckEquals('ProfileTimeMs', Keys[2], 'Per-binding ProfileTimeMs should be recorded');
+      CheckEquals('Iterations', Keys[3], 'Per-binding Iterations should be recorded');
       CheckTrue(Ini.ReadInteger(Section, 'Iterations', 0) >= 3, 'Iterations should be >= MIN_TIMED_ROUNDS');
-      CheckEquals('Fast', Keys[3], 'Fastest variant should be listed first');
-      CheckEquals('Slow', Keys[4], 'Slower variant should be listed after faster variant');
+      CheckEquals('Fast', Keys[4], 'Fastest variant should be listed first');
+      CheckEquals('Slow', Keys[5], 'Slower variant should be listed after faster variant');
     finally
       Keys.Free;
       Ini.Free;
@@ -682,6 +696,130 @@ begin
     Binding.BenchmarkVersion := 2;
     Binding.Rebind;
     CheckEquals(2, GBenchmarkCallCount, 'Bumping BenchmarkVersion must trigger re-profiling');
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerInvalidatesOnLibraryVersion;
+begin
+  var Proc1: TWorkProc := nil;
+  var Binding1 := FRegistry.RegisterBinding(@@Proc1, 'InvalidateLibVer');
+  var Info1Slow := Binding1.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  Info1Slow.Name := 'Slow';
+  var Info1Fast := Binding1.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  Info1Fast.Name := 'Fast';
+  Binding1.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TBindingProfiler.LibraryVersion := '4.0';
+    var Fingerprint40 := TBindingProfiler.EnvironmentFingerprint;
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+
+    // Changing LibraryVersion must produce a different environment fingerprint
+    // and miss the previous version's cache on a fresh binding.
+    TBindingProfiler.LibraryVersion := '4.1';
+    var Fingerprint41 := TBindingProfiler.EnvironmentFingerprint;
+    CheckNotEquals(Fingerprint40, Fingerprint41, 'Different LibraryVersion must produce a different fingerprint');
+
+    FRegistry.Clear;
+    var Proc2: TWorkProc := nil;
+    var Binding2 := FRegistry.RegisterBinding(@@Proc2, 'InvalidateLibVer');
+    var Info2Slow := Binding2.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+    Info2Slow.Name := 'Slow';
+    var Info2Fast := Binding2.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+    Info2Fast.Name := 'Fast';
+    Binding2.RegisterBenchmark(BenchmarkWork);
+
+    Binding2.Rebind;
+    CheckEquals(2, GBenchmarkCallCount, 'Changing LibraryVersion must miss old cache and re-profile');
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+procedure TTestBindings.TestProfilerInvalidatesOnCacheMaxAge;
+begin
+  var Proc1: TWorkProc := nil;
+  var Binding1 := FRegistry.RegisterBinding(@@Proc1, 'ExpireTest');
+  var Info1Slow := Binding1.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  Info1Slow.Name := 'Slow';
+  var Info1Fast := Binding1.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+  Info1Fast.Name := 'Fast';
+  Binding1.RegisterBenchmark(BenchmarkWork);
+
+  var SaveCPU := CPU;
+  var Dir2 := TPath.Combine(FTempCacheDir, 'reload_expired');
+  var Dir3 := TPath.Combine(FTempCacheDir, 'reload_noexpire');
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+
+    var OrigFile := TBindingProfiler.CurrentCacheFileName;
+    var FileNameOnly := ExtractFileName(OrigFile);
+    var Section := FRegistry.Name + '.ExpireTest';
+
+    // Copy cache to two fresh directories and backdate ProfiledDate to 2020-01-01
+    TDirectory.CreateDirectory(Dir2);
+    TDirectory.CreateDirectory(Dir3);
+    var ExpiredFile := TPath.Combine(Dir2, FileNameOnly);
+    var NoExpireFile := TPath.Combine(Dir3, FileNameOnly);
+    TFile.Copy(OrigFile, ExpiredFile, True);
+    TFile.Copy(OrigFile, NoExpireFile, True);
+
+    var Ini := TMemIniFile.Create(ExpiredFile);
+    try
+      Ini.WriteString(Section, 'ProfiledDate', '2020-01-01');
+      Ini.UpdateFile;
+    finally
+      Ini.Free;
+    end;
+
+    Ini := TMemIniFile.Create(NoExpireFile);
+    try
+      Ini.WriteString(Section, 'ProfiledDate', '2020-01-01');
+      Ini.UpdateFile;
+    finally
+      Ini.Free;
+    end;
+
+    // 1. With CacheMaxAgeDays = 0 (expiration disabled), backdated entry must still hit cache
+    TBindingProfiler.CacheMaxAgeDays := 0;
+    TBindingProfiler.CachePath := Dir3;
+    FRegistry.Clear;
+    var Proc2: TWorkProc := nil;
+    var Binding2 := FRegistry.RegisterBinding(@@Proc2, 'ExpireTest');
+    var Info2Slow := Binding2.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+    Info2Slow.Name := 'Slow';
+    var Info2Fast := Binding2.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+    Info2Fast.Name := 'Fast';
+    Binding2.RegisterBenchmark(BenchmarkWork);
+
+    Binding2.Rebind;
+    CheckEquals(1, GBenchmarkCallCount, 'CacheMaxAgeDays=0 must not expire old entries');
+
+    // 2. With CacheMaxAgeDays = 90, backdated entry must expire and re-profile
+    TBindingProfiler.CacheMaxAgeDays := 90;
+    TBindingProfiler.CachePath := Dir2;
+    FRegistry.Clear;
+    var Proc3: TWorkProc := nil;
+    var Binding3 := FRegistry.RegisterBinding(@@Proc3, 'ExpireTest');
+    var Info3Slow := Binding3.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+    Info3Slow.Name := 'Slow';
+    var Info3Fast := Binding3.Add(@WorkFast, [isPascal], BindingPriorityWorse);
+    Info3Fast.Name := 'Fast';
+    Binding3.RegisterBenchmark(BenchmarkWork);
+
+    Binding3.Rebind;
+    CheckEquals(2, GBenchmarkCallCount, 'Expired ProfiledDate must trigger re-profiling');
   finally
     CPU := SaveCPU;
   end;
