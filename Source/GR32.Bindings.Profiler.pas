@@ -134,6 +134,14 @@ const
   // larger experimental variant sets (capped at MAX_BUDGET_SCALE_FACTOR * TimeBudgetMs).
   BASE_BUDGET_CANDIDATES = 6;
   MAX_BUDGET_SCALE_FACTOR = 4;
+  // Early elimination (racing) thresholds: drop clearly uncompetitive variants
+  // so slow implementations do not consume the per-binding time budget.
+  MIN_ELIMINATION_ROUNDS = 2;
+  ELIMINATION_FACTOR = 2.5;
+  // Extreme outlier cutoff after 1 timed round when a variant is both much
+  // slower than the leader and exceeds a significant absolute duration.
+  OUTLIER_ELIMINATION_FACTOR = 5.0;
+  OUTLIER_MIN_DURATION_NS = 2.0e6; // 2 ms
 
 var
   // Sink variable used by WarmUpCPU to prevent dead-code elimination.
@@ -366,6 +374,9 @@ type
     FCandidates: TArray<IFunctionInfo>;
     FSamples: TArray<TArray<Double>>;
     FSampleCounts: TArray<Integer>;
+    FMinSample: TArray<Double>;
+    FEliminated: TArray<Boolean>;
+    FActiveCount: Integer;
     FInWarmup: Boolean;
     FCandidateIndex: Integer;
     FRound: Integer;
@@ -375,6 +386,8 @@ type
     FSessionStopwatch: TStopwatch;
     FCallStopwatch: TStopwatch;
     FPaused: Boolean;
+
+    procedure EliminateSlowCandidates;
   public
     constructor Create(const ACandidates: TArray<IFunctionInfo>; ATimeBudgetMs: Cardinal);
 
@@ -400,10 +413,15 @@ begin
   FCandidates := ACandidates;
   SetLength(FSamples, Length(FCandidates));
   SetLength(FSampleCounts, Length(FCandidates));
+  SetLength(FMinSample, Length(FCandidates));
+  SetLength(FEliminated, Length(FCandidates));
+  FActiveCount := Length(FCandidates);
   for i := 0 to High(FCandidates) do
   begin
     SetLength(FSamples[i], MAX_TIMED_ROUNDS);
     FSampleCounts[i] := 0;
+    FMinSample[i] := 0.0;
+    FEliminated[i] := False;
   end;
 
   FInWarmup := True;
@@ -416,6 +434,62 @@ begin
   else
     FTicksToNs := 1.0;
   FPaused := False;
+end;
+
+procedure TBindingProfilerSession.EliminateSlowCandidates;
+var
+  i: Integer;
+  BestMin: Double;
+  HasBest: Boolean;
+begin
+  if (FActiveCount <= 1) or (FRound < 1) then
+    Exit;
+
+  // Find the fastest single-sample time among all still-active candidates.
+  HasBest := False;
+  BestMin := 0.0;
+  for i := 0 to High(FCandidates) do
+  begin
+    if (not FEliminated[i]) and (FSampleCounts[i] > 0) then
+    begin
+      if (not HasBest) or (FMinSample[i] < BestMin) then
+      begin
+        BestMin := FMinSample[i];
+        HasBest := True;
+      end;
+    end;
+  end;
+
+  // Guard against zero-tick flukes where BestMin * Factor would be 0.
+  if (not HasBest) or (BestMin <= 0.0) then
+    Exit;
+
+  if (FRound >= MIN_ELIMINATION_ROUNDS) then
+  begin
+    for i := 0 to High(FCandidates) do
+    begin
+      if (not FEliminated[i]) and (FActiveCount > 1) and
+         (FMinSample[i] >= BestMin * ELIMINATION_FACTOR) then
+      begin
+        FEliminated[i] := True;
+        Dec(FActiveCount);
+      end;
+    end;
+  end else
+  begin
+    // Round 1: only drop extreme, slow outliers so a single OS spike on a fast
+    // variant cannot eliminate it.
+    for i := 0 to High(FCandidates) do
+    begin
+      if (not FEliminated[i]) and (FActiveCount > 1) and
+         (FMinSample[i] >= OUTLIER_MIN_DURATION_NS) and
+         (FMinSample[i] >= BestMin * OUTLIER_ELIMINATION_FACTOR) then
+      begin
+        FEliminated[i] := True;
+        Dec(FActiveCount);
+      end;
+    end;
+  end;
 end;
 
 function TBindingProfilerSession.Next(out Proc: Pointer): Boolean;
@@ -436,6 +510,8 @@ begin
       if (Count < Length(FSamples[FActiveIndex])) then
       begin
         FSamples[FActiveIndex][Count] := ElapsedNs;
+        if (Count = 0) or (ElapsedNs < FMinSample[FActiveIndex]) then
+          FMinSample[FActiveIndex] := ElapsedNs;
         FSampleCounts[FActiveIndex] := Count + 1;
       end;
     end;
@@ -451,6 +527,10 @@ begin
   end else
   begin
     Inc(FCandidateIndex);
+    if (not FInWarmup) then
+      while (FCandidateIndex < Length(FCandidates)) and FEliminated[FCandidateIndex] do
+        Inc(FCandidateIndex);
+
     if (FCandidateIndex >= Length(FCandidates)) then
     begin
       FCandidateIndex := 0;
@@ -462,8 +542,19 @@ begin
       end else
       begin
         Inc(FRound);
+        EliminateSlowCandidates;
         if (FRound >= MAX_TIMED_ROUNDS) or
-           ((FRound >= MIN_TIMED_ROUNDS) and (FSessionStopwatch.ElapsedTicks * FTicksToNs >= FTimeBudgetNs)) then
+           ((FRound >= MIN_TIMED_ROUNDS) and
+            ((FActiveCount <= 1) or (FSessionStopwatch.ElapsedTicks * FTicksToNs >= FTimeBudgetNs))) then
+        begin
+          FActiveIndex := -1;
+          Proc := nil;
+          Exit(False);
+        end;
+
+        while (FCandidateIndex < Length(FCandidates)) and FEliminated[FCandidateIndex] do
+          Inc(FCandidateIndex);
+        if (FCandidateIndex >= Length(FCandidates)) then
         begin
           FActiveIndex := -1;
           Proc := nil;

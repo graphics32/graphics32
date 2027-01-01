@@ -47,6 +47,7 @@ type
     procedure TestProfilerPauseResume;
     procedure TestProfilerExceptionSafety;
     procedure TestProfilerZeroCostRejected;
+    procedure TestProfilerEarlyElimination;
     procedure TestProfilerExplicitMode;
     procedure TestProfilerDeferredTriggerOnBitmapCreate;
     procedure TestBlendRegistryProfiling;
@@ -939,6 +940,83 @@ begin
     // Must fall back to static priority
     Binding.Rebind(nil, True);
     CheckSame(@WorkSlow, PPointer(@@Proc)^);
+  finally
+    CPU := SaveCPU;
+  end;
+end;
+
+var
+  GSlowCalls: Integer = 0;
+  GMediumACalls: Integer = 0;
+  GMediumBCalls: Integer = 0;
+
+procedure WorkMediumB(var Sink: UInt64);
+var
+  i: Integer;
+begin
+  for i := 1 to 2000 do
+    Sink := Sink + UInt64(i xor 1);
+end;
+
+procedure BenchmarkCountCalls(const Profiler: IBindingProfiler);
+var
+  RawProc: Pointer;
+  Proc: TWorkProc;
+  Sink: UInt64;
+  i: Integer;
+begin
+  Inc(GBenchmarkCallCount);
+  Sink := 0;
+  while Profiler.Next(RawProc) do
+  begin
+    if (RawProc = @WorkSlow) then
+      Inc(GSlowCalls)
+    else if (RawProc = @WorkMedium) then
+      Inc(GMediumACalls)
+    else if (RawProc = @WorkMediumB) then
+      Inc(GMediumBCalls);
+
+    Proc := TWorkProc(RawProc);
+    for i := 1 to 20 do
+      Proc(Sink);
+  end;
+end;
+
+procedure TTestBindings.TestProfilerEarlyElimination;
+begin
+  var Proc: TWorkProc := nil;
+  var Binding := FRegistry.RegisterBinding(@@Proc, 'EarlyElimination');
+  var InfoSlow := Binding.Add(@WorkSlow, [isSSE2], BindingPriorityBetter);
+  InfoSlow.Name := 'Slow';
+  var InfoMedA := Binding.Add(@WorkMedium, [isPascal], BindingPriorityDefault);
+  InfoMedA.Name := 'MedA';
+  var InfoMedB := Binding.Add(@WorkMediumB, [isPascal], BindingPriorityWorse);
+  InfoMedB.Name := 'MedB';
+  Binding.RegisterBenchmark(BenchmarkCountCalls);
+
+  var SaveCPU := CPU;
+  try
+    CPU.InstructionSupport := [isPascal, isSSE2];
+    GBenchmarkCallCount := 0;
+    GSlowCalls := 0;
+    GMediumACalls := 0;
+    GMediumBCalls := 0;
+
+    TFunctionRegistry.ReprofileAll(True);
+    CheckEquals(1, GBenchmarkCallCount);
+
+    // Slow variant (>10x slower) must be eliminated early (1 warmup + 1..2 timed = <= 3 calls)
+    // while the two close contenders continue racing for many more rounds.
+    CheckTrue(GSlowCalls <= 3, Format('Slow variant should be eliminated early (was called %d times)', [GSlowCalls]));
+    CheckTrue(GMediumACalls > GSlowCalls, Format('Close contenders should run more rounds than eliminated variant (MedA=%d, Slow=%d)', [GMediumACalls, GSlowCalls]));
+    CheckTrue(GMediumBCalls > GSlowCalls, Format('Close contenders should run more rounds than eliminated variant (MedB=%d, Slow=%d)', [GMediumBCalls, GSlowCalls]));
+
+    // All variants (including the eliminated one) must still receive valid scores
+    CheckTrue(InfoSlow.HasProfileScore);
+    CheckTrue(InfoMedA.HasProfileScore);
+    CheckTrue(InfoMedB.HasProfileScore);
+    CheckTrue(InfoSlow.ProfileScore > InfoMedA.ProfileScore);
+    CheckTrue((PPointer(@@Proc)^ = @WorkMedium) or (PPointer(@@Proc)^ = @WorkMediumB));
   finally
     CPU := SaveCPU;
   end;
