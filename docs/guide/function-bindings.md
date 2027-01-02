@@ -104,7 +104,9 @@ Each benchmarked binding has a [[TBindingBenchmarkMode]]:
 
 To produce reliable timings on modern desktop and hybrid CPUs:
 - **Affinity Pinning & Warmup**: Before the first live benchmark, the profiler pins the thread to performance cores (`SetPerformanceAffinityMask`) and executes a brief CPU warmup loop to ramp out of idle sleep states.
-- **Interleaved Rounds**: Each binding runs 1 unmeasured warmup pass followed by interleaved round-robin rounds (`V0, V1, ..., Vn, V0, ...`) for at least 3 rounds (up to 25 rounds) within [[TBindingProfiler.TimeBudgetMs]] (default `12 ms`, scaled up to 4x for bindings with more than 6 variants).
+- **Adaptive Iteration Calibration**: During warmup, each candidate's `Iterations` count is calibrated independently (starting at `1` and scaling up until a single call spans at least 100 timer ticks and 20 µs) so fast routines are not skewed by clock quantization while slow routines are not needlessly multiplied. Timed samples are normalized to nanoseconds per single iteration.
+- **Rotated Interleaved Rounds**: Timed rounds run candidates in interleaved round-robin order while rotating the starting candidate each round (`FRound mod N`), eliminating systematic cache and branch-predictor order bias. Each binding runs at least 3 timed rounds (up to 25 rounds) within [[TBindingProfiler.TimeBudgetMs]] (default `12 ms`, scaled up to 4x for bindings with more than 6 variants).
+- **Early Elimination & Convergence**: After 2 timed rounds, any candidate whose best sample is at least 2.5x slower than the current leader is dropped for subsequent rounds (extreme outliers ≥ 5x slower and ≥ 2 ms are dropped after 1 round), while retaining their collected scores for fallback ordering. After at least 5 timed rounds, the session also stops early if the leader's median time is faster than every other active candidate's minimum time by more than `NoiseThreshold`.
 - **Lower-Tail Aggregation**: Scores are computed from the 10th percentile (when ≥ 10 samples) or the minimum sample, rejecting positive latency spikes caused by OS interrupts.
 - **Noise Threshold Tie-Breaking**: During selection, any enabled variant within `BestScore * (1 + NoiseThreshold)` (default `0.03`, i.e., 3%) is treated as tied with the fastest variant, and ties are broken using static `Priority` and `UInt64(InstructionSupport)`.
 - **Graceful Fallback**: Disabling a winning variant (`Info.Enabled := False`) automatically selects the next-fastest enabled variant using its stored `ProfileScore` without re-benchmarking. Any exception raised by a benchmark is caught and safely falls back to static priorities.
@@ -119,9 +121,10 @@ Profile scores are saved to a per-environment INI file:
 The `<fingerprint>` ([[TBindingProfiler.EnvironmentFingerprint]]) is a 64-bit FNV-1a hash of:
 - `CPU.Vendor`, `CPU.Signature`, and `CPU.InstructionSupport`
 - Target architecture (`x86`, `x64`, `arm`, `arm64`)
-- Compiler and build mode (`Delphi-Release`, `Delphi-Debug`, `FPC-Release`, `FPC-Debug`)
+- Compiler version and build mode (e.g., `Delphi-37.0-Release`, `Delphi-37.0-Debug`, `FPC-3.2.2-Release`, `FPC-3.2.2-Debug`)
+- [[TBindingProfiler.LibraryVersion]] (set to `Graphics32Version` during `GR32` initialization)
 
-Each binding section `[<RegistryName>.<BindingName>]` stores a `Signature` encoding `BenchmarkVersion` plus the sorted names and instruction masks of all eligible variants. Adding, renaming, or changing an eligible variant—or incrementing [[IBindingInfo.BenchmarkVersion]]—invalidates only that binding's cache entry. Files are written to a temporary file and atomically replaced so concurrent launches never observe partial writes.
+Each binding section `[<RegistryName>.<BindingName>]` stores a `Signature` encoding `BenchmarkVersion` plus the sorted names and instruction masks of all eligible variants, along with a `ProfiledDate` (`YYYY-MM-DD`). Adding, renaming, or changing an eligible variant—or incrementing [[IBindingInfo.BenchmarkVersion]]—invalidates only that binding's cache entry, and entries older than [[TBindingProfiler.CacheMaxAgeDays]] (default `90` days; `0` disables expiration) are automatically re-profiled. Files are written to a temporary file and atomically replaced so concurrent launches never observe partial writes.
 
 ### Controlling Profiling
 
@@ -131,6 +134,8 @@ Each binding section `[<RegistryName>.<BindingName>]` stores a `Signature` encod
   - `TBindingProfiler.CachePath := '...';` — override the cache directory.
   - `TBindingProfiler.TimeBudgetMs := 20;` — adjust per-binding budget.
   - `TBindingProfiler.NoiseThreshold := 0.05;` — adjust tie-breaking margin.
+  - `TBindingProfiler.CacheMaxAgeDays := 90;` — set cache entry TTL in days (`0` disables expiration).
+  - `TBindingProfiler.LibraryVersion := '...';` — override the version string included in the environment fingerprint.
   - `TBindingProfiler.ProfileDebugBuilds := True;` — enable profiling in `DEBUG` builds (disabled by default).
   - `TBindingProfiler.ClearCache;` / `TBindingProfiler.ReprofileAll(True);` — clear cache or force fresh profiling.
 
@@ -255,13 +260,13 @@ var
   SourceBuf, WorkBuf: array[0..4095] of TColor32;
   RawProc: Pointer;
   Proc: TInvertScanlineProc;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   // Initialize reference input once outside the timing loop
   for i := 0 to High(SourceBuf) do
     SourceBuf[i] := Color32(i and $FF, (i * 5) and $FF, (i * 11) and $FF, $FF);
 
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     // Exclude buffer reset from the timed measurement
     Profiler.Pause;
@@ -269,7 +274,8 @@ begin
     Profiler.Resume;
 
     Proc := TInvertScanlineProc(RawProc);
-    Proc(@WorkBuf[0], Length(WorkBuf));
+    for Iter := 1 to Iterations do
+      Proc(@WorkBuf[0], Length(WorkBuf));
   end;
 end;
 

@@ -20,7 +20,7 @@ seealso:
 
 `TBindingBenchmark` defines the signature of a benchmark routine registered on an [[IBindingInfo]] via [[IBindingInfo.RegisterBenchmark]] or [[IBindingInfo.Benchmark]].
 
-A benchmark procedure prepares representative test data once outside the timing loop, then loops on `Profiler.Next(Proc)`, casting `Proc` to the binding's procedural type and executing a representative workload.
+A benchmark procedure prepares representative test data once outside the timing loop, then loops on `Profiler.Next(Proc, Iterations)`, casting `Proc` to the binding's procedural type and executing its representative workload `Iterations` times.
 
 ## Example
 
@@ -30,16 +30,17 @@ var
   Buf: array[0..1023] of TColor32;
   RawProc: Pointer;
   Proc: TCombineMem;
-  i: Integer;
+  i, Iter, Iterations: Integer;
 begin
   for i := 0 to High(Buf) do
     Buf[i] := Color32(i and $FF, (i * 3) and $FF, (i * 7) and $FF, $80);
 
-  while Profiler.Next(RawProc) do
+  while Profiler.Next(RawProc, Iterations) do
   begin
     Proc := TCombineMem(RawProc);
-    for i := 0 to High(Buf) do
-      Proc($80FF8040, Buf[i], $80);
+    for Iter := 1 to Iterations do
+      for i := 0 to High(Buf) do
+        Proc($80FF8040, Buf[i], $80);
   end;
 end;
 ```

@@ -14,4 +14,4 @@ seealso:
 
 ## Description
 
-`TimeBudgetMs` sets the target duration (in milliseconds) for timed benchmark rounds per binding (default `12`). Each binding always runs at least 3 timed rounds (and at most 25 rounds). For bindings with more than 6 eligible variants, the effective budget scales proportionally up to 4x `TimeBudgetMs` so large variant sets collect enough rounds for stable measurements.
+`TimeBudgetMs` sets the target duration (in milliseconds) for timed benchmark rounds per binding (default `12`). Each binding runs at least 3 timed rounds and at most 25 rounds, and may finish before `TimeBudgetMs` expires when clearly slow variants are eliminated early or when the leading variant converges clearly past [[TBindingProfiler.NoiseThreshold]]. For bindings with more than 6 eligible variants, the effective budget scales proportionally up to 4x `TimeBudgetMs` so large variant sets collect enough rounds for stable measurements.
